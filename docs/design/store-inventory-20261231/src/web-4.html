@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分店库存 · Web 后台 ④ 供应商订货推荐</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css">
+<style>
+  .g2{display:grid;grid-template-columns:272px 1fr;gap:12px;align-items:start}
+  .grp{font-size:12px;font-weight:600;color:var(--t3);padding:10px 14px 4px}
+  .sp1{padding:9px 14px;border-bottom:1px solid var(--line2);display:flex;align-items:center;gap:8px}
+  .sp1:last-child{border-bottom:0}
+  .sp1.on{background:#E6F4FF;box-shadow:inset 3px 0 0 var(--brand)}
+  .sp1 b{font-size:13.5px;display:block;line-height:19px}
+  .sp1 span{font-size:12px;color:var(--t2);line-height:17px;display:block}
+  .sp1 em{font-style:normal;font-size:12px;color:var(--bad);font-weight:600;white-space:nowrap}
+  .sp1 em.w{color:var(--t3);font-weight:400}
+  /* 这家供应商有几个「别的店好卖、本店没有」的商品 */
+  .sp1 span i{font-style:normal;color:var(--action);font-weight:600}
+  .sh{display:flex;align-items:center;gap:16px;padding:12px 16px}
+  .sh .nm{font-size:18px;font-weight:700;line-height:24px}
+  .pm{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px;color:var(--t2);white-space:nowrap}
+  .pm .ipt{min-width:40px;justify-content:center}
+  .pm .gap{width:10px}
+  .sm4{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line2)}
+  .sm4 div{padding:9px 16px;border-right:1px solid var(--line2);font-size:12.5px;color:var(--t2)}
+  .sm4 div:last-child{border-right:0}
+  .sm4 b{display:block;font-size:17px;color:var(--t1);font-variant-numeric:tabular-nums;line-height:24px}
+  .low{color:var(--bad);font-weight:600}
+  .tag{display:inline-block;font-size:12px;line-height:18px;padding:0 7px;border-radius:4px;border:1px solid;white-space:nowrap}
+  .tag.orange{background:#FFF7E6;border-color:#FFD591;color:#D46B08}
+  .tag.blue{background:#E6F4FF;border-color:#91CAFF;color:#0958D9}
+  .tag.grey{background:#FAFAFA;border-color:#D9D9D9;color:#8C8C8C}
+  .tbl small{display:block;font-size:11.5px;color:var(--t3);line-height:15px}
+  .ft{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--line2);font-size:13.5px}
+  .ft .rt{margin-left:auto;display:flex;gap:8px}
+  .ck{display:inline-block;width:14px;height:14px;border:1px solid var(--line);border-radius:3px;vertical-align:-2px;margin-right:4px;background:#fff}
+</style>
+</head>
+<body>
+<div class="canvas" style="width:1552px">
+  <div class="head">
+    <h1>分店库存 · Web 后台 ④ 供应商订货推荐</h1>
+    <p>每天开门前（悉尼 05:00）给每家店、每个供应商重算一次。总部和店长看的是同一张表；订货周期、到货天数、安全天数、整单起订金额按供应商设置。推荐表下面另有一块：别的店好卖、这家店没有的商品。供应商、商品和数字都是示例。</p>
+  </div>
+  <div id="s" style="margin-top:24px"></div>
+  <div class="notes" id="n" style="grid-template-columns:repeat(4,1fr)"></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const dash = '<span style="color:var(--t3)">—</span>';
+const q = (n, cls = '') => `<span class="qty ${cls}">${n}</span>`;
+const sp = (name, line, urg, on = false, wait = false) => `<div class="sp1${on ? ' on' : ''}"><div class="sp"><b>${name}</b><span>${line}</span></div><em class="${wait ? 'w' : ''}">${urg}</em></div>`;
+const row = (name, code, stock, source, s28, ly, avg, days, onway, target, pack, sug, tag, cls = '') => `<tr class="${cls}"><td>${prod(name, code)}</td><td class="r">${stock}</td><td class="nw">${source}</td><td class="r">${s28}</td><td class="r">${ly}</td><td class="r">${avg}</td><td class="r nw">${days}</td><td class="r nw">${onway}</td><td class="r">${target}</td><td class="r">${pack}</td><td class="r">${sug}</td><td>${tag}</td></tr>`;
+const ipt = (n, cls = '') => `<span class="ipt ${cls}">${n}</span>`;
+const opp = (n) => ` · <i>别店好卖 ${n}</i>`;
+// 别店好卖的一行。首批建议 = 店均近 28 天销量 × 本店规模系数 1.2，按最小订货量（inner）向上取整
+const orow = (name, code, shops, avg, ly, cost, price, pack, sug) => `<tr><td class="nw">${prod(name, code)}</td><td class="r">${shops} 家</td><td class="r">${avg}</td><td class="nw">${ly ? `全年都卖<small>是近 28 天的 ${ly}</small>` : '<span class="tag blue">新品</span><small>建档不满一年，没有去年的数</small>'}</td><td class="r">${cost}</td><td class="r">${price}</td><td class="r">${pack}</td><td class="r">${ipt(sug, 'chg')}</td><td class="nw"><span class="lk">加入订货</span>　<span class="lk">不要</span>　<span class="lk dan">排除</span></td></tr>`;
+
+const main = `
+<div class="ph"><h2>供应商订货推荐</h2><span class="sel">1013 Orion ${ic('chevron-down')}</span><span class="k">今天 05:00 更新 · 14 家供应商 · 别店好卖、本店没有 64 个</span>
+  <div class="rt"><span class="btn sm">${ic('refresh')}重新计算</span><span class="btn sm">${ic('download')}导出全部</span></div></div>
+<div class="g2">
+  <div class="panel">
+    <div class="grp">该订了 · 5 家</div>
+    ${sp('Brazco', '38 个 · 约 $2,460' + opp(6), '最紧 3 天', true)}
+    ${sp('仓库（中国货）', '64 个 · 加进购物车' + opp(9), '最紧 2 天')}
+    ${sp('Dats', '21 个 · 约 $1,180' + opp(12), '最紧 3 天')}
+    ${sp('Yatsal', '12 个 · 约 $640' + opp(4), '最紧 5 天')}
+    ${sp("Uncle Bill's", '8 个 · 约 $420' + opp(21), '最紧 6 天')}
+    <div class="grp">可以等 · 9 家</div>
+    ${sp('Art Wrap', '12-29 已下单，等到货' + opp(7), '已下单', false, true)}
+    ${sp('其余 8 家', '最早 9 天后要订' + opp(5), '', false, true)}
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px;min-width:0">
+    <div class="panel">
+      <div class="sh"><div><div class="nm">Brazco</div><div class="k">上次进货 12-20 · 12-29 下过 1 张单，还没到</div></div>
+        <div class="pm">订货周期${ipt(14)}天<i class="gap"></i>到货${ipt(7)}天<i class="gap"></i>安全${ipt(7)}天<i class="gap"></i>整单起订${ipt('$500')}<i class="gap"></i><span><span class="ck"></span>只对 Orion 生效</span><span class="btn sm" style="margin-left:6px">保存参数</span></div></div>
+      <div class="sm4"><div><b>38 个 · 约 $2,460</b>建议订（按进货价）</div><div><b>7 个</b>库存没数，不给建议量</div><div><b>12 个</b>可以等</div><div><b>6 个</b>别的店好卖、本店没有</div><div><b>28 天</b>覆盖天数 = 14 ＋ 7 ＋ 7</div></div>
+    </div>
+    <div class="panel">
+      <table class="tbl">
+        <tr><th>商品</th><th class="r">库存</th><th>来源</th><th class="r">近 28 天<br>销量</th><th class="r">去年同期<br>28 天</th><th class="r">预计<br>日均</th><th class="r">还能卖</th><th class="r">已订未到</th><th class="r">目标<br>库存</th><th class="r">最小<br>订货量</th><th class="r">建议订货</th><th>状态</th></tr>
+        ${row('SOLAR GARDEN LIGHT 4PK', 'MA204220', q(4, 'est'), src('est', '预测 · 较可信'), 42, 34, '1.5', '<span class="low">3 天</span>', 0, 42, 12, ipt(48, 'chg'), '<span class="tag orange">该订了</span>', 'hl')}
+        ${row('PHOTO FRAME 5X7 BLACK', 'MA205031', q(6), src('real', '实盘 12-28'), 22, 18, '0.8', '<span class="low">8 天</span>', 0, 22, 6, ipt(18, 'chg'), '<span class="tag orange">该订了</span>')}
+        ${row('CANDLE PILLAR 7CM IVORY', 'MA207733', q(9), src('real', '实盘 12-28'), 28, 22, '1.0', '<span class="low">9 天</span>', 0, 28, 12, ipt(24, 'chg'), '<span class="tag orange">该订了</span>')}
+        ${row('WALL CLOCK 30CM WHITE', 'MA206417', q(2, 'est'), src('est', '预测 · 较可信'), 14, 12, '0.5', '<span class="low">4 天</span>', '12<small>12-29 下单</small>', 14, 6, ipt(0, 'off'), '<span class="tag blue">已订够了</span>')}
+        ${row('LED STRING LIGHT 10M WARM', 'MA203118', q(16, 'est'), src('est', '预测 · 较可信'), 30, 25, '1.1', '15 天', 0, 30, 12, ipt(24), '<span class="tag grey">可以等</span>')}
+        ${row('TABLE RUNNER LACE 2M', 'MA208052', q(9, 'est'), src('est', '预测 · 参考'), 11, 9, '0.4', '23 天', 0, 11, 6, ipt(6), '<span class="tag grey">可以等</span>')}
+        ${row('CUSHION INSERT 45CM', 'MA212604', q('—', 'none'), src('none', '无库存数据'), 17, 15, '0.6', dash, 0, 18, 12, '<span class="lk">先盘点</span>', '<span class="tag grey">库存没数</span>')}
+      </table>
+      <div class="ft"><span>合计 <b>38 个商品 · 约 $2,460</b></span><span class="k3">整单起订 $500，够了</span>
+        <div class="rt"><span class="btn sm">${ic('copy')}复制订货清单</span><span class="btn sm">${ic('download')}导出 Excel</span><span class="btn sm pri">标记已下单</span></div></div>
+    </div>
+    <div class="panel">
+      <h3>别的店好卖、本店没有<small>Brazco · 6 个 · 按店均销量从高到低</small>
+        <div class="rt pm">门槛：至少${ipt(8)}家店在卖<i class="gap"></i>店均${ipt(14)}件以上<i class="gap"></i>点「不要」后${ipt(90)}天不再推荐<span class="btn sm" style="margin-left:6px">保存门槛</span></div></h3>
+      <table class="tbl">
+        <tr><th>商品</th><th class="r">在卖的店</th><th class="r">店均近 28 天<br>销量</th><th>去年同期往后 28 天<br>（全公司）</th><th class="r">进货价</th><th class="r">标价</th><th class="r">最小<br>订货量</th><th class="r">首批建议</th><th>操作</th></tr>
+        ${orow('OUTDOOR CUSHION 45CM', 'MA213305', 10, 42, '86%', '$4.00', '$9.99', 12, 60)}
+        ${orow('BAMBOO TRAY 40CM', 'MA214118', 9, 31, '74%', '$5.20', '$12.99', 6, 42)}
+        ${orow('DOOR STOPPER OWL', 'MA215240', 12, 25, '', '$3.10', '$7.99', 12, 36)}
+        ${orow('MEMO BOARD CORK 40X60', 'MA216012', 8, 18, '95%', '$3.60', '$8.99', 6, 24)}
+        ${orow('LAUNDRY BASKET 60L', 'MA216507', 9, 16, '68%', '$4.80', '$11.99', 6, 24)}
+        ${orow('COASTER CORK 6PK', 'MA217033', 8, 15, '81%', '$1.60', '$3.99', 12, 24)}
+      </table>
+      <div class="ft"><span class="k">首批建议量 = 店均日销 × 本店规模系数 <b style="color:var(--t1)">1.2</b> × 覆盖 28 天，按最小订货量向上取整。规模系数 = 这家店近 28 天总销量 ÷ 在卖的那些店的平均总销量，限制在 0.5–1.5。</span>
+        <div class="rt"><span class="btn sm">全部加入订货</span></div></div>
+    </div>
+  </div>
+</div>`;
+
+document.getElementById('s').innerHTML = shell('POS 后台 / <b>供应商订货推荐</b>', main);
+document.getElementById('n').innerHTML =
+  note('怎么算', '预计日均 = 近 28 天日均 和「去年同期往后 28 天日均 × 今年同比」各占一半。目标库存 = 预计日均 × 覆盖天数。建议订货 = 目标库存 − 当前库存 − 已订未到，按<b>最小订货量（inner）</b>向上取整：取这个商品在澳洲进货单、仓库订单历史记录里的最小订货数量，全公司统一。「该订了」= 库存撑不到「到货 ＋ 安全」那么多天。') +
+  note('已订未到', '仓库订单自动算。澳洲供应商在系统里没有订货单，所以点「标记已下单」时存一份订货记录：对应的进货单入库后自动冲掉，30 天没到货自动失效。') +
+  note('库存没数的不给建议量', '库存来源照实标：实盘、预测、无库存数据。没数的商品单列出来，提示先盘点。预测偏差大的供应商（见「预测校验」）建议先盘再订。') +
+  note('别的店好卖、本店没有', '别的店近 28 天卖得好，这家店没有库存、近半年没卖也没进。<b>过了节的节日货不列</b>：先看节日商品清单，清单没标到的看去年同期往后 28 天全公司还卖不卖。分店点「不要」后 90 天内不再推荐；「排除」和门槛只有总部能改，排除后所有分店都不再推荐。只推荐仓库商品和这家店近一年进过货的供应商。');
+</script>
+</body>
+</html>

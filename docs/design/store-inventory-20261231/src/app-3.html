@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分店库存 · 员工 App ③ 入库、撤销、自用和损耗</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css">
+<style>
+  /* 单据类型是中性标签，不是状态，所以不上颜色 */
+  .tg{font-size:11.5px;font-weight:600;border-radius:4px;padding:1px 6px;line-height:17px;white-space:nowrap;background:var(--muted);color:var(--t2);border:1px solid var(--line2);flex:none}
+  .prog{height:4px;border-radius:2px;background:var(--line2);margin-top:6px;overflow:hidden}
+  .prog i{display:block;height:100%;background:var(--brand)}
+  .undo{color:var(--bad);font-size:14px;font-weight:600;white-space:nowrap}
+  /* 核对入库的一行 */
+  .li{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line2)}
+  .li:last-child{border-bottom:0}
+  .li .nm{font-size:14px;font-weight:600;line-height:19px}
+  .dq{font-size:12px;color:var(--t3);text-align:right;flex:none;line-height:16px}
+  .dq b{display:block;font-size:15px;color:var(--t2);font-weight:500;font-variant-numeric:tabular-nums;line-height:19px}
+  .rq{width:60px;height:38px;border:1px solid var(--line);border-radius:8px;background:#fff;display:grid;place-items:center;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;flex:none;position:relative}
+  .rq.chg{border-color:var(--est);background:var(--warnbg);color:var(--warn)}
+  .rq.chg::after{content:"少 6";position:absolute;top:-8px;right:-6px;background:var(--warn);color:#fff;font-size:10.5px;border-radius:8px;padding:0 5px;line-height:16px;font-weight:600}
+  .li.off .nm{color:var(--t3)}
+  .hd{display:flex;padding:0 12px;font-size:12px;color:var(--t3)}
+  .sum{flex:1;min-width:0;font-size:13px;color:var(--t2);line-height:18px}
+  .sum b{display:block;font-size:15px;color:var(--t1)}
+  /* 自用和损耗 */
+  .fr{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line2)}
+  .fr:last-child{border-bottom:0;padding-bottom:0}
+  .fr:first-child{padding-top:0}
+  .fr>label{width:44px;font-size:14px;color:var(--t2);flex:none}
+  .stp{display:flex;align-items:center;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}
+  .stp span{width:40px;height:38px;display:grid;place-items:center;font-size:19px;color:var(--t2)}
+  .stp b{width:54px;text-align:center;font-size:18px;font-variant-numeric:tabular-nums;border-left:1px solid var(--line2);border-right:1px solid var(--line2);line-height:38px}
+  .txt{flex:1;height:38px;border:1px solid var(--line);border-radius:8px;display:flex;align-items:center;padding:0 10px;font-size:14px;background:#fff;min-width:0}
+  .pic{width:52px;height:52px;border-radius:8px;background:linear-gradient(135deg,#E4E7EC,#CBD2DB);display:grid;place-items:center;color:#667085;font-size:22px;flex:none}
+  .pic.add{background:#fff;border:1px dashed var(--line);color:var(--t3)}
+  .res{display:flex;align-items:center;gap:8px;font-size:14px}
+  .res b{font-size:18px;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<div class="canvas" style="width:1756px">
+  <div class="head">
+    <h1>分店库存 · 员工 App ③ 入库、撤销、自用和损耗</h1>
+    <p>入库把进货相关的单据和库存连起来：供应商进货单、仓库订单、调货、其它入库。每一步都能撤销，撤销不删记录，流水里多一条反向的。<br>自用和损耗用来把库存修正到实际。单据号、商品和数字都是示例。</p>
+  </div>
+  <div class="row" id="r"></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const doc = (type, title, date, line, foot, btn, extra = '') => `<div class="card">
+  <div class="fx"><span class="tg">${type}</span><b class="sp el" style="font-size:15px">${title}</b><span class="k3">${date}</span></div>
+  <div class="k" style="margin-top:5px">${line}</div>${extra}
+  <div class="fx" style="margin-top:9px"><span class="k3 sp">${foot}</span>${btn}</div></div>`;
+
+// ① 待入库的单据
+const p1 = phone({
+  bar: appbar('入库', 'Orion'),
+  body: `
+  <div class="seg"><div class="on">待入库 3</div><div>已入库</div></div>
+  ${doc('进货单', 'Brazco', '12-30', '发票 B-271845 · 46 行 · 612 件', '货到了点一下，库存就加上', '<span class="btn pri sm">核对入库</span>')}
+  ${doc('仓库订单', 'WO-1229-07', '12-29 出库', '5 箱 · 128 行 · 已签收 2 箱', '签收时自动入库', '<span class="btn sm">去签收</span>', '<div class="prog"><i style="width:40%"></i></div>')}
+  ${doc('调货', '来自 Kotara', '12-31 发出', '2 箱 · 36 件', '签收后加到本店库存', '<span class="btn sm">去签收</span>')}
+  <div class="sec">今天已入库</div>
+  <div class="card fx" style="gap:10px"><div class="sp"><div class="fx"><span class="tg">仓库订单</span><b class="el" style="font-size:15px">WO-1228-03</b></div><div class="k" style="margin-top:4px">96 行 · 1,120 件 · 09:12 签收时自动入库</div></div><span class="undo">撤销</span></div>
+  <span class="btn dash" style="height:44px">${ic('plus')}其它入库（赠品、没有单据的到货）</span>`
+});
+
+// ② 核对实收再入库
+const li = (name, code, n, got, off = false) => `<div class="li${off ? ' off' : ''}"><div class="sp"><div class="nm el">${name}</div><div class="k3">${code}</div></div><div class="dq">单据<b>${n}</b></div>${got}</div>`;
+const rq = (n, chg = false) => `<div class="rq${chg ? ' chg' : ''}">${n}</div>`;
+const p2 = phone({
+  time: '9:50',
+  bar: appbar('Brazco · B-271845', '12-30 · 46 行 · 612 件'),
+  body: `
+  <div class="tip amber">${ic('alert-triangle')}<span>有 2 行还没匹配到商品，这次不入库。匹配好之后再点一次补上。</span></div>
+  <div class="hd"><span class="sp">商品</span><span style="width:60px;text-align:center">实收</span></div>
+  <div class="card np">
+    ${li('GLASS VASE CYLINDER 20CM', 'MA210118', 24, rq(24))}
+    ${li('CUSHION COVER 45CM GREY', 'MA210342', 48, rq(48))}
+    ${li('PHOTO ALBUM 200 POCKET', 'MA210507', 36, rq(30, true))}
+    ${li('DOOR MAT COIR 40X60', 'MA210733', 12, rq(12))}
+    ${li('XMAS RIBBON 2M ASST', '没匹配到商品', 24, src('none', '不入库'), true)}
+    ${li('FAIRY LIGHT BATTERY 2M', 'MA211052', 6, rq(6))}
+    ${li('TEA LIGHT CANDLE 50PK', 'MA211380', 24, rq(24))}
+  </div>
+  <div class="k3" style="text-align:center">还有 39 行</div>`,
+  foot: `<div class="bar"><div class="sum"><b>入库 44 行 · 570 件</b>比单据少 6 件，2 行不入库</div><span class="btn pri" style="flex:none;width:118px">确认入库</span></div>`
+});
+
+// ③ 撤销入库
+const p3 = phone({
+  time: '11:05',
+  bar: appbar('Brazco · B-271845', '12-30 · 46 行 · 612 件'),
+  body: `
+  <div class="card fx" style="gap:10px"><div class="icb ok">${ic('circle-check')}</div><div class="sp"><div class="fx" style="font-size:15px;font-weight:700;line-height:21px">已入库${src('none', '部分入库')}</div><div class="k">今天 09:52 · Emma · 44 行 · 570 件</div></div></div>
+  <div class="card np">
+    ${li('GLASS VASE CYLINDER 20CM', 'MA210118', 24, rq(24))}
+    ${li('CUSHION COVER 45CM GREY', 'MA210342', 48, rq(48))}
+    ${li('PHOTO ALBUM 200 POCKET', 'MA210507', 36, rq(30, true))}
+  </div>`,
+  cover: `<div class="cover"><div class="sheet">
+    <h3>撤销入库？</h3>
+    <p>这张单入库的 <b style="color:var(--t1)">44 行、570 件</b>会从库存里减回去。流水里留一条反向记录，谁、什么时候、为什么撤的都查得到。</p>
+    <div><div class="k" style="margin-bottom:8px">原因</div>
+      <div class="chips wrap"><span class="chip on">点错单据</span><span class="chip">数量不对，要重录</span><span class="chip">货退回去了</span><span class="chip">其它</span></div></div>
+    <div class="tip grey">${ic('info-circle')}<span>已入库的单据要改数量、删行或删除，都要先撤销入库。</span></div>
+    <div class="fx" style="gap:10px;margin-top:2px"><span class="btn" style="flex:1;height:46px;font-size:15px">取消</span><span class="btn danf" style="flex:1;height:46px;font-size:15px">撤销入库</span></div>
+  </div></div>`
+});
+
+// ④ 自用和损耗
+const p4 = phone({
+  time: '15:10',
+  bar: appbar('自用和损耗', 'Orion'),
+  body: `
+  <div class="seg"><div>自用</div><div class="on">损耗</div></div>
+  <div class="scan">${ic('barcode')}扫码，或输入货号、条码${ic('scan')}</div>
+  <div class="card fx" style="gap:10px">${th()}<div class="sp"><div class="el" style="font-size:15px;font-weight:700;line-height:21px">KITCHEN SPONGE 6PK</div><div class="k">货号 KI088417 · 仓库</div></div>
+    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:3px"><span class="qty" style="font-size:20px;line-height:22px">14</span>${src('real', '实盘 12-28')}</div></div>
+  <div class="card">
+    <div class="fr"><label>数量</label><div class="stp"><span>${ic('minus')}</span><b>2</b><span>${ic('plus')}</span></div></div>
+    <div class="fr" style="align-items:flex-start"><label style="padding-top:6px">原因</label><div class="chips wrap" style="flex:1"><span class="chip on">破损</span><span class="chip">过期</span><span class="chip">被盗</span><span class="chip">其它</span></div></div>
+    <div class="fr"><label>备注</label><div class="txt">包装破了，海绵散开</div></div>
+    <div class="fr"><label>照片</label><div class="pic">${ic('photo')}</div><div class="pic add">${ic('camera-plus')}</div></div>
+  </div>
+  <div class="card res"><span class="sp k">提交后库存</span><b>14</b>${ic('arrow-right', 'color:var(--t3)')}<b style="color:var(--bad)">12</b></div>
+  <div class="sec">今天登记的</div>
+  <div class="card fx" style="gap:10px"><div class="sp"><div class="fx"><span class="tg">自用</span><b class="el" style="font-size:14.5px">PAPER TOWEL 2PK</b></div><div class="k" style="margin-top:3px">−1 · 清洁用 · 09:20 · Jack</div></div><span class="undo">撤销</span></div>`,
+  foot: `<div class="bar"><span class="btn pri">提交损耗</span></div>`
+});
+
+document.getElementById('r').innerHTML =
+  col(1, '待入库的单据', '进货单、仓库订单、调货、其它入库都在这里。仓库订单<b>按订单签收时自动入库</b>；供应商进货单由分店点一下。', p1) +
+  col(2, '核对实收再入库', '默认按单据数量，少了多了可以逐行改。<b>没匹配到商品的行不入库</b>，单据显示「部分入库」，匹配好再补。套装的行会展开成子项，默认每个子项各按单据数量，可以逐个改。', p2) +
+  col(3, '撤销入库', '点错了可以撤销：库存原数减回去，流水里留一条反向记录。<b>已入库的单据要改或删，都得先撤销</b>。', p3) +
+  col(4, '自用和损耗', '店里自己用掉的记「自用」，坏了、过期、丢了的记「损耗」。提交后库存立刻减，可以撤销；后台按原因统计。', p4);
+</script>
+</body>
+</html>

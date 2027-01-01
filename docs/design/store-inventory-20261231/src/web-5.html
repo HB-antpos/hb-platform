@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分店库存 · Web 后台 ⑤ 仓库配货</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css">
+<style>
+  .lgd{display:flex;gap:18px;align-items:center;font-size:12.5px;color:var(--t2);padding:9px 14px;border-bottom:1px solid var(--line2);flex-wrap:wrap}
+  .lgd b{color:var(--t1)}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:4px;margin-right:5px;vertical-align:0}
+  .dot.ok{background:#17B26A}.dot.acc{background:#2E90FA}
+  .est-m{color:var(--est);font-weight:700;margin-right:3px}
+  /* 配货矩阵：行 = 仓库商品，列 = 分店 */
+  .mx{table-layout:fixed}
+  .mx th.s{text-align:center;border-left:1px solid var(--line2);padding:7px 6px;line-height:17px}
+  .mx th.s small{display:block;font-weight:400;color:var(--t3);font-size:11.5px}
+  .mx td.c{padding:7px 8px 8px;border-left:1px solid var(--line2);vertical-align:top}
+  .mx td.ref{font-size:12.5px;color:var(--t2);line-height:18px;white-space:nowrap}
+  .mx td.ref b{color:var(--t1);font-variant-numeric:tabular-nums}
+  .cl .t{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:12px;color:var(--t2);white-space:nowrap;height:22px}
+  .cl .t b{font-size:15px;color:var(--t1);font-variant-numeric:tabular-nums}
+  .cl .t .qty{font-size:15px;line-height:20px}
+  .cl .t .lo{color:var(--bad);font-weight:600}
+  .cl .ipt{width:100%;margin-top:5px;justify-content:center}
+  .cl .ipt.ph{font-size:12px}
+  .dn{color:var(--bad)!important}
+  .mx td.tot{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;font-size:15px;border-left:1px solid var(--line2)}
+  .mx tr.sumr td{background:#FAFAFA;font-weight:600;font-variant-numeric:tabular-nums}
+  .mx tr.sumr td.c{text-align:center;vertical-align:middle}
+  .ft{display:flex;align-items:center;gap:12px;padding:11px 14px;border-top:1px solid var(--line2);font-size:14px;background:#F5FAFF}
+  .ft .rt{margin-left:auto;display:flex;gap:8px}
+  /* 套装：格子第三行提示几个子项没货；展开后的子项行更矮，只列各店这个子项的库存 */
+  .cl .x{font-size:11.5px;line-height:15px;margin-top:4px;white-space:nowrap;color:var(--bad);font-weight:600}
+  .cl .x.op{color:var(--action)}
+  .cl .nohave{font-size:12px;color:var(--t3)}
+  .mx tr.ch td{background:#FAFBFC;padding-top:5px;padding-bottom:5px;font-size:12.5px;color:var(--t2)}
+  .mx tr.ch td.c{text-align:center;vertical-align:middle;font-variant-numeric:tabular-nums;font-weight:600;color:var(--t1)}
+  .mx tr.ch td.c .qty{font-size:13px;line-height:18px;font-weight:600}
+  .chn{display:flex;align-items:center;gap:6px;padding-left:40px;color:var(--t1);font-weight:600}
+  .chn i{color:var(--t3);font-size:15px}
+  .chn small{font-weight:400;color:var(--t3);font-size:12px}
+  .kd{font-size:11px;font-weight:600;border-radius:4px;padding:0 5px;line-height:16px;background:var(--muted);color:var(--t2);border:1px solid var(--line2);margin-left:6px;vertical-align:1px}
+</style>
+</head>
+<body>
+<div class="canvas" style="width:1552px">
+  <div class="head">
+    <h1>分店库存 · Web 后台 ⑤ 仓库配货</h1>
+    <p>放在仓库管理，订单管理旁边。总部按各分店的库存（盘点数据或预测数据）和销量，远程给分店配仓库的货：改好数量，一次给每家店生成一张配货单。分店、商品和数字都是示例。</p>
+  </div>
+  <div id="s" style="margin-top:24px"></div>
+  <div class="notes" id="n" style="grid-template-columns:repeat(4,1fr)"></div>
+</div>
+<script src="kit.js"></script>
+<script>
+// 一格：这家店这个商品的库存（带来源）、还能卖几天、建议配货量
+// kind：real 实盘、est 预测、acc 入库累计（新店）、none 无库存数据、neg 卖超、opp 这家店没有而别的店好卖
+// extra：格子第三行的提示，套装用来写「几个子项没货」
+const cell = (kind, stock, days, sug, extra = '') => {
+  const s = kind === 'real' ? `<span><i class="dot ok"></i><b>${stock}</b></span>`
+    : kind === 'acc' ? `<span><i class="dot acc"></i><b>${stock}</b></span>`
+    : kind === 'est' ? `<span class="qty est">${stock}</span>`
+    : kind === 'neg' ? `<span><i class="dot ok"></i><b class="dn">${stock}</b></span>`
+    : kind === 'opp' ? `<span class="nohave">本店没有</span>`
+    : `<span class="qty none">—</span>`;
+  const d = days === '' ? '' : `<span class="${days <= 7 ? 'lo' : ''}">${days} 天</span>`;
+  const i = sug === null ? `<span class="ipt off ph">手填</span>` : sug > 0 ? `<span class="ipt chg">${sug}</span>` : `<span class="ipt off">0</span>`;
+  const x = kind === 'opp' ? `<div class="x op">别店好卖 · 首批</div>` : extra ? `<div class="x">${extra}</div>` : '';
+  return `<td class="c"><div class="cl"><div class="t">${s}${d}</div>${i}${x}</div></td>`;
+};
+// 套装展开后的一个子项：各店这个子项的库存。r 实盘、e 预测、a 入库累计、n 无数据；0 标红
+const sv = (kind, n) => kind === 'n' ? '<span style="color:var(--t3);font-weight:400">—</span>'
+  : kind === 'e' ? `<span class="qty est${n === 0 ? ' dn' : ''}">${n}</span>`
+  : `<i class="dot ${kind === 'a' ? 'acc' : 'ok'}"></i><span class="${n === 0 ? 'dn' : ''}">${n}</span>`;
+const sub = (name, tail, vals) => `<tr class="ch"><td colspan="2"><span class="chn">${ic('corner-down-right')}${name}<small>条码尾号 ${tail}</small></span></td>${vals.map(([k, n]) => `<td class="c">${sv(k, n)}</td>`).join('')}<td class="tot"></td></tr>`;
+const row = (name, code, ref1, ref2, cells, total) => `<tr><td>${prod(name, code)}</td><td class="ref"><b>${ref1}</b><br>${ref2}</td>${cells.join('')}<td class="tot">${total}</td></tr>`;
+const sth = (name, sub) => `<th class="s">${name}<small>${sub}</small></th>`;
+
+const main = `
+<div class="ph"><h2>仓库配货</h2><span class="sel">类别：全部 ${ic('chevron-down')}</span><span class="sel">货柜：近 30 天到仓 ${ic('chevron-down')}</span>
+  <span class="segc"><span class="on">只看有建议的</span><span>全部商品</span></span>
+  <span class="k">覆盖 21 天 = 配送周期 14 ＋ 安全 7</span>
+  <div class="rt"><span class="btn sm">${ic('download')}导出</span></div></div>
+<div class="panel">
+  <div class="lgd"><span><b>每格上面：</b>这家店现在的库存 · 还能卖几天</span><span><i class="dot ok"></i>实盘</span><span><span class="est-m">≈</span>预测</span><span><i class="dot acc"></i>入库累计（新店）</span><span>— 无库存数据：不给建议量，可以手填</span><span><b style="color:var(--bad)">红字</b> = 只够卖 7 天以内</span><span><b>每格下面：</b>建议配货量，可以改</span><span><b>套装</b>按整套配，库存折合成套，点开看各子项</span><span><b style="color:var(--action)">别店好卖 · 首批</b> = 这家店没有、别的店好卖</span></div>
+  <table class="tbl mx">
+    <colgroup><col style="width:250px"><col style="width:140px"><col><col><col><col><col><col><col><col style="width:72px"></colgroup>
+    <tr><th>仓库商品</th><th>仓库参考</th>${sth('Orion', '下次配送 01-05')}${sth('Kotara', '下次配送 01-05')}${sth('Campbelltown', '下次配送 01-06')}${sth('Charlestown', '下次配送 01-05')}${sth('Tuggerah', '下次配送 01-06')}${sth('Waratah', '下次配送 01-05')}${sth('Morayfield', '新店模式 · 备货中')}<th class="r">合计</th></tr>
+    ${row('STORAGE BOX CLEAR 20L', 'KI091207', '12-28 到仓 960', '最小订货量 12', [cell('est', 38, 18, 12), cell('real', 52, 30, 0), cell('est', 6, 4, 36), cell('none', '', '', null), cell('real', 9, 6, 24), cell('est', 21, 19, 12), cell('acc', 48, '', null)], 84)}
+    ${row('KITCHEN SPONGE 6PK', 'KI088417', '12-28 到仓 1,440', '最小订货量 12', [cell('real', 14, 12, 12), cell('est', 30, 25, 0), cell('real', 4, 3, 24), cell('est', 11, 9, 24), cell('none', '', '', null), cell('real', 20, 22, 0), cell('acc', 96, '', null)], 60)}
+    ${row('GLASS CLEANER 500ML', 'KI090533', '12-14 到仓 600', '最小订货量 12', [cell('neg', '−2', 0, 24), cell('real', 18, 30, 0), cell('est', 5, 8, 12), cell('real', 7, 9, 12), cell('est', 12, 22, 0), cell('none', '', '', null), cell('acc', 24, '', null)], 48)}
+    ${row('WALL HOOK ADHESIVE 6PK', 'KI092310', '12-28 到仓 1,200', '最小订货量 24', [cell('est', 30, 25, 0), cell('est', 40, 31, 0), cell('est', 22, 18, 24), cell('real', 3, 3, 24), cell('real', 30, 25, 0), cell('est', 8, 9, 24), cell('acc', 48, '', null)], 72)}
+    ${row('WATER BOTTLE 3 COLOURS', 'KI093120 · 套装 3 个子项 ' + ic('chevron-up', 'font-size:13px;vertical-align:-2px'), '12-28 到仓 480 套', '最小订货量 6 套', [cell('real', '3 套', 10, 6, '1 个子项没货'), cell('est', '7 套', 28, 0), cell('est', '0.7 套', 3, 6, '2 个子项没货'), cell('none', '', '', null), cell('est', '4.7 套', 23, 0), cell('real', '2 套', 8, 6), cell('acc', '24 套', '', null)], 18)}
+    ${sub('KI093120-01', '4471', [['r', 0], ['e', 6], ['e', 2], ['n'], ['e', 5], ['r', 3], ['a', 24]])}
+    ${sub('KI093120-02', '4488', [['r', 5], ['e', 7], ['e', 0], ['n'], ['e', 5], ['r', 2], ['a', 24]])}
+    ${sub('KI093120-03', '4495', [['r', 4], ['e', 8], ['e', 0], ['n'], ['e', 4], ['r', 1], ['a', 24]])}
+    ${row('PLASTIC HANGER 10PK', 'KI094402', '12-06 到仓 2,400', '最小订货量 24', [cell('real', 56, 37, 0), cell('real', 12, 7, 24), cell('opp', '', '', 24), cell('est', 35, 29, 0), cell('est', 10, 7, 24), cell('real', 44, 34, 0), cell('acc', 72, '', null)], 72)}
+    ${row('BIN LINER 30L 50PK', 'KI095021', '12-28 到仓 800', '最小订货量 20', [cell('real', 2, 2, 20), cell('est', 14, 12, 20), cell('real', 25, 22, 0), cell('real', 9, 8, 20), cell('none', '', '', null), cell('est', 6, 5, 20), cell('acc', 40, '', null)], 80)}
+    <tr class="sumr"><td colspan="2">这次给每家店配多少（套装按套）</td><td class="c">74</td><td class="c">44</td><td class="c">126</td><td class="c">80</td><td class="c">48</td><td class="c">62</td><td class="c" style="color:var(--t3);font-weight:400">—</td><td class="tot">434</td></tr>
+  </table>
+  <div class="ft"><span>已选 <b>23 行 · 6 家店 · 数量合计 434</b></span><span class="k">每家店生成一张仓库订单（已提交，来源：总部配货）</span>
+    <div class="rt"><span class="btn sm">清空数量</span><span class="btn sm pri">${ic('send')}生成配货单</span></div></div>
+</div>`;
+
+document.getElementById('s').innerHTML = shell('仓库管理 / <b>仓库配货</b>', main, 3);
+document.getElementById('n').innerHTML =
+  note('每一格是一家店的一个商品', '上面是这家店现在的库存和来源、还能卖几天；下面是建议配货量，可以改。建议量和订货推荐是同一个公式，覆盖天数用仓库的配送周期，按最小订货量（inner）向上取整。新店还没有销量，由总部手填。') +
+  note('生成之后走现有流程', '每家店生成一张仓库订单，之后照常拣货、打包、发出；分店按订单签收时自动入库。一次请求生成、带防重复提交号，重复点不会生成两遍。') +
+  note('不校验仓库够不够发', '总仓自己的库存现在没人维护，这一页只显示货柜到仓的数量和日期作参考。总仓库存不在这次范围。') +
+  note('套装和别店好卖', '套装的库存记在子项上，订货单位是整套，所以这里按「折合套数 = 各子项库存合计 ÷ 子项个数」配，并标出几个子项已经没货；点开一行看各店每个子项还剩多少。某家店没有、别的店好卖的商品，那一格给首批建议量，总部可以直接配首批。');
+</script>
+</body>
+</html>

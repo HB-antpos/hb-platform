@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分店库存 · Web 后台 ② 盘点和预测校验</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css">
+<style>
+  .lab{font-size:15px;font-weight:700;margin:26px 0 10px;display:flex;align-items:center;gap:8px}
+  .lab b{background:var(--t1);color:#fff;border-radius:11px;font-size:12px;padding:1px 9px;line-height:20px}
+  .lab span{font-weight:400;color:var(--t2);font-size:13.5px}
+  .g2{display:grid;grid-template-columns:400px 1fr;gap:12px;align-items:start}
+  .st{font-size:12.5px;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
+  .st.ok{color:var(--ok)}.st.warn{color:var(--warn);font-weight:600}.st.mut{color:var(--t3)}.st.run{color:var(--action);font-weight:600}
+  .st i{font-size:15px}
+  .up{color:var(--ok)}.dn{color:var(--bad)}
+  .tag{display:inline-block;font-size:12px;line-height:18px;padding:0 7px;border-radius:4px;border:1px solid;white-space:nowrap}
+  .tag.blue{background:#E6F4FF;border-color:#91CAFF;color:#0958D9}
+  .tag.green{background:#F6FFED;border-color:#B7EB8F;color:#389E0D}
+  .tag.grey{background:#FAFAFA;border-color:#D9D9D9;color:#8C8C8C}
+  .tbl small{display:block;font-size:11.5px;color:var(--t3);line-height:15px}
+  /* 偏差分布条 */
+  .bars{padding:14px 16px 16px;display:flex;flex-direction:column;gap:11px}
+  .br2{display:grid;grid-template-columns:104px 1fr 40px;align-items:center;gap:10px;font-size:13px}
+  .br2 .t{height:18px;background:var(--muted);border-radius:4px;overflow:hidden}
+  .br2 .t i{display:block;height:100%;border-radius:4px}
+  .br2 b{font-variant-numeric:tabular-nums;text-align:right}
+  .cc.ok{color:var(--ok);font-weight:600}.cc.warn{color:var(--warn);font-weight:600}.cc.bad{color:var(--bad);font-weight:600}
+</style>
+</head>
+<body>
+<div class="canvas" style="width:1552px">
+  <div class="head">
+    <h1>分店库存 · Web 后台 ② 盘点和预测校验</h1>
+    <p>「分店库存」页里的两个页签。上：盘点区域和盘点单，总部能看到每家店盘到哪了、差了多少。下：拿盘点那一刻的预测值和实盘比，判断没盘过的商品预测能信几分。数字都是示例。</p>
+  </div>
+  <div class="lab"><b>页签</b>盘点<span>区域、盘点单、每张单的明细</span></div>
+  <div id="a"></div>
+  <div class="lab"><b>页签</b>预测校验<span>有盘点数据的以盘点为准，同时拿它来验证预测</span></div>
+  <div id="b"></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const dash = '<span style="color:var(--t3)">—</span>';
+const st = (cls, icon, text) => `<span class="st ${cls}">${icon ? ic(icon) : ''}${text}</span>`;
+const ar = (name, last, n, s, cls = '') => `<tr class="${cls}"><td><b>${name}</b></td><td class="nw">${last}</td><td class="r">${n}</td><td>${s}</td></tr>`;
+const done = st('ok', 'circle-check', '本月已盘');
+const never = st('mut', '', '没盘过');
+
+const sheet = (t, area, who, n, same, up, dn, tag, cls = '') => `<tr class="${cls}"><td class="nw">${t}</td><td><b>${area}</b></td><td class="nw">${who}</td><td class="r">${n}</td><td class="r">${same}</td><td class="r nw">${up}</td><td class="r nw">${dn}</td><td>${tag}</td><td><span class="lk">查看</span></td></tr>`;
+const up = (n, q) => `${n} <span class="up">（+${q}）</span>`;
+const dn = (n, q) => `${n} <span class="dn">（−${q}）</span>`;
+const q = (n, cls = '') => `<span class="qty ${cls}">${n}</span>`;
+
+const mainA = `
+<div class="ph"><h2>分店库存</h2><span class="sel">1013 Orion ${ic('chevron-down')}</span><div class="rt"><span class="btn sm">${ic('plus')}新增区域</span></div></div>
+${invTabs(1)}
+<div class="kpis">
+  <div class="kpi"><div class="l">本月已盘的区域</div><div class="v">5 / 12</div><div class="s">过道 3 正在盘</div></div>
+  <div class="kpi"><div class="l">盘过的商品</div><div class="v">1,240</div><div class="s">占在售商品的 14%</div></div>
+  <div class="kpi warn"><div class="l">超过 14 天没盘的区域</div><div class="v">3</div><div class="s" style="color:var(--warn)">过道 4、过道 6、后仓散货</div></div>
+  <div class="kpi"><div class="l">本月盘点差异</div><div class="v">−109 件</div><div class="s">盘盈 143 · 盘亏 252（已提交的 5 张）</div></div>
+</div>
+<div class="g2">
+  <div class="panel"><h3>盘点区域<small>店长自己建，12 个</small></h3>
+    <table class="tbl"><tr><th>区域</th><th>上次盘点</th><th class="r">商品数</th><th>状态</th></tr>
+      ${ar('过道 1', '12-28 周一', 226, done)}
+      ${ar('过道 2', '12-28 周一', 243, done)}
+      ${ar('过道 3', '11-19', 212, st('run', 'player-play', '进行中 · 已盘 86'), 'hl')}
+      ${ar('过道 4', '12-15', 231, st('warn', '', '16 天没盘'))}
+      ${ar('过道 5', dash, dash, never)}
+      ${ar('过道 6', '11-26', 198, st('warn', '', '35 天没盘'))}
+      ${ar('过道 7', dash, dash, never)}
+      ${ar('过道 8', dash, dash, never)}
+      ${ar('排队区', '12-30 周三', 58, done)}
+      ${ar('收银台', dash, dash, never)}
+      ${ar('后仓散货', '12-10', 44, st('warn', '', '21 天没盘'))}
+      ${ar('门口促销区', dash, dash, never)}
+    </table>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px">
+    <div class="panel"><h3>盘点单<small>一张 = 一个区域的一次盘点</small></h3>
+      <table class="tbl"><tr><th>开始时间</th><th>区域</th><th>盘点人</th><th class="r">商品数</th><th class="r">一致</th><th class="r">盘盈</th><th class="r">盘亏</th><th>状态</th><th></th></tr>
+        ${sheet('12-31 13:50', '过道 3', 'Emma Walsh', 86, 61, up(9, 31), dn(16, 47), '<span class="tag blue">进行中</span>')}
+        ${sheet('12-30 10:12', '排队区', 'Jack Nguyen', 58, 49, up(3, 5), dn(6, 9), '<span class="tag green">已提交</span>')}
+        ${sheet('12-28 15:30', '过道 2', 'Emma Walsh', 243, 196, up(18, 41), dn(29, 77), '<span class="tag green">已提交</span>', 'hl')}
+        ${sheet('12-28 09:40', '过道 1', 'Emma Walsh', 226, 181, up(17, 36), dn(28, 64), '<span class="tag green">已提交</span>')}
+        ${sheet('12-15 14:05', '过道 4', 'Olivia Chen', 231, 176, up(21, 52), dn(34, 90), '<span class="tag green">已提交</span>')}
+        ${sheet('12-15 10:20', '过道 4', 'Olivia Chen', 37, dash, dash, dash, '<span class="tag grey">已作废</span>')}
+        ${sheet('12-10 16:30', '后仓散货', 'Jack Nguyen', 44, 35, up(4, 9), dn(5, 12), '<span class="tag green">已提交</span>')}
+      </table>
+    </div>
+    <div class="panel"><h3>过道 2 · 12-28 15:30 的明细<small>差得最多的排前面</small><span class="rt"><span class="lk">导出</span></span></h3>
+      <table class="tbl"><tr><th>商品</th><th class="r">货架</th><th class="r">存放的箱</th><th>其他区域</th><th class="r">实盘库存</th><th class="r">盘点时系统</th><th class="r">差异</th><th class="r">盘点时预测</th></tr>
+        <tr><td>${prod('PLASTIC HANGER 10PK', 'KI094402')}</td><td class="r">12</td><td class="r">48<small>2 箱</small></td><td>${dash}</td><td class="r">${q(60)}</td><td class="r">${q(84, 'est')}</td><td class="r dn"><b>−24</b></td><td class="r">≈84</td></tr>
+        <tr><td>${prod('MOP REFILL COTTON', 'KI094518')}</td><td class="r">7</td><td class="r">${dash}</td><td>3<small>过道 6：11-26 盘到 5，之后卖了 2</small></td><td class="r">${q(10)}</td><td class="r">${q(3)}<small>实盘 11-26</small></td><td class="r up"><b>+7</b></td><td class="r">≈2</td></tr>
+        <tr><td>${prod('DUSTPAN SET LONG HANDLE', 'KI094733')}</td><td class="r">5</td><td class="r">${dash}</td><td>${dash}</td><td class="r">${q(5)}</td><td class="r">${q(9)}<small>实盘 11-30</small></td><td class="r dn"><b>−4</b></td><td class="r">≈11</td></tr>
+        <tr><td>${prod('KITCHEN SPONGE 6PK', 'KI088417')}</td><td class="r">18</td><td class="r">${dash}</td><td>${dash}</td><td class="r">${q(18)}</td><td class="r">${q(20, 'est')}</td><td class="r dn"><b>−2</b></td><td class="r">≈20</td></tr>
+      </table>
+    </div>
+  </div>
+</div>`;
+
+const brow = (label, pct, color) => `<div class="br2"><span>${label}</span><div class="t"><i style="width:${pct * 1.5}%;background:${color}"></i></div><b>${pct}%</b></div>`;
+const sup = (name, n, a, b, c, avg, text, cls) => `<tr><td><b>${name}</b></td><td class="r">${n}</td><td class="r">${a}%</td><td class="r">${b}%</td><td class="r">${c}%</td><td class="r">${avg}</td><td><span class="cc ${cls}">${text}</span></td></tr>`;
+const worst = (name, code, supn, when, est, real, d, cls, why) => `<tr><td>${prod(name, code)}</td><td class="nw">${supn}</td><td class="nw">${when}</td><td class="r">${est}</td><td class="r">${q(real)}</td><td class="r ${cls}"><b>${d}</b></td><td>${why}</td></tr>`;
+
+const mainB = `
+<div class="ph"><h2>分店库存</h2><span class="sel">1013 Orion ${ic('chevron-down')}</span><span class="sel">近 90 天的盘点 ${ic('chevron-down')}</span></div>
+${invTabs(4)}
+<div class="kpis">
+  <div class="kpi"><div class="l">参与对比的商品</div><div class="v">1,240</div><div class="s">盘点那一刻有预测值的</div></div>
+  <div class="kpi"><div class="l">预测和实盘差在 ±10% 以内</div><div class="v" style="color:var(--ok)">62%</div><div class="s">预测基本准</div></div>
+  <div class="kpi"><div class="l">预测多估</div><div class="v">27%</div><div class="s">实际比预测少：可能有损耗、自用没登记</div></div>
+  <div class="kpi"><div class="l">预测少估</div><div class="v">11%</div><div class="s">实际比预测多：可能有进货没录进系统</div></div>
+</div>
+<div class="g2">
+  <div class="panel"><h3>预测和实盘差多少</h3>
+    <div class="bars">
+      ${brow('少估 30% 以上', 4, '#F04438')}
+      ${brow('少估 10–30%', 7, '#FDB022')}
+      ${brow('±10% 以内', 62, '#17B26A')}
+      ${brow('多估 10–30%', 18, '#FDB022')}
+      ${brow('多估 30% 以上', 9, '#F04438')}
+      <div class="k3" style="margin-top:2px">差 =（预测 − 实盘）÷ 实盘，按商品个数算。</div>
+    </div>
+  </div>
+  <div class="panel"><h3>按供应商<small>哪家的预测能信，哪家要先盘</small></h3>
+    <table class="tbl"><tr><th>供应商</th><th class="r">盘过的商品</th><th class="r">±10% 以内</th><th class="r">多估</th><th class="r">少估</th><th class="r">平均偏差</th><th>结论</th></tr>
+      ${sup('仓库（中国货）', 512, 68, 23, 9, '+5%', '可以信', 'ok')}
+      ${sup('Brazco', 238, 64, 27, 9, '+8%', '可以信', 'ok')}
+      ${sup('Yatsal', 96, 68, 21, 11, '+4%', '可以信', 'ok')}
+      ${sup('Dats', 141, 55, 36, 9, '+14%', '偏高，订货时留意', 'warn')}
+      ${sup('Art Wrap', 74, 38, 11, 51, '−29%', '偏低：进货可能没录全，先盘再订', 'bad')}
+      ${sup('其他', 179, 55, 40, 5, '+16%', '偏高，订货时留意', 'warn')}
+    </table>
+  </div>
+</div>
+<div class="panel"><h3>差得最多的商品</h3>
+  <table class="tbl"><tr><th>商品</th><th>供应商</th><th>盘点</th><th class="r">盘点时预测</th><th class="r">实盘</th><th class="r">差</th><th>可能的原因</th></tr>
+    ${worst('BIRTHDAY CARD ASST 12PK', 'GI231402', 'Art Wrap', '12-28 · 过道 1', '≈0 ' + src('neg', '卖超'), 46, '少估 46', 'up', '有进货没录进系统')}
+    ${worst('PLASTIC HANGER 10PK', 'KI094402', '仓库', '12-28 · 过道 2', '≈84', 60, '多估 24', 'dn', '可能有损耗、自用没登记')}
+    ${worst('PARTY CUPS 20PK RED', 'AC150718', 'Dats', '12-28 · 过道 1', '≈26', 14, '多估 12', 'dn', '可能有损耗、自用没登记')}
+    ${worst('MOP REFILL COTTON', 'KI094518', '仓库', '12-28 · 过道 2', '≈2', 10, '少估 8', 'up', '半年前的进货还没卖完（预测只看半年内的进货）')}
+  </table>
+</div>`;
+
+document.getElementById('a').innerHTML = shell('POS 后台 / <b>分店库存</b>', mainA);
+document.getElementById('b').innerHTML = shell('POS 后台 / <b>分店库存</b>', mainB);
+</script>
+</body>
+</html>

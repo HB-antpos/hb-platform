@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分店库存 · 员工 App ② 不停业盘点</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css">
+<style>
+  .rowi.cur{background:#F5FAFF}
+  .okc{color:var(--ok);font-size:20px}
+  /* 盘点录入 */
+  .sys{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:none}
+  .sys .qty{font-size:18px;line-height:22px}
+  .ln{display:flex;align-items:center;gap:8px;padding:9px 0;border-top:1px solid var(--line2)}
+  .ln .lb{flex:1;min-width:0;font-size:14px}
+  .ln .lb small{display:block;font-size:12px;color:var(--t3);line-height:16px}
+  .ln b{font-size:18px;font-variant-numeric:tabular-nums;font-weight:700}
+  .inp{width:112px;height:50px;border-radius:10px;border:2px solid var(--brand);background:#fff;display:flex;align-items:center;justify-content:flex-end;padding:0 12px;font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;box-shadow:0 0 0 4px rgba(22,119,255,.14)}
+  .inp::after{content:"";width:2px;height:28px;background:var(--brand);margin-left:2px}
+  .done{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line2);font-size:13.5px}
+  .done:last-child{border-bottom:0}
+  .done b{font-variant-numeric:tabular-nums}
+  .done time{color:var(--t3);font-size:12px;width:36px;text-align:right}
+  /* 数字键盘 */
+  .kp{flex:none;background:#D5D9E0;padding:6px;display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .kp div{height:46px;border-radius:6px;background:#fff;display:grid;place-items:center;font-size:22px;font-weight:500;box-shadow:0 1px 0 rgba(16,24,40,.25)}
+  .kp .fn{background:#B4BBC7;font-size:22px}
+  .kp .go{background:var(--action);color:#fff;font-size:15px;font-weight:700}
+  /* 提交前核对 */
+  .tri{display:grid;grid-template-columns:repeat(3,1fr);text-align:center}
+  .tri div{font-size:12.5px;color:var(--t2);border-right:1px solid var(--line2)}
+  .tri div:last-child{border-right:0}
+  .tri b{display:block;font-size:24px;line-height:30px;color:var(--t1);font-variant-numeric:tabular-nums}
+  .tri small{display:block;font-size:12px;color:var(--t3)}
+  .up{color:var(--ok)!important}.dn{color:var(--bad)!important}
+  .df{padding:10px 12px;border-bottom:1px solid var(--line2)}
+  .df:last-child{border-bottom:0}
+  .df .nm{font-size:14.5px;font-weight:600;line-height:20px}
+  .opt2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+  .opt2 span{height:34px;border:1px solid var(--line);border-radius:8px;display:grid;place-items:center;font-size:13px;color:var(--t2);background:#fff}
+  .opt2 .on{border-color:var(--brand);background:var(--soft);color:var(--action);font-weight:700}
+  /* 盘完之后 */
+  .hero{display:flex;align-items:flex-end;gap:10px;margin:4px 0 10px}
+  .hero .qty{font-size:40px;line-height:42px}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line2);padding-top:9px}
+  .stats div{font-size:12px;color:var(--t2)}
+  .stats b{display:block;font-size:16px;color:var(--t1);font-variant-numeric:tabular-nums;line-height:22px}
+  .stats.nb{border-top:0;padding-top:2px}
+  .ct{font-size:13.5px;font-weight:700;margin-bottom:2px;display:flex;justify-content:space-between;align-items:center}
+  .ct span{font-weight:400;font-size:12.5px;color:var(--action)}
+  .c4 .calc>div{padding:4px 0}
+  .mv{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line2);font-size:13.5px}
+  .mv:last-child{border-bottom:0;padding-bottom:0}
+  .mv time{width:44px;color:var(--t2);font-size:12.5px;flex:none}
+  .mv b{font-variant-numeric:tabular-nums;font-weight:600}
+</style>
+</head>
+<body>
+<div class="canvas" style="width:1756px">
+  <div class="head">
+    <h1>分店库存 · 员工 App ② 不停业盘点</h1>
+    <p>一张盘点单 = 一个区域的一次盘点：不用停业，不用一次盘完，今天盘几个区域、过几天再盘别的都行。<br>例子里的商品 STORAGE BOX CLEAR 20L：14:20 卖了 1 件，14:32 盘点，14:40 又卖了 2 件。数字都是示例。</p>
+  </div>
+  <div class="row" id="r"></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const area = (name, desc, tail, cur = false) => `<div class="rowi${cur ? ' cur' : ''}"><div class="sp"><h4>${name}</h4><div class="k el">${desc}</div></div>${tail}</div>`;
+const ok = ic('circle-check', 'color:var(--ok);font-size:22px');
+const go = ic('chevron-right');
+
+// ① 盘点区域
+const p1 = phone({
+  time: '14:25',
+  bar: appbar('盘点', 'Orion', '<span class="txt">区域管理</span>'),
+  body: `
+  <div class="tip info">${ic('info-circle')}<span>不用停业。盘的时候照常收银，盘完之后卖掉的按小票时间自动扣。</span></div>
+  <div class="card fx" style="gap:10px"><div class="icb ok">${ic('package')}</div><div class="sp"><div style="font-size:15px;font-weight:600;line-height:21px">存放的箱不用数</div><div class="k">本店存放 38 箱 · 412 件，已按打包记录算进去</div></div></div>
+  <div class="sec"><span>区域</span><span style="font-weight:400">本月已盘 5 / 12</span></div>
+  <div class="card np">
+    ${area('过道 1', '12-28 周一盘过 · 226 个商品', ok)}
+    ${area('过道 2', '12-28 周一盘过 · 243 个商品', ok)}
+    ${area('过道 3', '进行中 · 已盘 83 个 · Emma', '<span class="btn pri sm">继续</span>', true)}
+    ${area('过道 4', '12-15 盘过 · 231 个商品', src('est', '16 天没盘') + go)}
+    ${area('过道 5', '还没盘过', src('none', '没盘过') + go)}
+    ${area('排队区', '12-30 周三盘过 · 58 个商品', ok)}
+    ${area('后仓散货', '12-10 盘过 · 没装箱的散货', src('est', '21 天没盘') + go)}
+  </div>`,
+  foot: `<div class="bar"><span class="btn">${ic('scan')}单品盘点（扫一个改一个）</span></div>`
+});
+
+// ② 扫码录数量
+const key = (t, cls = '') => `<div class="${cls}">${t}</div>`;
+const p2 = phone({
+  time: '14:32',
+  bar: appbar('过道 3', '已盘 85 个 · 13:50 开始', '<span class="txt">去提交</span>'),
+  body: `
+  <div class="scan">${ic('barcode')}扫码，或输入货号、条码${ic('scan')}</div>
+  <div class="card" style="padding-bottom:10px">
+    <div class="fx" style="gap:10px;padding-bottom:10px">${th()}<div class="sp"><div class="el" style="font-size:15px;font-weight:700;line-height:21px">STORAGE BOX CLEAR 20L</div><div class="k">货号 KI091207 · 仓库</div></div></div>
+    <div class="ln"><div class="lb"><b style="font-size:15px">货架上的数量</b><small>只数货架上的</small></div><div class="inp">10</div></div>
+    <div class="ln"><div class="lb">＋ 本店存放的箱<small>2 箱，自动算进去，不用数</small></div><b>24</b></div>
+    <div class="ln"><div class="lb"><b style="font-size:15px">实盘库存</b><small>这里不显示系统里的数，提交前再看差异</small></div><b style="font-size:22px">34</b></div>
+    <div class="k3">今天 14:20 卖过 1 件：盘点之前卖的不用管。</div>
+  </div>
+  <div class="sec">刚盘的</div>
+  <div class="card np">
+    <div class="done"><span class="sp el">WALL HOOK ADHESIVE 6PK</span><b>18</b><time>14:31</time></div>
+    <div class="done"><span class="sp el">DISH RACK FOLDING</span><b>9</b><time>14:30</time></div>
+  </div>`,
+  foot: `<div class="kp">${[1,2,3,4,5,6,7,8,9].map(n => key(n)).join('')}${key(ic('backspace'), 'fn')}${key(0)}${key('确定，下一个', 'go')}</div>`
+});
+
+// ③ 提交前核对
+const diff = (name, code, from, to, d, cls) => `<div class="df fx"><div class="sp"><div class="nm el">${name}</div><div class="k">${code} · 系统 ${from} → 实盘 ${to}</div></div><b class="num ${cls}" style="font-size:17px">${d}</b><span class="btn sm">重数</span></div>`;
+const miss = (name, last, pick) => `<div class="df"><div class="fx"><div class="sp nm el">${name}</div><span class="k">上次盘到 ${last}</span></div>
+  <div class="opt2"><span class="${pick === 0 ? 'on' : ''}">没货了，记 0</span><span class="${pick === 1 ? 'on' : ''}">没盘，保持不变</span></div></div>`;
+const p3 = phone({
+  time: '14:58',
+  bar: appbar('过道 3 · 提交前核对', '86 个商品 · 13:50 开始'),
+  body: `
+  <div class="card"><div class="tri">
+    <div><b>61</b>一致</div>
+    <div><b class="up">9</b>盘盈<small>多 31 件</small></div>
+    <div><b class="dn">16</b>盘亏<small>少 47 件</small></div>
+  </div></div>
+  <div class="sec">差得多的 · 可以回去再数一遍</div>
+  <div class="card np">
+    ${diff('WALL HOOK ADHESIVE 6PK', 'KI092310', '≈30', '18', '−12', 'dn')}
+    ${diff('DISH RACK FOLDING', 'KI093155', '≈3', '9', '+6', 'up')}
+  </div>
+  <div class="sec"><span>上次在这里盘到、这次没盘到</span><span style="font-weight:400">4 个</span></div>
+  <div class="card np">
+    ${miss('BIN LINER 30L 50PK', 6, 0)}
+    ${miss('SHOE RACK 3 TIER', 2, 1)}
+    ${miss('LAUNDRY BASKET 40L', 4, -1)}
+  </div>
+  <div class="k3" style="padding:0 4px">还有 1 个。没选的不能提交；系统不会自己清零。</div>`,
+  foot: `<div class="bar"><span class="btn" style="flex:none;width:104px">继续盘</span><span class="btn pri">提交盘点</span></div>`
+});
+
+// ④ 盘完之后的商品库存页
+const mv = (t, what, n, cls = '') => `<div class="mv"><time>${t}</time><span class="sp el">${what}</span><b class="${cls}">${n}</b></div>`;
+const p4 = phone({
+  time: '15:02',
+  bar: appbar('商品库存'),
+  body: `
+  <div class="card fx" style="gap:12px">${th()}<div class="sp"><div style="font-size:15.5px;font-weight:700;line-height:21px">STORAGE BOX CLEAR 20L</div><div class="k">货号 KI091207 · 仓库</div></div></div>
+  <div class="card">
+    <div class="fx"><span class="k sp">当前库存</span><span class="k3">截至 15:00</span></div>
+    <div class="hero"><span class="qty">32</span>${src('real', '实盘 12-31 14:32')}</div>
+    <div class="stats"><div><b>2.1</b>日均销量</div><div><b>约 15 天</b>还能卖</div><div><b>3</b>今天已卖</div></div>
+  </div>
+  <div class="card c4">
+    <div class="ct">怎么算出来的</div>
+    <div class="calc">
+      <div><span>14:32 盘点：货架 10 ＋ 存放的箱 24</span><b>34</b></div>
+      <div><span>盘点之后卖出<small>14:40</small></span><b>−2</b></div>
+      <div class="tot"><span>当前库存</span><b>32</b></div>
+    </div>
+    <div class="k3" style="margin-top:6px">14:20 卖的 1 件在盘点之前，已经不在货架上，不再扣。</div>
+  </div>
+  <div class="card">
+    <div class="ct">预测对比</div>
+    <div class="stats nb"><div><b><span class="qty est" style="font-size:16px;line-height:22px">38</span></b>盘点时的预测</div><div><b>34</b>实盘</div><div><b class="dn">多估 4</b>差 12%</div></div>
+    <div class="k3" style="margin-top:6px">以后以实盘为准；这个差用来校验没盘过的商品。</div>
+  </div>
+  <div class="card">
+    <div class="ct">流水<span>查看全部</span></div>
+    ${mv('14:40', '销售', '−2')}${mv('14:32', '盘点 · 过道 3 · Emma', '−4', 'dn')}
+  </div>`
+});
+
+document.getElementById('r').innerHTML =
+  col(1, '盘点区域', '每家店自己建区域，各盘各交。已装箱、标「本店存放」的货<b>不用数</b>，系统按打包记录自动算进去；没装箱的后仓散货建一个区域照常盘。', p1) +
+  col(2, '扫码录数量', '只数<b>货架上</b>的，录的时候看不到系统里的数，免得照着填。照常收银：系统记下盘这个商品的时刻（14:32），<b>之前卖的不管，之后卖的自动扣</b>。多码商品扫哪个码都记到同一个库存；套装扫哪个子项的码，就盘哪个子项。', p2) +
+  col(3, '提交前核对', '差得多的可以回去重数。上次在这个区域盘到、这次没盘到的，<b>由盘点人选</b>「记 0」还是「保持不变」，系统不自动清零。', p3) +
+  col(4, '盘完之后', '这个商品从「预测」变成「实盘」。14:40 又卖了 2 件，库存跟着变成 32。盘点那一刻的预测值留着，用来校验预测。', p4);
+</script>
+</body>
+</html>

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分店库存 · Web 后台 ③ 入库单据</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css">
+<style>
+  /* 单据类型：中性标签。入库状态：方角标签（和圆角的「库存来源」标记区分开） */
+  .tg{font-size:11.5px;font-weight:600;border-radius:4px;padding:1px 6px;line-height:17px;white-space:nowrap;background:var(--muted);color:var(--t2);border:1px solid var(--line2)}
+  .tag{display:inline-block;font-size:12px;line-height:18px;padding:0 7px;border-radius:4px;border:1px solid;white-space:nowrap}
+  .tag.orange{background:#FFF7E6;border-color:#FFD591;color:#D46B08}
+  .tag.blue{background:#E6F4FF;border-color:#91CAFF;color:#0958D9}
+  .tag.green{background:#F6FFED;border-color:#B7EB8F;color:#389E0D}
+  .tag.grey{background:#FAFAFA;border-color:#D9D9D9;color:#8C8C8C}
+  .tbl small{display:block;font-size:11.5px;color:var(--t3);line-height:15px;margin-top:1px}
+  .ops{display:flex;gap:12px;position:relative}
+  /* 撤销入库的确认气泡 */
+  .pop{position:absolute;right:-6px;top:26px;width:268px;background:#fff;border-radius:8px;box-shadow:0 6px 16px rgba(0,0,0,.12),0 3px 6px -4px rgba(0,0,0,.12),0 9px 28px 8px rgba(0,0,0,.05);padding:12px 14px;z-index:2;font-size:13px;line-height:20px;color:var(--t2);white-space:normal}
+  .pop::before{content:"";position:absolute;top:-5px;right:34px;width:10px;height:10px;background:#fff;transform:rotate(45deg);box-shadow:-2px -2px 4px rgba(0,0,0,.05)}
+  .pop h5{font-size:14px;color:var(--t1);display:flex;gap:6px;align-items:center;margin-bottom:4px}
+  .pop h5 i{color:#FAAD14;font-size:17px}
+  .pop .f{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
+  .pop .sel{height:28px;font-size:12.5px;width:100%;justify-content:space-between;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="canvas" style="width:1552px">
+  <div class="head">
+    <h1>分店库存 · Web 后台 ③ 入库单据</h1>
+    <p>进货相关的单据都在一个列表里：供应商进货单、仓库订单、调货、其它入库和出库。每张单都能入库、撤销，库存跟着变。单据号和数字都是示例。</p>
+  </div>
+  <div id="s" style="margin-top:24px"></div>
+  <div class="notes" id="n" style="grid-template-columns:repeat(3,1fr)"></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const dash = '<span style="color:var(--t3)">—</span>';
+const row = (type, no, from, date, size, status, when, how, who, ops, cls = '') => `<tr class="${cls}"><td><span class="tg">${type}</span></td><td class="nw">${no}</td><td class="nw">${from}</td><td class="nw">${date}</td><td class="nw">${size}</td><td>${status}</td><td class="nw">${when}</td><td class="nw">${how}</td><td class="nw">${who}</td><td><div class="ops">${ops}</div></td></tr>`;
+const lk = (t, dan = false) => `<span class="lk${dan ? ' dan' : ''}">${t}</span>`;
+const pop = `<div class="pop"><h5>${ic('alert-circle')}撤销这张单的入库？</h5>96 行、1,120 件会从 Orion 的库存里减回去。流水里留一条反向记录。
+  <span class="sel">原因：点错单据 ${ic('chevron-down')}</span>
+  <div class="f"><span class="btn sm">取消</span><span class="btn sm danf">撤销入库</span></div></div>`;
+
+const main = `
+<div class="ph"><h2>分店库存</h2><span class="sel">1013 Orion ${ic('chevron-down')}</span><div class="rt"><span class="btn sm">${ic('plus')}其它入库 / 出库</span><span class="btn sm">${ic('download')}导出</span></div></div>
+${invTabs(2)}
+<div class="bn info">${ic('info-circle')}已入库的单据要改数量、删行、改分店、删除，或把完成的订单退回，都要先撤销入库。撤销不删记录，流水里多一条反向的。</div>
+<div class="kpis">
+  <div class="kpi warn"><div class="l">待入库、待签收</div><div class="v">3</div><div class="s" style="color:var(--warn)">进货单 1 · 仓库订单 1 · 调货 1</div></div>
+  <div class="kpi"><div class="l">部分入库</div><div class="v">2</div><div class="s">还有箱没签收，或有行没匹配到商品</div></div>
+  <div class="kpi"><div class="l">今天入库</div><div class="v">2,044 件</div><div class="s">2 张仓库订单，都是签收时自动入库</div></div>
+  <div class="kpi"><div class="l">近 30 天撤销</div><div class="v">2 次</div><div class="s">点错单据 1 · 数量不对重录 1</div></div>
+</div>
+<div class="ph" style="gap:8px">
+  <span class="segc"><span class="on">全部</span><span>进货单</span><span>仓库订单</span><span>调货</span><span>其它</span></span>
+  <span class="sel">状态：全部 ${ic('chevron-down')}</span>
+  <span class="sel">${ic('calendar')}近 30 天</span>
+  <span class="sel inp">${ic('search')}单据号、供应商</span>
+</div>
+<div class="panel" style="overflow:visible">
+<table class="tbl">
+  <tr><th>类型</th><th>单据</th><th>供应商 / 来源</th><th>单据日期</th><th>行数 · 件数</th><th>入库状态</th><th>入库时间</th><th>方式</th><th>操作人</th><th>操作</th></tr>
+  ${row('进货单', 'B-271845', 'Brazco', '12-30', '46 行 · 612 件', '<span class="tag orange">待入库</span><small>今天 11:06 撤销过：点错单据</small>', dash, dash, dash, lk('入库') + lk('查看'))}
+  ${row('仓库订单', 'WO-1229-07', '仓库', '12-29 出库', '128 行 · 1,540 件', '<span class="tag blue">部分入库</span><small>5 箱已签收 3 箱</small>', '今天 10:05', '签收时自动', 'Emma Walsh', lk('查看'))}
+  ${row('调货', '2 箱', '来自 Kotara', '12-31 发出', '2 箱 · 36 件', '<span class="tag orange">待签收</span>', dash, dash, dash, lk('查看'))}
+  ${row('仓库订单', 'WO-1228-03', '仓库', '12-28 出库', '96 行 · 1,120 件', '<span class="tag green">已入库</span>', '今天 09:12', '签收时自动', 'Jack Nguyen', lk('查看') + lk('撤销入库', true) + pop, 'hl')}
+  ${row('进货单', 'SI-88213', 'Dats', '12-27', '31 行 · 402 件', '<span class="tag blue">部分入库</span><small>2 行没匹配到商品</small>', '12-29 16:40', '手动', 'Emma Walsh', lk('补入库') + lk('撤销入库', true))}
+  ${row('进货单', 'INV-55102', 'Yatsal', '12-22', '18 行 · 240 件', '<span class="tag green">已入库</span>', '12-30 05:00', '自动 · 超过 7 天没点', '系统', lk('查看') + lk('撤销入库', true))}
+  ${row('其它入库', '赠品', 'Brazco', '12-29', '2 行 · 24 件', '<span class="tag green">已入库</span>', '12-29 11:20', '手动', 'Emma Walsh', lk('查看') + lk('撤销', true))}
+  ${row('调货', '1 箱', '发往 Charlestown', '12-26 发出', '1 箱 · 18 件', '<span class="tag green">已发出</span><small>本店库存已减</small>', '12-26 15:02', '发出时', 'Jack Nguyen', lk('查看') + lk('撤销发出', true))}
+  ${row('进货单', 'B-270311', 'Brazco', '12-20', '52 行 · 688 件', '<span class="tag green">已入库</span>', '12-20 10:15', '手动', 'Emma Walsh', lk('查看') + lk('撤销入库', true))}
+  ${row('其它出库', '退给供应商', 'Dats', '12-18', '3 行 · 30 件', '<span class="tag grey">已撤销</span><small>12-19 撤销：数量不对，重录</small>', '12-18 14:30', '手动', 'Emma Walsh', lk('查看'))}
+</table>
+<div class="pgn"><span style="border:0;background:none">共 47 条</span><span class="on">1</span><span>2</span><span>3</span><span style="padding:0 10px">20 条/页</span></div>
+</div>`;
+
+document.getElementById('s').innerHTML = shell('POS 后台 / <b>分店库存</b>', main);
+document.getElementById('n').innerHTML =
+  note('两张单据上的「入库状态」直接启用', '进货单和仓库订单上本来就有「入库状态」「入库日期」，新系统从没写过。这次直接用起来，不加新字段；进货单列表、仓库订单列表里这一列也改成默认显示，并加上「入库」「撤销入库」。') +
+  note('一批货只入一次', '有订单的箱按订单入库，签收只是触发；没有订单的箱（调货）才按箱入库。仓库订单按实发数量入库，没有实发数的按订货数，可以逐行改实收。套装的行展开成子项：到 1 套，每个子项各加 1 件；多码商品不管单据上是哪个码，都加在主商品上。') +
+  note('自动入库和启用日', '仓库订单签收就自动入库；供应商进货单由分店点，超过 7 天没点的自动入库，表里标「自动 · 超过 7 天没点」。每家店有一个启用日：之前的单据不补做入库，只按单据日期参与预测。');
+</script>
+</body>
+</html>
