@@ -1,4 +1,5 @@
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Api.Features.StoreOrders.Lifecycle.Application.Ports;
 using BlazorApp.Api.Features.StoreOrders.Lifecycle.Domain;
 using BlazorApp.Api.Features.StoreOrders.Lifecycle.Queries;
@@ -23,7 +24,11 @@ internal sealed class SqlSugarStoreOrderLifecyclePersistence(SqlSugarContext con
             .FirstAsync();
         return order == null
             ? null
-            : new StoreOrderLifecycleSnapshot(order.OrderGUID, order.FlowStatus);
+            : new StoreOrderLifecycleSnapshot(
+                order.OrderGUID,
+                order.FlowStatus,
+                await OrderReceiptGuard.IsReceivedAsync(_db, order)
+            );
     }
 
     public async Task<IReadOnlyList<StoreOrderLifecycleSnapshot>> HandleAsync(
@@ -34,8 +39,13 @@ internal sealed class SqlSugarStoreOrderLifecyclePersistence(SqlSugarContext con
         var orders = await _db.Queryable<WareHouseOrder>()
             .Where(candidate => orderGuids.Contains(candidate.OrderGUID) && !candidate.IsDeleted)
             .ToListAsync();
+        var received = await OrderReceiptGuard.GetReceivedAsync(_db, orders);
         return orders
-            .Select(order => new StoreOrderLifecycleSnapshot(order.OrderGUID, order.FlowStatus))
+            .Select(order => new StoreOrderLifecycleSnapshot(
+                order.OrderGUID,
+                order.FlowStatus,
+                received.Contains(order.OrderGUID)
+            ))
             .ToList();
     }
 

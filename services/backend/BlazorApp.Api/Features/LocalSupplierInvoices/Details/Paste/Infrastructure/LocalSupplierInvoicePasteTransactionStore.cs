@@ -1,5 +1,6 @@
 using BlazorApp.Api.Features.LocalSupplierInvoices.Details.Infrastructure;
 using BlazorApp.Api.Features.LocalSupplierInvoices.Details.Paste;
+using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Shared.Models;
 using SqlSugar;
 
@@ -56,8 +57,20 @@ internal sealed class LocalSupplierInvoicePasteTransactionStore
             var lockedHeader = freshHeader!;
             _ = await _locks.LockAllDetailsAsync(plan.InvoiceGuid);
             var detailRows = plan.BuildRows(lockedHeader);
+            var receipt = await InvoiceReceiptGuard.LoadAsync(_db, lockedHeader);
             if (plan.Mode == "replace")
             {
+                // 启用了库存的分店：整单替换会删掉已入库的行，要先撤销入库。
+                if (receipt.IsReceived)
+                {
+                    return await RollbackFailureAsync(
+                        new LocalSupplierInvoicePasteFailure(
+                            InvoiceReceiptGuard.Message,
+                            InvoiceReceiptGuard.ErrorCode
+                        )
+                    );
+                }
+
                 await _db.Deleteable<StoreLocalSupplierInvoiceDetails>()
                     .Where(detail =>
                         detail.InvoiceGUID == plan.InvoiceGuid && detail.IsDeleted == false
@@ -69,6 +82,7 @@ internal sealed class LocalSupplierInvoicePasteTransactionStore
                 ? await _db.Insertable(detailRows).ExecuteCommandAsync()
                 : 0;
             await _locks.UpdateHeaderTotalAsync(plan.InvoiceGuid, lockedHeader, plan.Now);
+            await receipt.ReopenForAsync(detailRows);
 
             await _db.Ado.CommitTranAsync();
             return LocalSupplierInvoicePasteTransactionResult.Success(inserted);

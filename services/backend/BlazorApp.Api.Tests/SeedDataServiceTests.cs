@@ -422,6 +422,9 @@ namespace BlazorApp.Api.Tests
                 Permissions.OrderFront.View,
                 Permissions.Orders.Create,
                 "LocalPurchase.MobileView",
+                // 分店的订货账号也管入库（2027-01-01 定）。
+                Permissions.Inventory.View,
+                Permissions.Inventory.Receive,
             };
 
             foreach (var roleName in new[] { "Order", "订货员" })

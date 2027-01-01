@@ -1307,6 +1307,33 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.Packing.IPackingService,
     BlazorApp.Api.Features.Packing.PackingService
 >();
+// 分店库存：按分店启用，没启用的店一切照旧。表由迁移 20270101.002 创建，三个权限码也由它入库。
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.IStoreInventoryOnShiftAccess,
+    BlazorApp.Api.Features.StoreInventory.StoreInventoryOnShiftAccess
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.IStoreInventoryAccessService,
+    BlazorApp.Api.Features.StoreInventory.StoreInventoryAccessService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.IStoreInventoryStockService,
+    BlazorApp.Api.Features.StoreInventory.StoreInventoryStockService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.IStoreInventoryReceiptQueryService,
+    BlazorApp.Api.Features.StoreInventory.StoreInventoryReceiptQueryService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.IStoreInventoryReceiptService,
+    BlazorApp.Api.Features.StoreInventory.StoreInventoryReceiptService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.IStoreInventorySettingsService,
+    BlazorApp.Api.Features.StoreInventory.StoreInventorySettingsService
+>();
+builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.StoreInventoryRefresher>();
+builder.Services.AddHostedService<BlazorApp.Api.Services.Background.StoreInventoryWorker>();
 // 通知平台：统一发布入口 + 站内消息收件箱 + SignalR 实时通道（单实例，分组在内存中）。
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<

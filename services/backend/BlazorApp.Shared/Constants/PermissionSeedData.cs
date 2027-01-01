@@ -122,6 +122,9 @@ namespace BlazorApp.Shared.Constants
                 .Append(Permissions.StoreTraffic.View)
                 // 员工头像审核给 StoreManager 与「店长」；与迁移 20261227.001 的授予范围一致。
                 .Append(Permissions.EmployeeProfiles.ReviewAvatarManagedStore)
+                // 分店库存的看和入库给 StoreManager 与「店长」；与迁移 20270101.002 的授予范围一致。
+                .Append(Permissions.Inventory.View)
+                .Append(Permissions.Inventory.Receive)
                 .ToList();
 
         private static IReadOnlyList<string> StoreManagerPermissionCodes { get; } =
@@ -156,6 +159,8 @@ namespace BlazorApp.Shared.Constants
                 Permissions.EmployeeProfiles.ReviewAvatarManagedStore,
                 Permissions.Container.MobileNewProductsView,
                 Permissions.StoreTraffic.View,
+                Permissions.Inventory.View,
+                Permissions.Inventory.Receive,
             };
 
         public static IReadOnlyList<string> PosTerminalLineDiscountPermissionCodes { get; } =
@@ -263,6 +268,9 @@ namespace BlazorApp.Shared.Constants
                 Permissions.OrderFront.View,
                 Permissions.Orders.Create,
                 Permissions.LocalPurchase.MobileView,
+                // 订货账号看本店库存、点入库和撤销；与迁移 20270101.002 的授予范围一致。
+                Permissions.Inventory.View,
+                Permissions.Inventory.Receive,
             };
 
         public static IReadOnlySet<string> DeprecatedPermissionCodes { get; } =
@@ -383,6 +391,10 @@ namespace BlazorApp.Shared.Constants
                 new(Permissions.Warehouse.Packing, "仓库扫码打包", "仓库管理", "移动端与 Web「扫码打包」- 总仓扫码装箱、封箱打印箱标签、组托盘、发往分店并查询商品位置；持有管理仓库或管理仓库订货权限时自动具备"),
                 new(Permissions.StorePacking.Use, "分店扫码打包", "分店管理", "移动端与 Web「扫码打包」- 分店扫码装箱、封箱打印箱标签、组托盘、本店存放、店间调货发出与扫码签收、查询商品位置；只能操作自己所属的分店"),
                 new(Permissions.StorePacking.Reopen, "分店重新开箱", "分店管理", "移动端与 Web「分店打包」- 把已封箱的箱重新打开增减商品，把已封托的托盘重新打开；箱号、托盘号不变，记下操作人和时间。只能操作自己所属的分店，需同时拥有「分店扫码打包」；店长和管理员自动具备"),
+                // 名称 / 描述须与迁移 20270101.002-store-inventory 保持一致。
+                new(Permissions.Inventory.View, "查看分店库存", "分店管理", "移动端「库存管理」与 Web「分店库存」- 查看每个商品的当前库存、来源和库存流水；只能看自己所属的分店，不显示进货价和金额"),
+                new(Permissions.Inventory.Receive, "分店入库与撤销入库", "分店管理", "移动端「库存管理」与 Web「分店库存」- 供应商进货单和仓库订单入库、逐行改实收、撤销入库；只能操作自己所属的分店，需同时拥有「查看分店库存」"),
+                new(Permissions.Inventory.Manage, "管理分店库存", "分店管理", "移动端「库存管理」与 Web「分店库存」- 查看全部分店的库存；在 Web 上按分店启用或关闭库存，设置启用日、新店模式和自动入库规则"),
                 new(Permissions.Warehouse.StartPicking, "打印配货单开始配货", "仓库管理", "Web 页面 /warehouse/store-order/picking/:id - 仓库员工打印或下载配货单时自动把订单从「已提交」推进到「配货中」；与订单编辑权限分开授权，不会随管理仓库权限自动具备"),
                 new(Permissions.Warehouse.StoreOrderReturn, "分店订单退货", "仓库管理", "Web 页面 /warehouse/store-orders 订货单明细 - 用负数发货数量录入退货（退货冲减金额，订单净额为负时开退款单）；默认无人具备，管理员手动授权，不会随管理仓库权限自动具备"),
                 new(Permissions.SupplierPreorder.Manage, "管理供应商节日预订单", "仓库管理", "Web 页面 /supplier-preorders 与 /supplier-preorders/orderers - 导入 KFC、Dats、Brazco 等节日订单表，开启参与分店，维护下单人员授权，截止锁定并导出汇总（截止后仍可修改）；默认无人具备，管理员手动授权"),
@@ -599,6 +611,8 @@ namespace BlazorApp.Shared.Constants
                         Permissions.Dashboard.View,
                         // 仓库管理可维护任意分店员工的 POS 业务权限；服务层仍限定员工目标和业务白名单。
                         Permissions.Users.ManagePosTerminalPermissions,
+                        // 看全部分店库存、按分店启用和设置；与迁移 20270101.002 的授予范围一致。
+                        Permissions.Inventory.Manage,
                     }
                 ),
                 new(

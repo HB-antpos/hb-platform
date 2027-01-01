@@ -45,11 +45,18 @@ internal static class StoreOrderLifecycleRules
     internal static StoreOrderLifecycleFailure? ValidateStatusTransition(
         int? currentStatus,
         int targetStatus,
-        bool canBypassPreorderGate
+        bool canBypassPreorderGate,
+        bool isReceived
     )
     {
         if (targetStatus == Submitted)
         {
+            // 退回之后就能改数量，而库存里已经按原来的实发数加过了：先撤销入库。
+            if (currentStatus == Completed && isReceived)
+            {
+                return StoreOrderLifecycleFailures.OrderReceived;
+            }
+
             if (currentStatus == Completed || (currentStatus == Draft && canBypassPreorderGate))
             {
                 return null;

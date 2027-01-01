@@ -934,6 +934,69 @@ public sealed class StoreOrderHqSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task StoreOrderHqSyncService_覆盖主单时保留本地入库状态_只差入库状态不算有变化()
+    {
+        var localTime = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        var hqTime = new DateTime(2026, 5, 2, 0, 0, 0, DateTimeKind.Utc);
+        await SeedLocalOrderAsync("order-received", "S001", localTime, isDeleted: false);
+        await SeedHqOrderAsync("order-received", "S001", hqTime);
+        await MarkReceivedAsync("order-received");
+
+        var first = await SyncAsync("job-received-1");
+
+        Assert.Equal(1, first.OrdersUpdated);
+        var synced = await _localDb.Queryable<WareHouseOrder>().FirstAsync(item => item.OrderGUID == "order-received");
+        Assert.Equal("HQ-order-received", synced.OrderNo);
+        // 分店已经按这张订单入库，HQ 那边还是旧值 0。
+        Assert.Equal(2, synced.InboundStatus);
+        // 其余字段都一样了，只差入库状态：不再算有变化。
+        Assert.Equal(0, (await SyncAsync("job-received-2")).OrdersUpdated);
+
+        async Task<SyncMissingOrdersResultDto> SyncAsync(string jobId)
+        {
+            var result = await CreateHqSyncService().SyncAsync(
+                StoreOrderHqSyncMode.Incremental,
+                new StoreOrderHqSyncRequestDto
+                {
+                    StoreCodes = new List<string> { "S001" },
+                    StartDate = hqTime.AddDays(-1),
+                    EndDate = hqTime.AddDays(1),
+                    ConflictStrategy = StoreOrderHqSyncConflictStrategy.HqWins,
+                },
+                jobId
+            );
+            Assert.True(result.Success, result.Message);
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task SyncMissingOrdersFromHqAsync_恢复软删订单时_不覆盖本地入库状态()
+    {
+        var oldTime = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        var hqTime = new DateTime(2026, 5, 2, 0, 0, 0, DateTimeKind.Utc);
+        await SeedLocalOrderAsync("order-a", "S001", oldTime, isDeleted: true);
+        await SeedHqOrderAsync("order-a", "S001", hqTime);
+        await MarkReceivedAsync("order-a");
+
+        var result = await CreateService().SyncMissingOrdersFromHqAsync(
+            new SyncMissingOrdersRequestDto { StoreCodes = new List<string> { "S001" } }
+        );
+
+        Assert.True(result.Success, result.Message);
+        var restored = await _localDb.Queryable<WareHouseOrder>().FirstAsync(item => item.OrderGUID == "order-a");
+        Assert.False(restored.IsDeleted);
+        Assert.Equal("HQ-order-a", restored.OrderNo);
+        Assert.Equal(2, restored.InboundStatus);
+    }
+
+    private Task MarkReceivedAsync(string orderGuid) =>
+        _localDb.Updateable<WareHouseOrder>()
+            .SetColumns(item => item.InboundStatus == 2)
+            .Where(item => item.OrderGUID == orderGuid)
+            .ExecuteCommandAsync();
+
+    [Fact]
     public async Task GetUsedBranchesAsync_同时返回本地分店和外购客户()
     {
         var externalCustomerGuid = "669C0A86-31BC-4EDF-9D4C-216E9E312CB1";

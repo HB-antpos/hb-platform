@@ -1,4 +1,5 @@
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Shared.Models;
 using SqlSugar;
 
@@ -144,13 +145,14 @@ public interface IPackingService
 /// 扫码打包：商品 → 箱 →（可选）托盘。每只箱 / 托盘有所属地点（分店或总仓），位置挂在箱 / 托盘上，商品位置由箱明细推导。
 /// 店间调货：发出方「发出」后箱变成在路上（所属地点仍是发出方），接收方扫码「签收」后所属地点才换成接收方。
 /// 同一只箱 / 同一个托盘的写入先对该行加更新锁再执行，多台设备同时操作时串行化。
-/// 本功能不改库存，也不回写订货单。
+/// 装箱、发出都不改库存，也不回写订货单；只有签收会触发分店库存给对应的仓库订单自动入库（分店启用了库存才有，见 ReceiveOrdersIntoStockAsync）。
 /// </summary>
 internal sealed partial class PackingService(
     SqlSugarContext context,
     IConfiguration configuration,
     ILogger<PackingService> logger,
-    TimeProvider? timeProvider = null
+    TimeProvider? timeProvider = null,
+    IStoreInventoryReceiptService? inventoryReceipts = null
 ) : IPackingService
 {
     internal const string CartonPrefix = "BX";

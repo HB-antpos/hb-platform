@@ -190,6 +190,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string PosBalloonInflationItemMigrationId = "20261231.004-pos-balloon-inflation-item";
     // WPF 收银端推送的额外规则（指定分店 / 指定机器各走各的版本）：新建两张空表，要先于主 API 上线。
     internal const string WpfUpdateRuleMigrationId = "20270101.001-wpf-update-rule";
+    // 分店库存第 1 批：新建四张空表和三个权限码，没有分店设置行就没有一家店启用，要先于主 API 上线。
+    internal const string StoreInventoryMigrationId = "20270101.002-store-inventory";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -801,6 +803,11 @@ internal sealed class SchemaMigrationCoordinator
             WpfUpdateRuleMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyWpfUpdateRuleAsync(cancellationToken)
+        ),
+        new(
+            StoreInventoryMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyStoreInventoryAsync(cancellationToken)
         ),
     ];
 

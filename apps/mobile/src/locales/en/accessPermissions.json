@@ -1049,6 +1049,18 @@
       "name": "Reopen cartons (store)",
       "description": "In the app and on the web (Store packing), reopen a sealed carton to add or remove products, or reopen a sealed pallet. The carton and pallet numbers stay the same, and the person and time are recorded. Limited to the stores the user belongs to; also needs Pack cartons and pallets (store). Store managers and administrators have it automatically."
     },
+    "Inventory.View": {
+      "name": "View store stock",
+      "description": "In the app (Stock) and on the web (Store stock), see the current stock, where the number comes from, and the stock history of each product. Limited to the stores the user belongs to. Purchase prices and amounts are not shown."
+    },
+    "Inventory.Receive": {
+      "name": "Receive stock and undo receipts",
+      "description": "In the app (Stock) and on the web (Store stock), receive supplier invoices and warehouse orders into stock, correct the received quantity line by line, and undo a receipt. Limited to the stores the user belongs to; also needs View store stock."
+    },
+    "Inventory.Manage": {
+      "name": "Manage store stock",
+      "description": "In the app (Stock) and on the web (Store stock), see stock for all stores. On the web, also turn stock on or off for each store and set the start date, new-store mode and automatic receiving rules."
+    },
     "Warehouse.StartPicking": {
       "name": "Start picking on print",
       "description": "Web page /warehouse/store-order/picking/:id - printing or downloading the picking sheet moves the order from Submitted to Picking. Granted separately from order editing; not included with Manage warehouse."

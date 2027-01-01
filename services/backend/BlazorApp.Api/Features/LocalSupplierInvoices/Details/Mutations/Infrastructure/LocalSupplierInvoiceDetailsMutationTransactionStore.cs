@@ -1,4 +1,5 @@
 using BlazorApp.Api.Features.LocalSupplierInvoices.Details.Infrastructure;
+using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Shared.Models;
 using SqlSugar;
 
@@ -173,6 +174,11 @@ internal sealed class LocalSupplierInvoiceDetailsMutationTransactionStore
                 .ToList();
             if (details.Any(item => !BelongsToHeader(item, invoiceGuid, lockedHeader)))
                 return await RollbackRejectedAsync("删除失败", "DELETE_ERROR");
+
+            // 启用了库存的分店：已入库的行要先撤销入库才能删。
+            var receipt = await InvoiceReceiptGuard.LoadAsync(_db, lockedHeader);
+            if (receipt.ContainsReceived(details))
+                return await RollbackRejectedAsync(InvoiceReceiptGuard.Message, InvoiceReceiptGuard.ErrorCode);
 
             var guids = details.Select(item => item.DetailGUID).ToArray();
             var affected = guids.Length == 0

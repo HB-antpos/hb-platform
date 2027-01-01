@@ -1113,17 +1113,19 @@ public sealed class DailyCloseRecordsPermissionTests
     }
 
     [Fact]
-    public void ChineseStoreManagerTemplateOnlyAddsDailyCloseStoreTrafficAndAvatarReviewOverManagerTemplate()
+    public void ChineseStoreManagerTemplateOnlyAddsStoreLevelPermissionsOverManagerTemplate()
     {
         var templates = PermissionSeedData.RolePermissionTemplates;
 
         var manager = TemplateOf(templates, "经理").PermissionCodes;
         var storeManagerCn = TemplateOf(templates, "店长").PermissionCodes;
 
-        // 店长在经理模板之上只多日结记录、分店客流统计（2026-11-30 起默认授予，只有计数）和员工头像审核。
+        // 店长在经理模板之上只多日结记录、分店客流统计（2026-11-30 起默认授予，只有计数）、员工头像审核和分店库存的查看与入库。
         Assert.Equal(
             manager.Append(Code).Append(Permissions.StoreTraffic.View)
-                .Append(Permissions.EmployeeProfiles.ReviewAvatarManagedStore).Order(StringComparer.Ordinal),
+                .Append(Permissions.EmployeeProfiles.ReviewAvatarManagedStore)
+                .Append(Permissions.Inventory.View)
+                .Append(Permissions.Inventory.Receive).Order(StringComparer.Ordinal),
             storeManagerCn.Order(StringComparer.Ordinal));
     }
 
