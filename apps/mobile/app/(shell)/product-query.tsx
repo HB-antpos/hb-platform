@@ -43,7 +43,7 @@ import { ProductPromotionSection } from "@/components/product-maintenance/Produc
 import { SearchPanel } from "@/components/product-maintenance/SearchPanel";
 import { SetCodeCompactSection } from "@/components/product-maintenance/SetCodeCompactSection";
 import { CONTAINER_NEW_PRODUCTS_PATH, isOpenedFromContainerNewProducts } from "@/modules/container-new-products/product-query-link";
-import { buildPriceUpdatesRoute } from "@/modules/price-updates/navigation";
+import { buildPriceUpdatesRoute, isOpenedFromPriceUpdates, PRICE_UPDATES_PATH } from "@/modules/price-updates/navigation";
 import { ProductPriceTaskCard } from "@/modules/product-price-task/ProductPriceTaskCard";
 import { ProductStockCard } from "@/modules/store-inventory/product-stock-card";
 import { useProductPriceTask } from "@/modules/product-price-task/use-product-price-task";
@@ -4980,15 +4980,20 @@ function ProductQueryContent() {
     }
   }, [allowInvoiceExit, detail, handleSaveAll, initialDetail, invoiceReturnState, isInvoiceExitBusy, performReturnToInvoices]);
 
-  // 从 HB新品 点进来的：顶部给一个返回入口。HB新品 还留在返回栈里，返回后筛选、页码和滚动位置都不变。
-  const openedFromNewProducts = isOpenedFromContainerNewProducts(queryParams.source);
-  const leaveToNewProducts = useCallback(() => {
-    // 连点时第二下已经不在本页，不能再退，否则会把 HB新品 也退掉。
-    if (!navigation.isFocused()) return;
+  // 从 HB新品 或「价格和标签」点进来的：顶部给一个返回入口。来源页还留在返回栈里，返回后筛选等状态都不变。
+  const sourcePage = isOpenedFromContainerNewProducts(queryParams.source)
+    ? { path: CONTAINER_NEW_PRODUCTS_PATH, label: t("actions.returnToNewProducts") }
+    : isOpenedFromPriceUpdates(queryParams.source)
+      ? { path: PRICE_UPDATES_PATH, label: t("actions.returnToPriceUpdates") }
+      : null;
+  const sourcePagePath = sourcePage?.path;
+  const leaveToSourcePage = useCallback(() => {
+    // 连点时第二下已经不在本页，不能再退，否则会把来源页也退掉。
+    if (!sourcePagePath || !navigation.isFocused()) return;
     if (router.canGoBack()) router.back();
-    else router.replace(CONTAINER_NEW_PRODUCTS_PATH as unknown as Parameters<typeof router.replace>[0]);
-  }, [navigation, router]);
-  const handleBackToNewProducts = useCallback(() => {
+    else router.replace(sourcePagePath as unknown as Parameters<typeof router.replace>[0]);
+  }, [navigation, router, sourcePagePath]);
+  const handleBackToSourcePage = useCallback(() => {
     if (isInvoiceExitBusy()) {
       setSnackbarMessage(t("messages.finishCurrentAction"));
       return;
@@ -4996,12 +5001,12 @@ function ProductQueryContent() {
     if (isStorePriceDirty(detail, initialDetail)) {
       Alert.alert(t("actions.unsavedTitle"), t("actions.unsavedDescription"), [
         { text: t("actions.continueEditing"), style: "cancel" },
-        { text: t("actions.discardAndReturn"), style: "destructive", onPress: leaveToNewProducts },
+        { text: t("actions.discardAndReturn"), style: "destructive", onPress: leaveToSourcePage },
       ]);
       return;
     }
-    leaveToNewProducts();
-  }, [detail, initialDetail, isInvoiceExitBusy, leaveToNewProducts, t]);
+    leaveToSourcePage();
+  }, [detail, initialDetail, isInvoiceExitBusy, leaveToSourcePage, t]);
 
   const storePrice = detail?.storePrice;
   const clearancePrice = detail?.clearancePrice;
@@ -5230,10 +5235,10 @@ function ProductQueryContent() {
           }}
         />
       ) : null}
-      {openedFromNewProducts ? (
-        <View style={styles.newProductsBackRow}>
-          <Button compact mode="text" icon="chevron-left" onPress={handleBackToNewProducts}>
-            {t("actions.returnToNewProducts")}
+      {sourcePage ? (
+        <View style={styles.sourcePageBackRow}>
+          <Button compact mode="text" icon="chevron-left" onPress={handleBackToSourcePage}>
+            {sourcePage.label}
           </Button>
         </View>
       ) : null}
@@ -6432,7 +6437,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#fff",
     gap: 8,
   },
-  newProductsBackRow: {
+  sourcePageBackRow: {
     flexDirection: "row",
     paddingHorizontal: 4,
   },

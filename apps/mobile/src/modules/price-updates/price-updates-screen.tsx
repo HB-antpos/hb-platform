@@ -62,7 +62,7 @@ import { CancelTasksDialog } from "./cancel-tasks-dialog";
 import { canCancelPriceTasks, distinctProductCodes, normalizeCancelNote, runCancelByProduct } from "./cancel";
 import { PriceLabelPrintBusyError, runPriceLabelPrintExclusive } from "./price-label-print-lock";
 import { groupCompletedTasksByDay, mergeUniqueTasks, summarizeSelection } from "./presentation";
-import { parsePriceUpdatesParams } from "./navigation";
+import { buildTaskProductQueryRoute, parsePriceUpdatesParams } from "./navigation";
 import { isStoreOverdueFlagged } from "./overview";
 import { PriceUpdateProgressSheet } from "./price-update-progress-sheet";
 import { loadAllTasks, resolveSelectAllState, resolveSelectedTasks } from "./selection";
@@ -583,10 +583,7 @@ export function PriceUpdatesScreen() {
 
   const handleViewProduct = useCallback(
     (task: StorePriceUpdateTask) => {
-      router.push({
-        pathname: "/(shell)/product-query",
-        params: { productCode: task.productCode, storeCode: task.storeCode },
-      });
+      router.push(buildTaskProductQueryRoute(task));
     },
     [router]
   );
