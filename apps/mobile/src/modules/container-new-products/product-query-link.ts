@@ -1,6 +1,19 @@
 import type { ContainerNewProductItem } from "./types";
 
 export const PRODUCT_QUERY_PATH = "/(shell)/product-query";
+export const CONTAINER_NEW_PRODUCTS_PATH = "/(shell)/container-new-products";
+/** 来源标记：商品查询页看到它，就在顶部显示「返回 HB新品」。 */
+const CONTAINER_NEW_PRODUCTS_SOURCE = "container-new-products";
+
+export type ProductQueryParams = { productCode: string; storeCode: string; source: typeof CONTAINER_NEW_PRODUCTS_SOURCE };
+
+export function buildProductQueryParams(productCode: string, storeCode: string): ProductQueryParams {
+  return { productCode, storeCode, source: CONTAINER_NEW_PRODUCTS_SOURCE };
+}
+
+export function isOpenedFromContainerNewProducts(source: string | string[] | undefined): boolean {
+  return (Array.isArray(source) ? source[0] : source) === CONTAINER_NEW_PRODUCTS_SOURCE;
+}
 
 /**
  * 点击新品卡片的去向：
@@ -9,7 +22,7 @@ export const PRODUCT_QUERY_PATH = "/(shell)/product-query";
  * - 明确未建档（isCreated === false）→ 不跳转，提示等仓库完成创建。
  */
 export type ProductTapAction =
-  | { type: "open"; pathname: typeof PRODUCT_QUERY_PATH; params: { productCode: string; storeCode: string } }
+  | { type: "open"; pathname: typeof PRODUCT_QUERY_PATH; params: ProductQueryParams }
   | { type: "pending" };
 
 export function isAwaitingWarehouseCreation(item: Pick<ContainerNewProductItem, "isCreated">): boolean {
@@ -21,7 +34,7 @@ export function resolveProductTap(
   storeCode: string,
 ): ProductTapAction {
   if (isAwaitingWarehouseCreation(item)) return { type: "pending" };
-  return { type: "open", pathname: PRODUCT_QUERY_PATH, params: { productCode: item.productCode, storeCode } };
+  return { type: "open", pathname: PRODUCT_QUERY_PATH, params: buildProductQueryParams(item.productCode, storeCode) };
 }
 
 /** 「重新检查」刷新列表后找回同一行：同一货柜同一商品（不区分大小写，与后端分组口径一致）。 */
