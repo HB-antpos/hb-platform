@@ -26,6 +26,29 @@ export const TEMPORARY_ACCESS_LABEL_KEYS: Record<TemporaryAccessFeatureKey, stri
   packing: "workbench:routes.packing",
 };
 
+/**
+ * 店员打卡上班就能用的页面：不用店长逐个授权，账号数据里没有对应的授权记录，此刻能不能用只看菜单里有没有。
+ * 不能并进 TEMPORARY_ACCESS_FEATURE_KEYS，那份是店长能授予的功能。
+ */
+const ON_SHIFT_ROUTES: Readonly<Record<string, { permissions: readonly string[]; labelKey: string }>> = {
+  "store-inventory": {
+    // 有其中一个就是正式能用：管库存设置的账号只有 Manage，后端也把它当 View 用。
+    permissions: [PERMISSIONS.Inventory.View, PERMISSIONS.Inventory.Manage],
+    labelKey: "workbench:routes.storeInventory",
+  },
+};
+
+export function isOnShiftRoute(routeName: string): boolean {
+  return routeName in ON_SHIFT_ROUTES;
+}
+
+/** 临时页面的名字；两份清单里都没有的返回 null。 */
+export function temporaryRouteLabelKey(routeName: string): string | null {
+  return ON_SHIFT_ROUTES[routeName]?.labelKey
+    ?? TEMPORARY_ACCESS_LABEL_KEYS[routeName as TemporaryAccessFeatureKey]
+    ?? null;
+}
+
 type HasPermission = (permission: string) => boolean;
 
 /**
@@ -42,6 +65,7 @@ export function mayUseTemporaryAccess(input: {
   return (
     input.items.length > 0
     || TEMPORARY_ACCESS_FEATURE_KEYS.some((key) => !input.hasPermission(TEMPORARY_ACCESS_PERMISSIONS[key]))
+    || Object.values(ON_SHIFT_ROUTES).some(({ permissions }) => !permissions.some(input.hasPermission))
   );
 }
 
@@ -117,13 +141,14 @@ export function findRouteForPath(pathname: string, routeNames: readonly string[]
   return root ? routeNames.find((routeName) => routeName === root) ?? null : null;
 }
 
-/** 失效原因：服务端给了状态就照实说；没有记录说明到期或被店长收回。 */
-export type TemporaryAccessLostReason = "clockedOut" | "storeClosed" | "waitingClockIn" | "ended";
+/** 失效原因：服务端给了状态就照实说；没有记录说明到期或被店长收回；打卡就能用的页面只会是下班或闭店。 */
+export type TemporaryAccessLostReason = "clockedOut" | "storeClosed" | "waitingClockIn" | "ended" | "offShift";
 
 export function resolveLostReason(
   items: readonly TemporaryAccessItem[],
   routeName: string,
 ): TemporaryAccessLostReason {
+  if (isOnShiftRoute(routeName)) return "offShift";
   const statuses = new Set(items.filter((item) => item.routeName === routeName).map((item) => item.status));
   if (statuses.has("clockedOut")) return "clockedOut";
   if (statuses.has("storeClosed")) return "storeClosed";

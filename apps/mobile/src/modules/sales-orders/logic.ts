@@ -7,6 +7,7 @@ import type {
   SalesOrderFilters,
   SalesOrderLine,
   SalesOrderListItem,
+  SalesOrderMatchedProduct,
   SalesOrderListPage,
   SalesOrderQueryBody,
   SalesOrderRange,
@@ -227,6 +228,15 @@ export function countActiveSalesOrderFilters(
   if (filters.branchCodes.length > 0) count++;
   if (filters.orderType !== -1) count++;
   return count;
+}
+
+/** 这一行是不是关键词搜到的商品；搜到的是套装里的某个子项时，只认卖了那个子项的行。 */
+export function isMatchedSalesOrderLine(line: SalesOrderLine, matched: readonly SalesOrderMatchedProduct[]) {
+  return matched.some(
+    (product) =>
+      product.productCode === line.productCode
+      && (product.setItemNumber == null || product.setItemNumber === line.setItemNumber),
+  );
 }
 
 /**

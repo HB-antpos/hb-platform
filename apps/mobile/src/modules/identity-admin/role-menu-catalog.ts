@@ -69,6 +69,8 @@ const WEB_MENU: MenuSource[] = ([
   ["/pos-admin/myob", "MYOB integration", "MYOB 对接", ["Myob.Connection.Manage", "Myob.Employee.Bind", "Myob.Payslip.ViewManagedStore", "Myob.Payslip.ViewAllStores", "Attendance.Payroll.Edit"]],
   ["/pos-admin/sales-orders", "Sales orders", "销售订单", ["Orders.View"]],
   ["/pos-admin/local-supplier-invoices", "Local supplier invoices", "本地供应商发票", ["LocalPurchase.View"]],
+  // 分店库存：凭 Inventory.View；名下没有店启用库存时，后端会把这一项从菜单里去掉。
+  ["/pos-admin/store-inventory", "Store stock", "分店库存", ["Inventory.View"]],
   // 分店打包（Web「收银管理」组）：只认 StorePacking.Use；总仓打包在「仓库管理 → 仓库打包」。
   ["/packing", "Store packing", "分店打包", ["StorePacking.Use"]],
 ] as MenuRow[]).map(toSource("web"));
@@ -89,6 +91,8 @@ const MOBILE_MENU: MenuSource[] = ([
   ["packing", "Store packing", "分店打包", ["StorePacking.Use"]],
   ["domestic-purchase", "China purchasing", "国内采购", ["DomesticPurchase.ManageProducts"]],
   ["local-supplier-invoices", "Local supplier invoices", "本地供应商发票", ["LocalPurchase.MobileView", "LocalPurchase.View"]],
+  // 与后端 FullAppMenu 的 store-inventory 一致：只认 Inventory.View；店员打卡上班后自动出现，不在角色菜单里体现。
+  ["store-inventory", "Store stock", "库存管理", ["Inventory.View"]],
   ["advertisements", "Advertisements", "广告", ["Advertisements.View"]],
   ["promotions", "Promotions", "促销", ["Promotions.View"]],
   ["product-query", "Product query", "商品查询", ["StoreProducts.View"]],

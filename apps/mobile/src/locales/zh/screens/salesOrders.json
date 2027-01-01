@@ -100,9 +100,19 @@
     "noLines": "该订单没有商品明细",
     "matched": "关键词命中",
     "lineDiscount": "折 {{value}}",
+    "returns": "退货",
+    "originalReceipt": "原小票 {{time}}",
     "payments": "支付信息",
     "noPayments": "没有支付记录",
     "paymentMethod": "支付方式 {{value}}"
+  },
+  "setSale": {
+    "child": "子项",
+    "barcodeTail": "条码尾号 {{digits}}",
+    "whole": "整套",
+    "wholeNote": "{{total}} 个子项各 1 件",
+    "unresolved": "没分出子项",
+    "unresolvedNote": "几个子项的码或价格一样"
   },
   "messages": {
     "reviewUnavailable": "当前模式不提供 POS 订单查询",

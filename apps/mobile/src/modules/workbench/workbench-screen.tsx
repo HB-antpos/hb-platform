@@ -46,6 +46,7 @@ import { seasonalCardQueryKeys } from "@/modules/seasonal-cards/hooks";
 import { useCartSummary } from "@/modules/shop/use-cart-summary";
 import { useStores } from "@/modules/shop/use-stores";
 import type { Store } from "@/modules/shop/types";
+import { refreshInventory, useInventoryBadge } from "@/modules/store-inventory/use-store-inventory";
 import { temporaryRouteNames } from "@/modules/temporary-access/logic";
 import { TemporaryAccessCard } from "@/modules/temporary-access/workbench-card";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -262,12 +263,15 @@ export function WorkbenchScreen() {
     isDeviceMode,
     isWarehouseStaffOnly,
   } = useAppNavigationAccess();
+  const inventoryBadge = useInventoryBadge();
   // 工作台入口角标按路由名查表；未登记的路由不显示角标。
   const pendingCountByRouteName: Record<string, number> = {
     "employee-profile-review": pendingProfileReviewCount,
     "price-updates": pendingPriceUpdateCount,
     "container-new-products": newProductKindCount,
     "seasonal-cards": seasonalCardPendingCount,
+    // 「库存管理」入口：还有几张进货单、仓库订单没入完。
+    "store-inventory": inventoryBadge,
     // 「人脸比对」入口：当前登录人还没看的黑名单命中通知数（沿用浅红胶囊角标；折叠分组汇总会自动累加）。
     "face-hub": faceHitUnreadCount,
   };
@@ -490,6 +494,7 @@ export function WorkbenchScreen() {
         // HB新品角标缓存 5 分钟，下拉刷新时强制重取（按前缀匹配所有分店）
         queryClient.invalidateQueries({ queryKey: ["container-new-products"] }),
         queryClient.invalidateQueries({ queryKey: seasonalCardQueryKeys().tasksAll }),
+        refreshInventory(queryClient),
       ]);
     } finally {
       setRefreshing(false);

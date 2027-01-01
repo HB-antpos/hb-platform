@@ -7,15 +7,16 @@ import { subscribeApiForbidden } from "@/shared/api/forbidden-events";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { useAuthStore } from "@/store/auth-store";
 import {
-  TEMPORARY_ACCESS_LABEL_KEYS,
   findLostTemporaryRoutes,
   findRouteForPath,
+  isOnShiftRoute,
   mayUseTemporaryAccess,
   resolveLostReason,
+  temporaryRouteLabelKey,
   temporaryRouteNames,
 } from "./logic";
 import { refreshTemporaryAccess } from "./refresh";
-import type { TemporaryAccessFeatureKey, TemporaryAccessItem } from "./types";
+import type { TemporaryAccessItem } from "./types";
 
 /** 回到前台时的最短间隔：来回切 App 不重复请求。 */
 const FOREGROUND_MIN_INTERVAL_MS = 60_000;
@@ -52,7 +53,8 @@ export function useTemporaryAccessSync({
 
   const enabled = menuReady && mayUseTemporaryAccess({ isAuthenticated, isReviewSession, hasPermission, items });
   const temporaryRoutes = useMemo(() => temporaryRouteNames(menuItems), [menuItems]);
-  const hasItems = items.length > 0;
+  // 打卡就能用的页面没有授权记录，只出现在菜单里，同样要定时核对才发现得了闭店。
+  const needsPolling = items.length > 0 || temporaryRoutes.length > 0;
   const hasActive = items.some((item) => item.status === "active");
   const mayHitForbidden = hasActive || temporaryRoutes.length > 0;
 
@@ -67,10 +69,10 @@ export function useTemporaryAccessSync({
   }, [appActive, enabled]);
 
   useEffect(() => {
-    if (!enabled || !appActive || !hasItems) return undefined;
+    if (!enabled || !appActive || !needsPolling) return undefined;
     const timer = setInterval(() => void refreshTemporaryAccess(), POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [appActive, enabled, hasItems]);
+  }, [appActive, enabled, needsPolling]);
 
   useEffect(() => {
     if (!enabled || !mayHitForbidden) return undefined;
@@ -80,8 +82,8 @@ export function useTemporaryAccessSync({
   }, [enabled, mayHitForbidden]);
 
   // 菜单里有临时页面、账号数据里却没有使用中的授权（断网恢复后只有菜单重试成功）：补拉一次，
-  // 否则价格更新页不知道自己能操作哪家店。
-  const menuAheadOfUser = enabled && temporaryRoutes.length > 0 && !hasActive;
+  // 否则价格更新页不知道自己能操作哪家店。打卡就能用的页面本来就没有授权记录，不算。
+  const menuAheadOfUser = enabled && !hasActive && temporaryRoutes.some((routeName) => !isOnShiftRoute(routeName));
   useEffect(() => {
     if (menuAheadOfUser) {
       void refreshTemporaryAccess({ minIntervalMs: FOREGROUND_MIN_INTERVAL_MS });
@@ -115,7 +117,7 @@ export function useTemporaryAccessSync({
     }
     if (notifiedPathRef.current === pathname) return;
     notifiedPathRef.current = pathname;
-    const labelKey = TEMPORARY_ACCESS_LABEL_KEYS[routeName as TemporaryAccessFeatureKey];
+    const labelKey = temporaryRouteLabelKey(routeName);
     router.dismissTo(TAB_PATHS.workbench as Parameters<typeof router.dismissTo>[0]);
     Alert.alert(
       t("lost.title", { name: labelKey ? t(labelKey) : t("card.title") }),

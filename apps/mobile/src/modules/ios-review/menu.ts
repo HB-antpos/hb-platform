@@ -72,6 +72,7 @@ export const IOS_REVIEW_MENU_ITEMS: ReadonlyArray<AppNavigationMenuItem> = [
   { routeName: "containers", titleKey: "tabs.containers", icon: "archive-outline", permission: "Container.View", order: 40 },
   { routeName: "domestic-purchase", titleKey: "tabs.domesticPurchase", icon: "shopping-outline", permission: "DomesticPurchase.ManageProducts", order: 45 },
   { routeName: "local-supplier-invoices", titleKey: "tabs.localSupplierInvoices", icon: "receipt-text-outline", permission: "LocalPurchase.View", order: 46 },
+  { routeName: "store-inventory", titleKey: "tabs.storeInventory", icon: "package-variant-closed-check", permission: "Inventory.View", order: 46 },
   { routeName: "advertisements", titleKey: "tabs.advertisements", icon: "image-multiple", permission: "Advertisements.View", order: 47 },
   { routeName: "promotions", titleKey: "tabs.promotions", icon: "ticket-percent-outline", permission: "Promotions.View", order: 48 },
   { routeName: "product-query", titleKey: "tabs.productQuery", icon: "barcode-scan", permission: "StoreProducts.View", order: 50 },

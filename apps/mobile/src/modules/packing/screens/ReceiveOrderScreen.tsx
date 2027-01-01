@@ -8,6 +8,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PickHeader } from "@/modules/warehouse-picking/components/PickHeader";
 import { playScanFeedbackSound } from "@/modules/scanner/scan-sound";
+import { storeInventoryKeys } from "@/modules/store-inventory/query-keys";
 import { useAuthStore } from "@/store/auth-store";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { fetchOrderReceive, receiveOrder } from "../api";
@@ -62,6 +63,8 @@ export function ReceiveOrderScreen({ orderGuid }: { orderGuid: string }) {
     void queryClient.invalidateQueries({ queryKey: ["packing", "incoming"] });
     void queryClient.invalidateQueries({ queryKey: ["packing", "cartons"] });
     void queryClient.invalidateQueries({ queryKey: ["packing", "pallets"] });
+    // 开了库存的店签收就自动入库：待入库的单据、库存都变了。
+    void queryClient.invalidateQueries({ queryKey: storeInventoryKeys.all });
   };
 
   const receiveAll = async (actualCount: number) => {

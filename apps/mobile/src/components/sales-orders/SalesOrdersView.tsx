@@ -330,7 +330,7 @@ function OrderCard({ item, onPress }: { item: SalesOrderListItem; onPress: () =>
           <Icon source="target" size={14} color={HB_COLORS.warning} />
           <Text numberOfLines={1} style={styles.matchedText}>
             {t("card.matched", {
-              code: matched.itemNumber ?? matched.productCode,
+              code: matched.setItemNumber ?? matched.itemNumber ?? matched.productCode,
               name: matched.productName ?? "",
               quantity: matched.quantity,
             })}

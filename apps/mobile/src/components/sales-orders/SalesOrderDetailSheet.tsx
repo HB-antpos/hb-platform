@@ -9,13 +9,14 @@ import type { InvoiceAction } from "@/modules/sales-orders/invoice";
 import { useSalesOrderReceipt } from "@/modules/sales-orders/use-sales-order-receipt";
 import {
   SALES_ORDER_REFUND_TYPE,
+  isMatchedSalesOrderLine,
   resolveSalesOrderRefundTone,
   summarizeSalesOrderLines,
 } from "@/modules/sales-orders/logic";
 import type {
   SalesOrderDetail,
+  SalesOrderLine,
   SalesOrderListItem,
-  SalesOrderMatchedProduct,
 } from "@/modules/sales-orders/types";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { productThumbnailUri } from "@/shared/utils/product-image";
@@ -23,6 +24,7 @@ import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { ReceiptPaper } from "./ReceiptPaper";
 import { ReceiptQrOverlay } from "./ReceiptQrOverlay";
 import { REFUND_TONES, SalesOrderRefundTag, SalesOrderStatusTag } from "./SalesOrderStatusTag";
+import { SetSaleLabel } from "./SetSaleLabel";
 import { formatSalesOrderMoney, formatSalesOrderTime } from "./format";
 
 /** 明细行缩略图边长（dp）。 */
@@ -58,9 +60,7 @@ export function SalesOrderDetailSheet({
   const order = detail?.order ?? summary;
   // 含退款商品：整单金额不为负是部分退款（橙），为负是整单退款（红）。
   const refundTone = order ? resolveSalesOrderRefundTone(order) : null;
-  const matchedCodes = new Set(
-    (summary?.matchedProducts ?? []).map((product: SalesOrderMatchedProduct) => product.productCode),
-  );
+  const matchedProducts = summary?.matchedProducts ?? [];
 
   // 页签：默认停在「小票」（与收银机打印一致的纸面），原商品明细保留为第二个页签。
   const [tab, setTab] = useState<"receipt" | "items">("receipt");
@@ -285,53 +285,35 @@ export function SalesOrderDetailSheet({
                 })}
               </Text>
             </View>
-            {detail.lines.length === 0 ? (
+            {detail.lines.length === 0 && detail.returns.length === 0 ? (
               <Text style={styles.empty}>{t("detail.noLines")}</Text>
             ) : (
-              detail.lines.map((line, index) => {
-                const matched = line.productCode != null && matchedCodes.has(line.productCode);
-                return (
-                  <View
-                    key={`${line.productCode ?? "line"}-${index}`}
-                    style={[styles.line, matched ? styles.lineMatched : null]}
-                  >
-                    {/* 左侧缩略图（主档无图或加载失败时显示占位），右侧保持原有文字布局 */}
-                    <ProductImageBox
-                      uri={productThumbnailUri(line.productImage, 96)}
-                      size={LINE_IMAGE_SIZE}
-                      label={line.productName ?? line.itemNumber ?? line.productCode ?? ""}
-                    />
-                    <View style={styles.lineBody}>
-                      <View style={styles.row}>
-                        <Text style={styles.lineCode}>
-                          {line.itemNumber ?? line.productCode ?? "—"}
-                        </Text>
-                        {matched ? (
-                          <Text style={styles.matchedTag}>{t("detail.matched")}</Text>
-                        ) : null}
-                      </View>
-                      <Text numberOfLines={2} style={styles.lineName}>
-                        {line.productName ?? "—"}
-                      </Text>
-                      <View style={styles.row}>
-                        <Text style={styles.meta}>
-                          {line.quantity ?? 0} × {formatSalesOrderMoney(line.unitPrice)}
-                          {line.discountAmount ? (
-                            <Text style={styles.lineDiscount}>
-                              {"  "}
-                              {t("detail.lineDiscount", {
-                                value: formatSalesOrderMoney(line.discountAmount),
-                              })}
-                            </Text>
-                          ) : null}
-                        </Text>
-                        <Text style={styles.lineAmount}>{formatSalesOrderMoney(line.actualAmount)}</Text>
-                      </View>
-                    </View>
-                  </View>
-                );
-              })
+              detail.lines.map((line, index) => (
+                <OrderLine
+                  key={`${line.productCode ?? "line"}-${index}`}
+                  line={line}
+                  matched={isMatchedSalesOrderLine(line, matchedProducts)}
+                />
+              ))
             )}
+
+            {/* 退货不算进上面的几种几件；金额已经从订单的合计里减掉了。 */}
+            {detail.returns.length > 0 ? (
+              <>
+                <Text style={[styles.sectionTitle, styles.sectionSpacing]}>{t("detail.returns")}</Text>
+                {detail.returns.map((line, index) => (
+                  <OrderLine
+                    key={`${line.productCode ?? "return"}-${index}`}
+                    line={line}
+                    note={
+                      line.originalOrderTime
+                        ? t("detail.originalReceipt", { time: formatSalesOrderTime(line.originalOrderTime, true) })
+                        : undefined
+                    }
+                  />
+                ))}
+              </>
+            ) : null}
 
             <Text style={[styles.sectionTitle, styles.sectionSpacing]}>{t("detail.payments")}</Text>
             {detail.payments.length === 0 ? (
@@ -387,6 +369,49 @@ export function SalesOrderDetailSheet({
       ) : null}
       </View>
     </InsightSheet>
+  );
+}
+
+function OrderLine({ line, matched = false, note }: { line: SalesOrderLine; matched?: boolean; note?: string }) {
+  const { t } = useAppTranslation("salesOrders");
+  return (
+    <View style={[styles.line, matched ? styles.lineMatched : null]}>
+      {/* 左侧缩略图（主档无图或加载失败时显示占位），右侧保持原有文字布局 */}
+      <ProductImageBox
+        uri={productThumbnailUri(line.productImage, 96)}
+        size={LINE_IMAGE_SIZE}
+        label={line.productName ?? line.itemNumber ?? line.productCode ?? ""}
+      />
+      <View style={styles.lineBody}>
+        <View style={styles.row}>
+          <Text style={styles.lineCode}>
+            {line.itemNumber ?? line.productCode ?? "—"}
+          </Text>
+          {matched ? (
+            <Text style={styles.matchedTag}>{t("detail.matched")}</Text>
+          ) : null}
+        </View>
+        <Text numberOfLines={2} style={styles.lineName}>
+          {line.productName ?? "—"}
+        </Text>
+        <SetSaleLabel line={line} />
+        {note ? <Text style={styles.meta}>{note}</Text> : null}
+        <View style={styles.row}>
+          <Text style={styles.meta}>
+            {line.quantity ?? 0} × {formatSalesOrderMoney(line.unitPrice)}
+            {line.discountAmount ? (
+              <Text style={styles.lineDiscount}>
+                {"  "}
+                {t("detail.lineDiscount", {
+                  value: formatSalesOrderMoney(line.discountAmount),
+                })}
+              </Text>
+            ) : null}
+          </Text>
+          <Text style={styles.lineAmount}>{formatSalesOrderMoney(line.actualAmount)}</Text>
+        </View>
+      </View>
+    </View>
   );
 }
 
