@@ -52,4 +52,14 @@ const workbenchSource = read("src/modules/workbench/workbench-screen.tsx");
 assert.match(workbenchSource, /"price-updates": pendingPriceUpdateCount/);
 assert.match(workbenchSource, /"employee-profile-review": pendingProfileReviewCount/, "员工档案审核角标必须保持原行为");
 
+// 任务卡片「查看商品」→ 商品查询页顶部有「返回价格和标签」，按钮文字跟页面名一致
+assert.match(read("src/modules/price-updates/price-updates-screen.tsx"), /router\.push\(buildTaskProductQueryRoute\(task\)/, "跳转必须带来源标记，否则查询页没有返回入口");
+const productQuerySource = read("app/(shell)/product-query.tsx");
+assert.match(
+  productQuerySource,
+  /isOpenedFromPriceUpdates\(queryParams\.source\)\s*\? \{ path: PRICE_UPDATES_PATH, label: t\("actions\.returnToPriceUpdates"\) \}/
+);
+assert.equal(readJson("src/locales/zh/screens/productQuery.json").actions.returnToPriceUpdates, "返回价格和标签");
+assert.equal(readJson("src/locales/en/screens/productQuery.json").actions.returnToPriceUpdates, "Back to Prices & labels");
+
 console.log("price-updates/route-contract.test.ts: ok");
