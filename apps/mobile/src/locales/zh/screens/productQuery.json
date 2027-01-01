@@ -9,6 +9,7 @@
   },
   "actions": {
     "returnToInvoiceDetails": "返回发票明细",
+    "returnToNewProducts": "返回 HB新品",
     "saveAndReturnToInvoice": "保存并返回发票明细",
     "invoiceStoreLocked": "发票分店已固定",
     "unsavedTitle": "有未保存的价格修改",
