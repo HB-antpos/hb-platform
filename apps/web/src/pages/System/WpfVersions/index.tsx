@@ -75,9 +75,15 @@ import {
   isWpfRollbackTarget,
   normalizeWpfReleaseChannel,
 } from './logic'
+import { registerPageMessages } from '../../../i18n/registerPageMessages'
 import { getWpfRuleErrorCopy, getWpfRulesUsingVersion } from './ruleLogic'
 import WpfDownloadQrCode from './WpfDownloadQrCode'
 import WpfUpdateRulesCard, { type WpfDefaultPolicyRow } from './WpfUpdateRulesCard'
+import wpfVersionsMessagesEn from './wpfVersionsMessages.en.json'
+import wpfVersionsMessagesZh from './wpfVersionsMessages.zh.json'
+
+// 推送规则相关的文案随本页代码块懒加载，不进首屏 i18n 包（首屏 gzip 预算很紧）。
+registerPageMessages({ zh: wpfVersionsMessagesZh, en: wpfVersionsMessagesEn })
 import { MeasuredTable } from '../../../components/MeasuredTable'
 
 const { Text, Paragraph } = Typography
@@ -1109,12 +1115,12 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
               </>
             ) : null}
             <Popconfirm
-              title={t('system.wpfVersions.setCurrentConfirm', '将此版本设为默认版本？没有被额外规则命中的收银机将在下次检查更新时获取该版本。')}
+              title={t('system.wpfVersions.setDefaultConfirm', '将此版本设为默认版本？没有被额外规则命中的收银机将在下次检查更新时获取该版本。')}
               disabled={!canManageAppDownloads || cannotPromote}
               onConfirm={() => void handleSetCurrent(record)}
             >
               <Button size="small" disabled={!canManageAppDownloads || cannotPromote}>
-                {t('system.wpfVersions.setCurrent', '设为默认版本')}
+                {t('system.wpfVersions.setDefault', '设为默认版本')}
               </Button>
             </Popconfirm>
             <Button
@@ -1256,7 +1262,7 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
       {/* 默认策略仍用原来的表单和接口，只是从列表最后一行的「编辑」打开；forceRender 让表单在弹窗关着时也保持挂载。 */}
       <Modal
         open={defaultPolicyOpen}
-        title={t('system.wpfVersions.policyTitle', '默认策略')}
+        title={t('system.wpfVersions.defaultPolicyTitle', '默认策略')}
         width={920}
         footer={null}
         forceRender

@@ -186,7 +186,7 @@ assertEqual(
 )
 assertEqual(getWpfRuleErrorCopy('SOMETHING_ELSE'), null, '认不出的错误码交给调用方用原始信息')
 
-// ---- 文案：规则卡片、规则逻辑里引用的 key 中英文都要有 ----
+// ---- 文案：规则卡片、规则逻辑里引用的 key，在「全局语言文件 ∪ 本页懒注册的消息文件」里中英文都要有 ----
 function getNestedValue(source: Record<string, unknown>, path: string): unknown {
   return path.split('.').reduce<unknown>(
     (current, part) => (current && typeof current === 'object' ? (current as Record<string, unknown>)[part] : undefined),
@@ -203,9 +203,21 @@ for (const localeName of ['en', 'zh'] as const) {
   const locale = JSON.parse(
     readFileSync(resolve(process.cwd(), `src/i18n/locales/${localeName}.json`), 'utf8'),
   ) as Record<string, unknown>
+  const pageMessages = JSON.parse(readFileSync(
+    resolve(process.cwd(), `src/pages/System/WpfVersions/wpfVersionsMessages.${localeName}.json`),
+    'utf8',
+  )) as Record<string, unknown>
   for (const key of localeKeys) {
-    assertTruthy(typeof getNestedValue(locale, key) === 'string', `${localeName} 语言文件缺少 ${key}`)
+    assertTruthy(
+      typeof (getNestedValue(locale, key) ?? getNestedValue(pageMessages, key)) === 'string',
+      `${localeName} 文案缺少 ${key}`,
+    )
   }
+  // 规则文案不能回到全局语言文件里：那两份文件打进首屏包，预算只剩一两百字节。
+  assertTruthy(
+    getNestedValue(locale, 'system.wpfVersions.rules') === undefined,
+    `${localeName} 全局语言文件不应包含推送规则文案`,
+  )
 }
 
 // ---- 接口封装：路径、请求体、错误明细 ----
