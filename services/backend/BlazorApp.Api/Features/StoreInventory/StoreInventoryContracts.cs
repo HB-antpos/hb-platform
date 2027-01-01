@@ -38,6 +38,9 @@ public static class StoreInventoryErrorCodes
     /// <summary>单据日期早于启用日：只参与预测，不能补做入库。</summary>
     public const string DocumentBeforeEnabled = "DOCUMENT_BEFORE_ENABLED";
     public const string DocumentAlreadyReceived = "DOCUMENT_ALREADY_RECEIVED";
+
+    /// <summary>核对之后单据变过：一行都没有入，重新取明细再核对。</summary>
+    public const string DocumentChanged = "DOCUMENT_CHANGED";
     public const string DocumentNotReceived = "DOCUMENT_NOT_RECEIVED";
     public const string OrderNotCompleted = "ORDER_NOT_COMPLETED";
 

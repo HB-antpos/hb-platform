@@ -361,6 +361,17 @@ namespace BlazorApp.Api.Services
             },
             new()
             {
+                RouteName = "store-inventory",
+                TitleKey = "tabs.storeInventory",
+                Icon = "package-variant-closed-check",
+                // 分店库存：有权限、并且名下有店启用了库存才显示；打卡上班的店员靠在班自动补上（StoreInventoryMenuGate）。
+                // 设备会话没有用户账号（入库要记是谁点的），不在 DeviceBaseRouteNames 里。
+                // Order 与前一项同为 46：排序是稳定的，按源码顺序紧跟在 local-supplier-invoices 后面。
+                Permission = Permissions.Inventory.View,
+                Order = 46,
+            },
+            new()
+            {
                 RouteName = "advertisements",
                 TitleKey = "tabs.advertisements",
                 Icon = "image-multiple",

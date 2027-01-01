@@ -5,6 +5,7 @@ import {
 } from "./identity";
 import { IOS_REVIEW_SAMPLE_BARCODE } from "./helpers";
 import { IOS_REVIEW_MENU_ITEMS } from "./menu";
+import { registerStoreInventoryRoutes } from "./store-inventory-routes";
 import type { IosReviewDomainName, ReviewDataStore } from "./data-store";
 import {
   type ReviewTransport,
@@ -3554,6 +3555,7 @@ export function registerIosReviewAppRoutes(
   registerEmployeeProfileRoutes(transport, dataStore, holder);
   registerDeviceRoutes(transport, dataStore, holder);
   registerReportRoutes(transport, holder);
+  registerStoreInventoryRoutes(transport, state, () => dataStore.getNow());
 }
 
 // /local-suppliers/active 与贺卡填报共用；第三家不在贺卡任务里，供「添加其他供应商」选择。

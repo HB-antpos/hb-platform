@@ -415,6 +415,12 @@ assertEqual(
 );
 
 assertEqual(
+  TAB_PATHS["store-inventory"],
+  "/(shell)/store-inventory",
+  "store inventory route is registered as a valid tab path"
+);
+
+assertEqual(
   TAB_PATHS["installment-orders"],
   "/(shell)/installment-orders",
   "installment orders route is registered as a valid tab path"
@@ -491,6 +497,25 @@ assertEqual(
   }).join(","),
   "workbench,store-vouchers,store-cash,settings",
   "账号会话必须保留后端下发的现金入口"
+);
+
+// 入库和撤销要记是谁点的：设备会话必须隐藏，账号会话照后端菜单显示。
+assertEqual(
+  getVisibleTabRouteNames({
+    routeNames: ["product-query", "store-inventory"],
+    isDeviceMode: true,
+  }).join(","),
+  "workbench,product-query,settings",
+  "设备模式收到显式库存菜单时也必须隐藏库存入口"
+);
+
+assertEqual(
+  getVisibleTabRouteNames({
+    routeNames: ["product-query", "store-inventory"],
+    isDeviceMode: false,
+  }).join(","),
+  "workbench,product-query,store-inventory,settings",
+  "账号会话必须保留后端下发的库存入口"
 );
 
 assertEqual(

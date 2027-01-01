@@ -70,7 +70,7 @@ public sealed class StoreInventoryRecalculationTests : IDisposable
         await _data.RecalculateAsync(setting);
         Assert.Equal(10m, _data.Stock("P1")!.Quantity);
 
-        await _data.Receipts.ReceiveAsync(Operator(), "invoice", later, new ReceiveRequest());
+        await _data.ReceiveAsync("invoice", later);
         Assert.Equal(17m, _data.Stock("P1")!.Quantity);
         // 入库当场算的，和整店重算一遍是同一个数，不会有行被改。
         Assert.Equal(0, await _data.RecalculateAsync(setting));
@@ -147,7 +147,7 @@ public sealed class StoreInventoryRecalculationTests : IDisposable
         async Task ReceiveNewestAsync()
         {
             var invoice = _data.Db.Queryable<StoreLocalSupplierInvoice>().First(row => row.OrderDate == Day(1, 1)).InvoiceGUID;
-            Assert.True((await _data.Receipts.ReceiveAsync(Operator(), "invoice", invoice, new ReceiveRequest())).Success);
+            Assert.True((await _data.ReceiveAsync("invoice", invoice)).Success);
         }
     }
 

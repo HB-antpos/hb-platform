@@ -57,12 +57,13 @@ export function OversoldMark({ figures, tr }: { figures: Pick<StockFigures, 'isO
     : null
 }
 
-/** 套装的数是各子项加起来的：写明合几套，点开看每个子项还有多少。不是套装就什么都不显示。 */
-export function StockChildren({ item, tr }: { item: Pick<StockItem, 'children' | 'setQuantity'>; tr: Tr }) {
+/** 套装的数是各子项加起来的：写明合几套（预测的带「≈」），点开看每个子项还有多少。不是套装就什么都不显示。 */
+export function StockChildren({ item, tr }: { item: Pick<StockItem, 'source' | 'children' | 'setQuantity'>; tr: Tr }) {
   if (item.children.length === 0) return null
+  const quantity = `${item.source === 'predicted' ? APPROX : ''}${formatQuantity(item.setQuantity)}`
   return (
     <details className="store-inventory-children">
-      <summary>{tr('brief.sets', { count: item.setQuantity ?? 0, quantity: formatQuantity(item.setQuantity) })}</summary>
+      <summary>{tr('brief.sets', { count: item.setQuantity ?? 0, quantity })}</summary>
       <ul>
         {item.children.map((child) => (
           <li key={child.setCodeId}>

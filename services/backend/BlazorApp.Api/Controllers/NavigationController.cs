@@ -49,7 +49,7 @@ namespace BlazorApp.Api.Controllers
         /// 获取 Expo app 当前账号或设备可见的底部导航
         /// </summary>
         /// <param name="temporaryAccess">
-        /// 新版 App 传 true 才会拿到店长临时授权的页面。旧版 App 不认识「临时」，
+        /// 新版 App 传 true 才会拿到店长临时授权的页面和在班店员的「库存管理」。旧版 App 不认识「临时」，
         /// 会把可编辑、带进货价的扫码查询页直接显示给店员，所以不传就保持原来的菜单。
         /// </param>
         [HttpGet("app-menu")]
@@ -59,7 +59,11 @@ namespace BlazorApp.Api.Controllers
             if (User.Identity?.IsAuthenticated == true)
             {
                 var menu = _navigationService.BuildAppMenu(User);
-                return Ok(temporaryAccess ? await AppendTemporaryPagesAsync(menu) : menu);
+                if (temporaryAccess)
+                {
+                    menu = await AppendTemporaryPagesAsync(menu);
+                }
+                return Ok(await _storeInventoryMenuGate.ApplyAppMenuAsync(User, menu, temporaryAccess));
             }
 
             var hardwareId = Request.Headers["X-Device-Id"].FirstOrDefault();

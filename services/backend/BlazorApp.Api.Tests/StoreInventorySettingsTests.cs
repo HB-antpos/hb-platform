@@ -157,7 +157,7 @@ public sealed class StoreInventorySettingsTests : IDisposable
 
         async Task ReceiveAsync(string type, string guid)
         {
-            var result = await _data.Receipts.ReceiveAsync(Operator(), type, guid, new ReceiveRequest());
+            var result = await _data.ReceiveAsync(type, guid);
             Assert.True(result.Success, $"{type} {result.ErrorCode} {result.Message}");
         }
     }

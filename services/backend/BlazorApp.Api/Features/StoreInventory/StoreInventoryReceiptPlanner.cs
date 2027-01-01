@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using BlazorApp.Shared.Models;
 
 namespace BlazorApp.Api.Features.StoreInventory;
@@ -98,6 +100,19 @@ internal static class StoreInventoryReceiptPlanner
                         .ToList());
             })
             .ToList();
+    }
+
+    /// <summary>
+    /// 这张单要入的内容的版本：哪几行、是什么商品、单据上多少、入过多少，有一样变了版本就变；改价、改备注不算。
+    /// 「核对实收」拿到它，点入库时原样带回来。没改过的行不提交、按单据入，单据在核对之后变过的话，入进去的就不是人看到的数。
+    /// </summary>
+    public static string VersionOf(IEnumerable<ReceiptLinePlan> plans)
+    {
+        var rows = plans
+            .SelectMany(plan => plan.Slots.DefaultIfEmpty(), (plan, slot) => FormattableString.Invariant(
+                $"{plan.Line.LineGuid}|{plan.Product?.ProductCode}|{plan.State}|{plan.IsClosed}|{slot?.SetCodeId}|{slot?.DocumentQuantity:0.####}|{slot?.ReceivedQuantity:0.####}"))
+            .Order(StringComparer.Ordinal);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', rows))))[..32];
     }
 
     /// <summary>

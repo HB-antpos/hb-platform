@@ -100,9 +100,19 @@
     "noLines": "This order has no items",
     "matched": "Keyword match",
     "lineDiscount": "Disc. {{value}}",
+    "returns": "Returns",
+    "originalReceipt": "Original receipt {{time}}",
     "payments": "Payments",
     "noPayments": "No payment records",
     "paymentMethod": "Payment method {{value}}"
+  },
+  "setSale": {
+    "child": "Set item",
+    "barcodeTail": "Barcode ends {{digits}}",
+    "whole": "Whole set",
+    "wholeNote": "1 each of {{total}} items",
+    "unresolved": "Item unknown",
+    "unresolvedNote": "Items share a barcode or a price"
   },
   "messages": {
     "reviewUnavailable": "POS orders are not available in this mode",

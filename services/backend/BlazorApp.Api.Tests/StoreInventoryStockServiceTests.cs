@@ -277,11 +277,11 @@ public sealed class StoreInventoryStockServiceTests : IDisposable
         _data.AddDailySales("P1", Day(12, 29), 3);
         _data.AddDailySales("P1", Day(12, 30), 2);
         AtSydney(12, 28, 9, 52);
-        await _data.Receipts.ReceiveAsync(Operator(), "invoice", invoice, new ReceiveRequest());
+        await _data.ReceiveAsync("invoice", invoice);
         AtSydney(12, 28, 11, 6);
         await _data.Receipts.UndoAsync(Operator(), "invoice", invoice, new UndoReceiptRequest { Reason = "wrong-document", Note = "点错了" });
         AtSydney(12, 30, 10, 0);
-        await _data.Receipts.ReceiveAsync(Operator(), "invoice", invoice, new ReceiveRequest());
+        await _data.ReceiveAsync("invoice", invoice);
         AtSydney(1, 1, 14, 30);
         await _data.RecalculateAsync(setting);
 

@@ -24,6 +24,7 @@ internal sealed class StoreInventoryReceiptQueryService(SqlSugarContext context,
     private const int MaxStatusDocuments = 500;
     private const int UndoneDays = 30;
     private const string BeforeEnabled = "before-enabled";
+    private const string OpenStatus = "open";
 
     private readonly ISqlSugarClient _db = context.Db;
     private readonly StoreInventoryReader _reader = new(context.Db);
@@ -54,12 +55,15 @@ internal sealed class StoreInventoryReceiptQueryService(SqlSugarContext context,
         public DateTime? ReceivedAtUtc { get; set; }
     }
 
+    private sealed record ReceivedTodayRow(int MovementType, string? SourceGuid, decimal Quantity);
+
     public async Task<StoreInventoryResult<ReceiptDocumentPageDto>> GetDocumentsAsync(StoreInventoryOperator op, ReceiptListQuery query)
     {
         var movementType = StoreInventoryCodes.MovementType(query.DocumentType);
+        var isOpenOnly = string.Equals(query.Status?.Trim(), OpenStatus, StringComparison.OrdinalIgnoreCase);
         var status = StoreInventoryCodes.InboundStatusValue(query.Status);
         if ((movementType == null && !string.IsNullOrWhiteSpace(query.DocumentType))
-            || (status == null && !string.IsNullOrWhiteSpace(query.Status)))
+            || (status == null && !isOpenOnly && !string.IsNullOrWhiteSpace(query.Status)))
         {
             return StoreInventoryResult<ReceiptDocumentPageDto>.Fail(400, StoreInventoryErrorCodes.InvalidRequest, "筛选条件不正确");
         }
@@ -72,9 +76,14 @@ internal sealed class StoreInventoryReceiptQueryService(SqlSugarContext context,
         var listed = await LoadListedAsync(scope);
         var supplierNames = await _reader.LoadSupplierNamesAsync(listed.Select(item => item.Document.SupplierCode));
         var keyword = string.IsNullOrWhiteSpace(query.Keyword) ? null : query.Keyword.Trim();
+        var receivedToday = query.ReceivedToday
+            ? (await LoadReceivedTodayAsync(scope)).Select(row => row.SourceGuid).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
         var matched = listed
             .Where(item => movementType == null || item.Document.MovementType == movementType)
             .Where(item => status == null || item.Status == status)
+            .Where(item => !isOpenOnly || item.Status != InboundStatuses.Received)
+            .Where(item => receivedToday == null || receivedToday.Contains(item.Document.DocumentGuid))
             .Where(item => query.From is not { } from || DateOnly.FromDateTime(item.Document.DocumentDate) >= from)
             .Where(item => query.To is not { } to || DateOnly.FromDateTime(item.Document.DocumentDate) <= to)
             .Where(item => keyword == null
@@ -102,25 +111,8 @@ internal sealed class StoreInventoryReceiptQueryService(SqlSugarContext context,
         var listed = await LoadListedAsync(scope);
 
         var code = scope.StoreCode;
-        var todayFrom = StoreInventoryTime.StartOfDayUtc(scope.LocalNow, scope.Zone);
         var undoneFrom = StoreInventoryTime.StartOfDayUtc(scope.LocalNow.AddDays(1 - UndoneDays), scope.Zone);
-        // 今天入库又撤销的不算「今天入库」。
-        var today = await _db.Queryable<StoreStockMovement>()
-            .Where(movement =>
-                movement.StoreCode == code
-                && movement.OccurredAtUtc >= todayFrom
-                && !movement.IsReversal
-                && !movement.IsReversed
-                && (movement.MovementType == StoreStockMovementTypes.SupplierInvoice
-                    || movement.MovementType == StoreStockMovementTypes.WarehouseOrder))
-            .GroupBy(movement => new { movement.MovementType, movement.SourceGuid })
-            .Select(movement => new
-            {
-                movement.MovementType,
-                movement.SourceGuid,
-                Quantity = SqlFunc.AggregateSum(movement.Quantity),
-            })
-            .ToListAsync();
+        var today = await LoadReceivedTodayAsync(scope);
         var undone = await _db.Queryable<StoreStockMovement>()
             .Where(movement => movement.StoreCode == code && movement.OccurredAtUtc >= undoneFrom && movement.IsReversal)
             .GroupBy(movement => new { movement.BatchGuid, movement.Reason })
@@ -173,6 +165,7 @@ internal sealed class StoreInventoryReceiptQueryService(SqlSugarContext context,
         return StoreInventoryResult<ReceiptDetailDto>.Ok(new ReceiptDetailDto(
             dto,
             scope.StoreCode,
+            StoreInventoryReceiptPlanner.VersionOf(plans),
             plans
                 .Select(ToLineDto)
                 // 进货单明细没有行号，按「要处理的在前」和货号排。
@@ -239,6 +232,30 @@ internal sealed class StoreInventoryReceiptQueryService(SqlSugarContext context,
         (await ResolveStatusesAsync(await _reader.LoadDocumentsAsync(scope.StoreCode)))
             .Where(item => item.Document.EffectiveDate >= scope.EnabledDate || item.HasActiveMovements)
             .ToList();
+
+    /// <summary>今天（分店当地）入了库的单据和件数；今天入库又撤销的不算。</summary>
+    private async Task<List<ReceivedTodayRow>> LoadReceivedTodayAsync(StoreInventoryScope scope)
+    {
+        var code = scope.StoreCode;
+        var todayFrom = StoreInventoryTime.StartOfDayUtc(scope.LocalNow, scope.Zone);
+        var rows = await _db.Queryable<StoreStockMovement>()
+            .Where(movement =>
+                movement.StoreCode == code
+                && movement.OccurredAtUtc >= todayFrom
+                && !movement.IsReversal
+                && !movement.IsReversed
+                && (movement.MovementType == StoreStockMovementTypes.SupplierInvoice
+                    || movement.MovementType == StoreStockMovementTypes.WarehouseOrder))
+            .GroupBy(movement => new { movement.MovementType, movement.SourceGuid })
+            .Select(movement => new
+            {
+                movement.MovementType,
+                movement.SourceGuid,
+                Quantity = SqlFunc.AggregateSum(movement.Quantity),
+            })
+            .ToListAsync();
+        return rows.Select(row => new ReceivedTodayRow(row.MovementType, row.SourceGuid, row.Quantity)).ToList();
+    }
 
     /// <summary>
     /// 单据上的「部分入库」要有入库流水才算数：旧的 HQ 同步给大量老订单写过同一个值，和这里的意思不一样。

@@ -10,16 +10,19 @@ import {
   clampPage,
   coverOf,
   createReceiveDraft,
+  draftOf,
   formatAverage,
   formatDay,
   formatMoment,
   formatQuantity,
   formatSigned,
+  isChangedElsewhere,
   parseStoreInventorySearch,
   receivedSets,
   resolveInventoryError,
   serializeStoreInventoryQuery,
   shiftDay,
+  shortfallOf,
   summarizeReceive,
   toReceiptListQuery,
 } from './logic'
@@ -123,7 +126,7 @@ const line = (lineGuid: string, patch: Partial<ReceiptLine> = {}): ReceiptLine =
 })
 const part = (setCodeId: string, remainingQuantity: number) =>
   ({ setCodeId, documentQuantity: 12, receivedQuantity: 12 - remainingQuantity, remainingQuantity })
-const detail = (lines: ReceiptLine[]): ReceiptDetail => ({ document: {} as ReceiptDocument, storeCode: '1013', lines })
+const detail = (lines: ReceiptLine[]): ReceiptDetail => ({ document: {} as ReceiptDocument, storeCode: '1013', version: 'v1', lines })
 
 const mixed = detail([
   line('plain'),
@@ -134,12 +137,14 @@ const mixed = detail([
 ])
 const draft = createReceiveDraft(mixed)
 assert.deepEqual(draft, { plain: 24, 'set/a': 12, 'set/b': 12, 'set/c': 12 }, '一开始按单据上的数填好；没匹配、入过的没有格子')
-assert.deepEqual(summarizeReceive(mixed, draft), { lineCount: 2, quantity: 60, difference: 0, blankCount: 0, unmatchedCount: 1 })
+assert.deepEqual(summarizeReceive(mixed, draft), { lineCount: 2, quantity: 60, short: 0, over: 0, blankCount: 0, unmatchedCount: 1, hasSets: true })
 assert.deepEqual(buildReceiveLines(mixed, draft), [], '没改过的行不交，由后端按单据数量入')
 assert.equal(receivedSets(mixed.lines[1], draft), 12, '各子项一样就是收到几套')
 
 const changed = { ...draft, plain: 18, 'set/b': 10 }
-assert.deepEqual(summarizeReceive(mixed, changed), { lineCount: 2, quantity: 52, difference: -8, blankCount: 0, unmatchedCount: 1 })
+assert.deepEqual(summarizeReceive(mixed, changed), { lineCount: 2, quantity: 52, short: 8, over: 0, blankCount: 0, unmatchedCount: 1, hasSets: true })
+const swapped = summarizeReceive(mixed, { ...draft, plain: 30, 'set/a': 6 })
+assert.deepEqual([swapped.quantity, swapped.short, swapped.over], [60, 6, 6], '少收和多收抵消了，也不能当成和单据一样')
 assert.deepEqual(buildReceiveLines(mixed, changed), [
   { lineGuid: 'plain', quantity: 18 },
   {
@@ -163,11 +168,45 @@ assert.deepEqual(createReceiveDraft(rest), { 'set/b': 12, 'set/c': 4 }, '已经�
 // 退货行：单据写负数，照着减。
 const returned = detail([line('return', { documentQuantity: -3, remainingQuantity: -3 })])
 assert.equal(summarizeReceive(returned, createReceiveDraft(returned)).quantity, -3)
+const lessReturned = summarizeReceive(returned, { return: -2 })
+assert.deepEqual([lessReturned.short, lessReturned.over, shortfallOf(-3, -2)], [1, 0, -1], '库存多了一件，但说的是少退一件')
 // 小数相加不留尾巴。
 const decimals = detail([line('x', { remainingQuantity: 0.1 }), line('y', { remainingQuantity: 0.2 })])
 assert.equal(summarizeReceive(decimals, createReceiveDraft(decimals)).quantity, 0.3)
 
 assert.deepEqual(buildReceiveRows(mixed.lines).map((row) => row.key), ['plain', 'set', 'set/a', 'set/b', 'set/c', 'unmatched', 'done', 'ignored'])
+
+// 单据写的就是某一个子项的码：只进那一个，一行就够，不按整套算。
+const single = detail([line('one', { documentQuantity: 12, remainingQuantity: 12, children: [part('b', 12)] })])
+assert.deepEqual(buildReceiveRows(single.lines).map((row) => [row.key, row.child?.setCodeId, row.isNested]), [['one/b', 'b', false]])
+assert.deepEqual([summarizeReceive(single, { 'one/b': 12 }).quantity, summarizeReceive(single, { 'one/b': 12 }).hasSets], [12, false])
+assert.deepEqual(buildReceiveLines(single, { 'one/b': 10 }), [{ lineGuid: 'one', children: [{ setCodeId: 'b', quantity: 10 }] }])
+
+// 核对到一半单据变过：没变的格子留着填过的（清空的也算填过），变了的从新单据上的数重新开始。
+const checked = detail([
+  line('same', { productCode: 'P1' }),
+  line('cleared', { productCode: 'P2' }),
+  line('more', { productCode: 'P3' }),
+  line('rematched', { productCode: 'P4' }),
+  line('gone', { productCode: 'P5' }),
+  line('set', { productCode: 'S', children: [part('a', 12), part('b', 12)] }),
+])
+const filled = { same: 20, cleared: null, more: 20, rematched: 20, gone: 20, 'set/a': 10, 'set/b': 11 }
+assert.equal(draftOf(checked, null).same, 24, '没填过就是单据上的数')
+assert.equal(draftOf(checked, { detail: checked, draft: filled }), filled, '还是那一份，填什么就是什么')
+const latest = detail([
+  line('same', { productCode: 'P1' }),
+  line('cleared', { productCode: 'P2' }),
+  line('more', { productCode: 'P3', documentQuantity: 30, remainingQuantity: 30 }),
+  line('rematched', { productCode: 'P9' }),
+  line('added', { productCode: 'P6' }),
+  line('set', { productCode: 'S', children: [part('a', 12), part('b', 4)] }),
+])
+assert.deepEqual(
+  draftOf(latest, { detail: checked, draft: filled }),
+  { same: 20, cleared: null, more: 30, rematched: 24, added: 24, 'set/a': 10, 'set/b': 4 },
+  '改了数、换了商品、签收进来一部分的，都不能拿旧数去入',
+)
 
 // ---- 报错 ----
 
@@ -186,6 +225,13 @@ assert.deepEqual(
   '不是库存接口给的说明不直接显示',
 )
 assert.deepEqual(resolveInventoryError(new TypeError('Failed to fetch')), { kind: 'error', key: 'errors.network', message: null })
+for (const errorCode of ['DOCUMENT_CHANGED', 'DOCUMENT_ALREADY_RECEIVED', 'DOCUMENT_NOT_FOUND', 'NOTHING_TO_RECEIVE']) {
+  assert.equal(isChangedElsewhere(new RequestError('x', 409, { errorCode })), true, `${errorCode}：页面上的已经不对，要重新取`)
+}
+for (const errorCode of ['INVENTORY_BUSY', 'INVALID_REQUEST']) {
+  assert.equal(isChangedElsewhere(new RequestError('x', 409, { errorCode })), false, `${errorCode}：单据没变，填好的留着再点一次`)
+}
+assert.equal(isChangedElsewhere(new TypeError('Failed to fetch')), false)
 assert.deepEqual(resolveInventoryError(Object.assign(new Error('aborted'), { name: 'AbortError' })), { kind: 'abort' })
 
 console.log('storeInventory logic.test: ok')

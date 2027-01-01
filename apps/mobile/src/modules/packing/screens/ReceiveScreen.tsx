@@ -10,6 +10,7 @@ import { PickCameraSheet } from "@/modules/warehouse-picking/components/PickCame
 import { PickHeader } from "@/modules/warehouse-picking/components/PickHeader";
 import { useHidBarcodeScanner } from "@/modules/scanner/use-hid-barcode-scanner";
 import { playScanFeedbackSound, preloadScanFeedbackSounds } from "@/modules/scanner/scan-sound";
+import { storeInventoryKeys } from "@/modules/store-inventory/query-keys";
 import { useAuthStore } from "@/store/auth-store";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { fetchIncoming, fetchOrderReceive, lookupForReceive, receiveCarton, receivePallet } from "../api";
@@ -104,6 +105,8 @@ export function ReceiveScreen({ initialCode }: { initialCode: string }) {
     void queryClient.invalidateQueries({ queryKey: ["packing", "incoming"] });
     void queryClient.invalidateQueries({ queryKey: ["packing", "cartons"] });
     void queryClient.invalidateQueries({ queryKey: ["packing", "pallets"] });
+    // 开了库存的店签收就自动入库：待入库的单据、库存都变了。
+    void queryClient.invalidateQueries({ queryKey: storeInventoryKeys.all });
   }, [queryClient]);
 
   /** 按码查找要签收的托盘 / 箱；托盘标签丢了、扫到托盘上的箱时自动弹出整托签收弹层。 */

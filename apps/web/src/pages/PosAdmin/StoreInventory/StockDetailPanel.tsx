@@ -7,7 +7,7 @@ import { MeasuredTable } from '../../../components/MeasuredTable'
 import { useKeyedRequest } from '../../../hooks/useKeyedRequest'
 import { getStockDetail, getStockMovements } from '../../../services/storeInventoryService'
 import { useAuthStore } from '../../../store/auth'
-import type { ReceiptDocumentType, StockFigures, StockMovement, StockStep } from '../../../types/storeInventory'
+import type { ReceiptDocumentType, StockFigures, StockMovement, StockSource, StockStep } from '../../../types/storeInventory'
 import { documentTypeLabel, methodLabel, supplierLabel, undoReasonLabel } from './labels'
 import { APPROX, formatDay, formatQuantity, formatSigned, isSameDay, timeOf } from './logic'
 import { LinkButton, LoadErrorAlert } from './parts'
@@ -75,9 +75,9 @@ function stepLabel(step: StockStep, today: string, tr: Tr): string {
   }
 }
 
-/** 结余写在卖出、减少的后面，方便接着往下看；卖超的那一段写明从 0 接着算。 */
-function stepNote(step: StockStep, isLast: boolean, tr: Tr): string | null {
-  const balance = formatQuantity(step.balance)
+/** 结余写在卖出、减少的后面，方便接着往下看；卖超的那一段写明从 0 接着算。预测的结余也是估的，带「≈」。 */
+function stepNote(step: StockStep, isLast: boolean, source: StockSource, tr: Tr): string | null {
+  const balance = `${source === 'predicted' ? APPROX : ''}${formatQuantity(step.balance)}`
   if (step.resetToZero) return tr('calc.reset', { balance })
   return isLast || step.kind === 'start' || step.kind === 'receipt' ? null : tr('calc.balance', { balance })
 }
@@ -125,7 +125,7 @@ function CalculationSteps({ figures, steps, today, tr }: { figures: StockFigures
   return (
     <dl className="store-inventory-calc">
       {steps.map((step, index) => {
-        const stepText = stepNote(step, index === steps.length - 1, tr)
+        const stepText = stepNote(step, index === steps.length - 1, figures.source, tr)
         return (
           <div key={`${step.kind}-${step.date}-${index}`}>
             <dt>

@@ -101,6 +101,17 @@ internal sealed class StoreInventoryTestDatabase : IDisposable
 
     public StoreInventoryReceiptService Receipts => new(Context, Clock, NullLogger<StoreInventoryReceiptService>.Instance);
 
+    /// <summary>「核对实收」：打开明细，记下看到的是哪一版。打不开的（没启用、别店的单）没有版本。</summary>
+    public async Task<ReceiveRequest> ReviewAsync(string type, string guid, params ReceiveLineRequest[] lines)
+    {
+        var detail = await new StoreInventoryReceiptQueryService(Context, Clock).GetDetailAsync(AllStores, type, guid);
+        return new ReceiveRequest { Version = detail.Data?.Version, Lines = [.. lines] };
+    }
+
+    /// <summary>照页面的做法入库：先打开核对，再带着看到的版本提交。</summary>
+    public async Task<StoreInventoryResult<ReceiptOutcomeDto>> ReceiveAsync(string type, string guid, params ReceiveLineRequest[] lines) =>
+        await Receipts.ReceiveAsync(Operator(), type, guid, await ReviewAsync(type, guid, lines));
+
     /// <summary>另开一条连接，好比另一个人的请求。</summary>
     public SqlSugarContext NewContext() => CreateContext<SqlSugarContext>(Open(_mainDatabase));
 
@@ -122,6 +133,9 @@ internal sealed class StoreInventoryTestDatabase : IDisposable
                 CreatedAt TEXT NOT NULL, CreatedBy TEXT NULL, UpdatedAt TEXT NULL, UpdatedBy TEXT NULL, IsDeleted INTEGER NULL);
             """);
     }
+
+    private static readonly StoreInventoryOperator AllStores = new("u-amy", "Amy", CanManage: true,
+        [new StoreInventoryStore(StoreCode, "Orion", CanReceive: true), new StoreInventoryStore(OtherStoreCode, "Inala", CanReceive: true)]);
 
     public static StoreInventoryOperator Operator(string storeCode = StoreCode, bool canReceive = true) =>
         new("u-lily", "Lily", CanManage: false, [new StoreInventoryStore(storeCode, "Orion", canReceive)]);

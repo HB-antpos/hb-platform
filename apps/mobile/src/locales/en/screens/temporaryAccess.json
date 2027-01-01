@@ -22,7 +22,8 @@
       "clockedOut": "You have clocked out. Clock in again to keep using it.",
       "storeClosed": "All registers have done the daily close, so your temporary access has ended.",
       "waitingClockIn": "You have not clocked in today. Clock in to keep using it.",
-      "ended": "Your temporary access has expired or was removed. Contact your store manager if you still need it."
+      "ended": "Your temporary access has expired or was removed. Contact your store manager if you still need it.",
+      "offShift": "It is only available during your shift. You have clocked out, or all registers have done the daily close. Clock in again to keep using it."
     }
   },
   "manage": {

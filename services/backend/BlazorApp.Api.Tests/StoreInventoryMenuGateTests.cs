@@ -16,7 +16,7 @@ using static BlazorApp.Api.Tests.StoreInventoryTestDatabase;
 
 namespace BlazorApp.Api.Tests;
 
-/// <summary>网页后台的「分店库存」入口：权限早就发下去了，名下有店启用了才出现；没启用的账号菜单和原来一样。</summary>
+/// <summary>网页后台「分店库存」、员工 App「库存管理」的入口：权限早就发下去了，名下有店启用了才出现；没启用的账号菜单和原来一样。</summary>
 public sealed class StoreInventoryMenuGateTests : IDisposable
 {
     private static readonly string[] StoreManagerPermissions = [Permissions.Inventory.View, Permissions.StorePacking.Use];
@@ -90,7 +90,56 @@ public sealed class StoreInventoryMenuGateTests : IDisposable
         _access.Verify(service => service.ResolveAsync(It.IsAny<ClaimsPrincipal>()), Times.Never);
     }
 
-    private StoreInventoryMenuGate Gate => new(_data.Context, _access.Object, NullLogger<StoreInventoryMenuGate>.Instance);
+    // ---- 员工 App ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task App_店长_名下的店启用了才有入口_其余项原样(bool temporaryAccess)
+    {
+        Assert.Equal(["packing"], await AppRoutesAsync(temporaryAccess, StoreManagerPermissions));
+
+        _data.Enable(storeCode: OtherStoreCode);
+        Assert.Equal(["packing"], await AppRoutesAsync(temporaryAccess, StoreManagerPermissions));
+
+        _data.Enable();
+        // 正式权限进来的不标「临时」。
+        Assert.Equal(["packing", StoreInventoryMenuGate.AppRouteName], await AppRoutesAsync(temporaryAccess, StoreManagerPermissions));
+    }
+
+    [Fact]
+    public async Task App_能改设置的账号_一家都没启用时也有入口()
+    {
+        SetOperator(canManage: true);
+
+        Assert.Equal([StoreInventoryMenuGate.AppRouteName], await AppRoutesAsync(temporaryAccess: true, [Permissions.Inventory.Manage]));
+    }
+
+    [Fact]
+    public async Task App_查询失败只少一个入口_菜单照常返回()
+    {
+        _data.Enable();
+        _access.Setup(service => service.ResolveAsync(It.IsAny<ClaimsPrincipal>())).ThrowsAsync(new InvalidOperationException("boom"));
+
+        Assert.Equal(["packing"], await AppRoutesAsync(temporaryAccess: true, StoreManagerPermissions));
+        Assert.Equal(["packing"], await AppRoutesAsync(temporaryAccess: true, [Permissions.StorePacking.Use]));
+    }
+
+    [Fact]
+    public async Task App_旧版不补临时入口_也不多查库()
+    {
+        // 没有正式权限、但解析得出范围：就是在班的店员。
+        _data.Enable();
+
+        Assert.Equal(["packing"], await AppRoutesAsync(temporaryAccess: false, [Permissions.StorePacking.Use]));
+        _access.Verify(service => service.ResolveAsync(It.IsAny<ClaimsPrincipal>()), Times.Never);
+        Assert.Equal(
+            ["packing", $"{StoreInventoryMenuGate.AppRouteName}（临时）"],
+            await AppRoutesAsync(temporaryAccess: true, [Permissions.StorePacking.Use]));
+    }
+
+    private StoreInventoryMenuGate Gate =>
+        new(_data.Context, _access.Object, new NavigationService(), NullLogger<StoreInventoryMenuGate>.Instance);
 
     private void SetOperator(bool canManage) =>
         _access
@@ -98,9 +147,19 @@ public sealed class StoreInventoryMenuGateTests : IDisposable
             .ReturnsAsync(StoreInventoryResult<StoreInventoryOperator>.Ok(Operator() with { CanManage = canManage }));
 
     /// <summary>真实的菜单服务和控制器，走一遍 GET api/navigation/menu。</summary>
-    private async Task<List<NavigationMenuDto>> MenuAsync(string[] permissions, string role = "StoreManager")
-    {
-        var controller = new NavigationController(
+    private async Task<List<NavigationMenuDto>> MenuAsync(string[] permissions, string role = "StoreManager") =>
+        Assert.IsType<List<NavigationMenuDto>>(Assert.IsType<OkObjectResult>(await Controller(permissions, role).GetMenu()).Value);
+
+    /// <summary>真实的菜单服务和控制器，走一遍 GET api/navigation/app-menu；工资单任何账号都有，和这里无关，去掉。</summary>
+    private async Task<List<string>> AppRoutesAsync(bool temporaryAccess, string[] permissions) =>
+        Assert.IsType<List<AppNavigationMenuDto>>(
+                Assert.IsType<OkObjectResult>(await Controller(permissions, "StoreManager").GetAppMenu(temporaryAccess)).Value)
+            .Where(node => node.Permission != null)
+            .Select(node => node.Temporary == true ? $"{node.RouteName}（临时）" : node.RouteName)
+            .ToList();
+
+    private NavigationController Controller(string[] permissions, string role) =>
+        new(
             new NavigationService(),
             Mock.Of<IDeviceRegistrationService>(),
             Mock.Of<ITemporaryAccessService>(),
@@ -109,8 +168,6 @@ public sealed class StoreInventoryMenuGateTests : IDisposable
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = User(permissions, role) } },
         };
-        return Assert.IsType<List<NavigationMenuDto>>(Assert.IsType<OkObjectResult>(await controller.GetMenu()).Value);
-    }
 
     private static ClaimsPrincipal User(string[] permissions, string role) =>
         new(new ClaimsIdentity(

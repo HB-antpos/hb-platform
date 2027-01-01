@@ -284,6 +284,8 @@ export interface ReceiptLine {
 export interface ReceiptDetail {
   document: ReceiptDocument
   storeCode: string
+  /** 这份明细是哪一版：入库时原样带回去，核对之后单据变过的，接口不入，要重新核对 */
+  version: string
   lines: ReceiptLine[]
 }
 

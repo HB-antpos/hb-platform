@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Services;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
 
@@ -9,6 +10,14 @@ public interface IStoreInventoryMenuGate
 {
     /// <summary>网页后台菜单：账号名下没有一家店启用库存时，去掉「分店库存」，菜单和没有这个功能时一样。</summary>
     Task<List<NavigationMenuDto>> FilterWebMenuAsync(ClaimsPrincipal user, List<NavigationMenuDto> menu);
+
+    /// <summary>
+    /// 员工 App 菜单：名下没有一家店启用库存时去掉「库存管理」；没有正式权限、但正在启用了库存的店上班的店员补上它，标「临时」。
+    /// </summary>
+    /// <param name="temporaryAccess">
+    /// 这个 App 认不认识「临时」页面。旧版不认识，会把它当成正式入口存进菜单缓存，下了班断网打开还在，所以不给。
+    /// </param>
+    Task<List<AppNavigationMenuDto>> ApplyAppMenuAsync(ClaimsPrincipal user, List<AppNavigationMenuDto> menu, bool temporaryAccess);
 }
 
 /// <summary>
@@ -18,14 +27,27 @@ public interface IStoreInventoryMenuGate
 internal sealed class StoreInventoryMenuGate(
     SqlSugarContext context,
     IStoreInventoryAccessService accessService,
+    INavigationService navigationService,
     ILogger<StoreInventoryMenuGate> logger
 ) : IStoreInventoryMenuGate
 {
     public const string WebPath = "/pos-admin/store-inventory";
+    public const string AppRouteName = "store-inventory";
 
     public async Task<List<NavigationMenuDto>> FilterWebMenuAsync(ClaimsPrincipal user, List<NavigationMenuDto> menu) =>
         !Contains(menu) || await IsVisibleAsync(user) ? menu : Without(menu);
 
+    public async Task<List<AppNavigationMenuDto>> ApplyAppMenuAsync(
+        ClaimsPrincipal user, List<AppNavigationMenuDto> menu, bool temporaryAccess)
+    {
+        if (menu.Any(node => node.RouteName == AppRouteName))
+        {
+            return await IsVisibleAsync(user) ? menu : menu.Where(node => node.RouteName != AppRouteName).ToList();
+        }
+        return temporaryAccess && await IsVisibleAsync(user) ? navigationService.MergeTemporaryAppMenu(menu, [AppRouteName]) : menu;
+    }
+
+    /// <summary>和接口用同一个范围：在班店员解析出来的就是打卡的那家店，下班后解析不出，入口跟着消失。</summary>
     private async Task<bool> IsVisibleAsync(ClaimsPrincipal user)
     {
         try

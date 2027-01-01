@@ -108,9 +108,9 @@ public sealed class StoreInventorySqlServerTests : IDisposable
         Assert.Equal(invoice, Assert.Single(pending.Items).DocumentGuid);
         Assert.Equal(3, (await documents.GetDetailAsync(op, "invoice", invoice)).Data!.Lines.Count);
 
-        var received = await NewReceipts().ReceiveAsync(op, "invoice", invoice, new ReceiveRequest());
+        var received = await NewReceipts().ReceiveAsync(op, "invoice", invoice, await _data.ReviewAsync("invoice", invoice));
         Assert.Equal(("partial", 2, 1), (received.Data!.Status, received.Data.LineCount, received.Data.UnmatchedCount));
-        Assert.True((await NewReceipts().ReceiveAsync(op, "order", order, new ReceiveRequest())).Success);
+        Assert.True((await NewReceipts().ReceiveAsync(op, "order", order, await _data.ReviewAsync("order", order))).Success);
         Assert.Equal(34m, _data.Stock("P1")!.Quantity);
         Assert.Equal([5m, 7m, 7m], children.Select(child => _data.Stock("SET", child)!.Quantity));
 
@@ -150,8 +150,9 @@ public sealed class StoreInventorySqlServerTests : IDisposable
                 ("order", _data.AddOrder(Day(12, 20), [("P1", 6m, 6m)])),
             })
             {
+                var review = await _data.ReviewAsync(type, guid);
                 var received = await AtOnceAsync(Enumerable.Repeat<Func<StoreInventoryReceiptService, Task<StoreInventoryResult<ReceiptOutcomeDto>>>>(
-                    receipts => receipts.ReceiveAsync(Operator(), type, guid, new ReceiveRequest()), 4).ToArray());
+                    receipts => receipts.ReceiveAsync(Operator(), type, guid, review), 4).ToArray());
                 Assert.Single(received, result => result.Success);
                 Assert.All(received.Where(result => !result.Success),
                     result => Assert.Equal(StoreInventoryErrorCodes.DocumentAlreadyReceived, result.ErrorCode));
@@ -177,6 +178,7 @@ public sealed class StoreInventorySqlServerTests : IDisposable
         var other = _data.AddOrder(Day(12, 28), [("P1", 5m, 5m)]);
         var warehouse = _data.NewContext();
         var store = _data.NewContext();
+        var review = await _data.ReviewAsync("order", order);
         using var returnReachedUpdate = new ManualResetEventSlim();
         Task<string?>? returning = null;
         warehouse.Db.Aop.OnLogExecuting = (sql, _) =>
@@ -202,7 +204,7 @@ public sealed class StoreInventorySqlServerTests : IDisposable
         };
 
         var received = await new StoreInventoryReceiptService(store, _data.Clock, NullLogger<StoreInventoryReceiptService>.Instance)
-            .ReceiveAsync(Operator(), "order", order, new ReceiveRequest());
+            .ReceiveAsync(Operator(), "order", order, review);
 
         Assert.True(received.Success, received.Message);
         Assert.Equal("ORDER_STATUS_CONFLICT", await returning!.WaitAsync(TimeSpan.FromSeconds(10)));
@@ -219,8 +221,9 @@ public sealed class StoreInventorySqlServerTests : IDisposable
         {
             // 12-20 的单到 1-1 已经超过 7 天，自动入库也会去入它。
             var invoice = _data.AddInvoice(Day(12, 20), [("P1", 6m)]);
+            var review = await _data.ReviewAsync("invoice", invoice);
             await AtOnceAsync(
-                async receipts => (await receipts.ReceiveAsync(Operator(), "invoice", invoice, new ReceiveRequest())).Success ? 1 : 0,
+                async receipts => (await receipts.ReceiveAsync(Operator(), "invoice", invoice, review)).Success ? 1 : 0,
                 receipts => receipts.AutoReceiveAsync(StoreCode, CancellationToken.None));
 
             Assert.Single(_data.Movements(invoice));
@@ -242,12 +245,15 @@ public sealed class StoreInventorySqlServerTests : IDisposable
         }
         for (var round = 0; round < 6; round++)
         {
-            var documents = stores
-                .Select(store => (Store: store, Guid: _data.AddInvoice(Day(12, 20), codes.Select(code => ((string?)code, 2m)), store)))
-                .ToList();
+            var documents = new List<(string Store, string Guid, ReceiveRequest Review)>();
+            foreach (var store in stores)
+            {
+                var guid = _data.AddInvoice(Day(12, 20), codes.Select(code => ((string?)code, 2m)), store);
+                documents.Add((store, guid, await _data.ReviewAsync("invoice", guid)));
+            }
             var received = await AtOnceAsync(documents
                 .Select(document => (Func<StoreInventoryReceiptService, Task<StoreInventoryResult<ReceiptOutcomeDto>>>)(receipts =>
-                    receipts.ReceiveAsync(Operator(document.Store), "invoice", document.Guid, new ReceiveRequest())))
+                    receipts.ReceiveAsync(Operator(document.Store), "invoice", document.Guid, document.Review)))
                 .ToArray());
             Assert.All(received, result => Assert.True(result.Success, result.Message));
             var undone = await AtOnceAsync(documents
@@ -272,10 +278,11 @@ public sealed class StoreInventorySqlServerTests : IDisposable
             // 把日期拨回昨天，下一次就会整店重算。
             _data.Db.Updateable<StoreStockSetting>().SetColumns(row => row.StockDate == Day(12, 31)).Where(row => row.StoreCode == StoreCode).ExecuteCommand();
             var invoice = _data.AddInvoice(Day(12, 20), [("P001", 6m)]);
+            var review = await _data.ReviewAsync("invoice", invoice);
             var refresher = new StoreInventoryRefresher(
                 _data.NewContext(), _data.PosmContext, _data.Clock, NullLogger<StoreInventoryRefresher>.Instance);
             var refresh = Task.Run(() => refresher.RefreshAsync(StoreCode, CancellationToken.None));
-            var received = await NewReceipts().ReceiveAsync(Operator(), "invoice", invoice, new ReceiveRequest());
+            var received = await NewReceipts().ReceiveAsync(Operator(), "invoice", invoice, review);
 
             Assert.True(received.Success, received.Message);
             Assert.Equal(StoreInventoryRefreshOutcome.Recalculated, await refresh);
@@ -302,6 +309,8 @@ public sealed class StoreInventorySqlServerTests : IDisposable
         _data.Db.Updateable<StoreStockSetting>().SetColumns(row => row.SalesSyncedAtUtc == synced).Where(row => row.StoreCode == StoreCode).ExecuteCommand();
         var invoice = _data.AddInvoice(Day(12, 20), [("P1", 6m)]);
 
+        var review = await _data.ReviewAsync("invoice", invoice);
+
         // 统计那边：当天的行删光、写回新数、状态也改了，就是还没提交。
         var statistics = _data.NewContext().Db;
         await statistics.Ado.BeginTranAsync();
@@ -316,7 +325,7 @@ public sealed class StoreInventorySqlServerTests : IDisposable
             .Where(row => row.Date == Today)
             .ExecuteCommandAsync();
 
-        var received = await NewReceipts().ReceiveAsync(Operator(), "invoice", invoice, new ReceiveRequest()).WaitAsync(TimeSpan.FromSeconds(10));
+        var received = await NewReceipts().ReceiveAsync(Operator(), "invoice", invoice, review).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.True(received.Success, received.Message);
         Assert.Equal(13m, _data.Stock("P1")!.Quantity);
         Assert.Equal(StoreInventoryRefreshOutcome.Skipped,

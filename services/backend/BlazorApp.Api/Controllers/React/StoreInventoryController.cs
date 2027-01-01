@@ -83,7 +83,7 @@ public sealed class StoreInventoryController(
     public Task<IActionResult> GetReceipt(string documentType, string documentGuid) =>
         RunAsync(nameof(GetReceipt), op => receiptQueryService.GetDetailAsync(op, documentType, documentGuid));
 
-    /// <summary>入库。不传 lines = 按单据数量全部入库；改过实收的行传实收数量。</summary>
+    /// <summary>入库。version 原样带回明细里的那个；不传 lines = 按单据数量全部入库，改过实收的行传实收数量。</summary>
     [HttpPost("receipts/{documentType}/{documentGuid}/receive")]
     [Authorize(Policy = Permissions.Inventory.Receive)]
     public Task<IActionResult> Receive(string documentType, string documentGuid, [FromBody] ReceiveRequest? request) =>
