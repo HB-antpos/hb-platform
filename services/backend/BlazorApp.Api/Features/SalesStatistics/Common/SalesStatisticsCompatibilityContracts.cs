@@ -19,6 +19,9 @@ public class BatchStatisticsUpdateResult
     /// <summary>失败日期列表。</summary>
     public List<string> FailedDates { get; set; } = new();
 
+    /// <summary>失败日期中因套装成本锁竞争而失败的部分，仅供月度刷新收尾补算，不对外返回。</summary>
+    internal List<string> LockContentionDates { get; set; } = new();
+
     /// <summary>因已有运行租约而跳过的日期列表。</summary>
     public List<string> SkippedDates { get; set; } = new();
 
@@ -55,6 +58,7 @@ internal sealed class FullRefreshRangeExecutionResult
     public int ProcessedDays { get; set; }
     public List<string> SkippedDates { get; set; } = new();
     public List<string> FailedDates { get; set; } = new();
+    public List<string> LockContentionDates { get; set; } = new();
 }
 
 public class ProductStoreDailyRecalculationSubmitResult
