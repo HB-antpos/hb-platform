@@ -24,6 +24,8 @@ export const SHIFT_PRESETS: ShiftPreset[] = [
   { startTime: "09:00", endTime: "17:00" },
   { startTime: "09:00", endTime: "21:00" },
   { startTime: "09:00", endTime: "19:00" },
+  // 周日常用的短班（10 点到下午 4 点）；仍是普通常用班次，哪一天都能用
+  { startTime: "10:00", endTime: "16:00" },
 ];
 
 /** 新建班次的默认时段。 */

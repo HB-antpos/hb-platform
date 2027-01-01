@@ -47,7 +47,7 @@ const availability = (
 // 固定常用班次与默认时段（与 Web 一致）
 assert.deepEqual(
   SHIFT_PRESETS.map((item) => `${item.startTime}-${item.endTime}`),
-  ["09:00-13:00", "16:00-17:30", "09:00-17:00", "09:00-21:00", "09:00-19:00"],
+  ["09:00-13:00", "16:00-17:30", "09:00-17:00", "09:00-21:00", "09:00-19:00", "10:00-16:00"],
 );
 assert.deepEqual(DEFAULT_SHIFT, { startTime: "09:00", endTime: "17:30" });
 
