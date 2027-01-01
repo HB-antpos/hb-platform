@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import {
   isStoreOrderDetailColumnOrderCustomized,
   isStoreOrderListColumnOrderCustomized,
@@ -80,6 +83,37 @@ assertEqual(
   isStoreOrderListColumnOrderCustomized([], defaultColumnOrder),
   false,
   '分店订货列表列顺序初始化为空时不应误判为已自定义',
+)
+
+// 入库状态：名下有启用库存的店时才多出来的一列。保存的列序里还没有它时，放在默认的位置（状态后面），不落到操作后面。
+const columnsWithReceipt = ['orderNo', 'storeCode', 'flowStatus', 'inboundStatus', 'quantityVolume', 'actions']
+assertDeepEqual(
+  mergeStoreOrderListColumnOrder([], columnsWithReceipt),
+  columnsWithReceipt,
+  '没有保存过列序时就是默认顺序',
+)
+assertDeepEqual(
+  mergeStoreOrderListColumnOrder(['storeCode', 'flowStatus', 'orderNo', 'quantityVolume', 'actions'], columnsWithReceipt),
+  ['storeCode', 'flowStatus', 'inboundStatus', 'orderNo', 'quantityVolume', 'actions'],
+  '第一次出现时跟在状态后面，用户拖过的别的列不动',
+)
+assertDeepEqual(
+  mergeStoreOrderListColumnOrder(['inboundStatus', 'orderNo', 'storeCode', 'flowStatus', 'quantityVolume', 'actions'], columnsWithReceipt),
+  ['inboundStatus', 'orderNo', 'storeCode', 'flowStatus', 'quantityVolume', 'actions'],
+  '用户拖过这一列之后按保存的位置',
+)
+assertDeepEqual(
+  mergeStoreOrderListColumnOrder(['inboundStatus', 'storeCode', 'orderNo'], ['orderNo', 'storeCode', 'flowStatus', 'actions']),
+  ['storeCode', 'orderNo', 'flowStatus', 'actions'],
+  '没启用库存时没有这一列，保存过的位置不影响别的列',
+)
+const listSource = readFileSync(resolve('src/pages/Warehouse/StoreOrders/index.tsx'), 'utf8')
+assertEqual(
+  listSource.includes("useReceiptStatusColumn('order', receiptRows, active)")
+    && /\.\.\.\(receiptStatus\.visible\s*\? \[/.test(listSource)
+    && listSource.includes('{receiptStatus.drawer}'),
+  true,
+  '入库状态列只在名下有启用库存的店时出现，核对实收的抽屉要接在页面上',
 )
 
 // 订货明细重设计后：商品列（图片 + 货号 + 名称）固定在左侧，操作列固定在右侧，其余为可拖拽的普通列。

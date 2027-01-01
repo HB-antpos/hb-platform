@@ -1,0 +1,628 @@
+/* 分店库存页（普通 CSS + 全局类名前缀 store-inventory-：测试打包把 .css 当空模块，不能用 CSS Modules）。
+   面板、间距、数字沿用现金管理页；库存数字和来源标在 stockMarks.css。
+   进货单、仓库订单列表里的入库状态也用这里的小字和链接样式。 */
+
+.store-inventory-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.store-inventory-tabs .ant-tabs-nav {
+  margin-bottom: 12px;
+}
+
+.store-inventory-tab-count {
+  display: inline-block;
+  min-width: 18px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: #d92d20;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.store-inventory-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.store-inventory-store {
+  width: 220px;
+}
+
+/* ---------- 指标卡 ---------- */
+
+.store-inventory-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.store-inventory-kpi {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid #e7eaf0;
+  border-radius: 10px;
+  background: #ffffff;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+button.store-inventory-kpi {
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+button.store-inventory-kpi:hover {
+  border-color: #91caff;
+}
+
+.store-inventory-kpi.is-warning {
+  border-color: #ffd591;
+  background: #fffbf2;
+}
+
+.store-inventory-kpi.is-selected {
+  border-color: #1677ff;
+  box-shadow: inset 0 0 0 1px #1677ff;
+}
+
+.store-inventory-kpi-label {
+  color: #667085;
+  font-size: 12px;
+}
+
+.store-inventory-kpi-value {
+  color: #1f2430;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+
+.store-inventory-kpi.is-warning .store-inventory-kpi-value {
+  color: #ad4e00;
+}
+
+.store-inventory-kpi.is-danger .store-inventory-kpi-value {
+  color: #cf1322;
+}
+
+.store-inventory-kpi-note {
+  margin-top: 2px;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 实数和预测各占多少 */
+.store-inventory-split {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin: 4px 0;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.store-inventory-split > i {
+  flex-basis: 0;
+  min-width: 3px;
+  background: #17b26a;
+}
+
+.store-inventory-split > i.is-predicted {
+  background: repeating-linear-gradient(135deg, #f79009 0 4px, #fec84b 4px 8px);
+}
+
+.store-inventory-skeleton {
+  display: inline-block;
+  width: 72px;
+  height: 18px;
+  border-radius: 4px;
+  vertical-align: middle;
+  background: linear-gradient(90deg, #eef1f5 25%, #f6f8fb 50%, #eef1f5 75%);
+  background-size: 200% 100%;
+  animation: store-inventory-shimmer 1.2s linear infinite;
+}
+
+@keyframes store-inventory-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+/* ---------- 筛选栏 ---------- */
+
+.store-inventory-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.store-inventory-supplier {
+  width: 220px;
+}
+
+.store-inventory-status {
+  width: 150px;
+}
+
+.store-inventory-range {
+  width: 136px;
+}
+
+.store-inventory-search {
+  width: 240px;
+}
+
+.store-inventory-total {
+  margin-left: auto;
+  color: #667085;
+  font-size: 12px;
+}
+
+/* ---------- 表格 ---------- */
+
+.store-inventory-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #e7eaf0;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.store-inventory-panel .ant-pagination {
+  justify-content: flex-end;
+  margin: 0 !important;
+  padding: 10px 14px;
+}
+
+.store-inventory-pager {
+  display: flex;
+  border-top: 1px solid #f0f2f5;
+}
+
+.store-inventory-table .ant-table-tbody .ant-table-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 格子里的第二行小字：撤销过、几箱没签收、从哪天起算 */
+.store-inventory-table .ant-table-cell > small,
+.store-inventory-movements .ant-table-cell > small {
+  display: block;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.store-inventory-product {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.store-inventory-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #f2f4f7;
+  color: #98a2b3;
+  font-size: 16px;
+}
+
+.store-inventory-product-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.store-inventory-name {
+  overflow: hidden;
+  color: #1f2430;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.store-inventory-sub {
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.store-inventory-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  padding-left: 40px;
+  font-weight: 600;
+}
+
+.store-inventory-child > small {
+  color: #667085;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.store-inventory-child-arrow {
+  color: #98a2b3;
+  font-weight: 400;
+}
+
+.store-inventory-row-child > .ant-table-cell {
+  background: #fafbfc;
+}
+
+.store-inventory-row-open > .ant-table-cell {
+  background: #f5faff;
+}
+
+/* 撤销过的和撤销本身互相抵消，连数量一起变淡，别让人当成还算数的进货。 */
+.store-inventory-row-undone > .ant-table-cell,
+.store-inventory-row-undone .store-inventory-positive {
+  color: #667085;
+}
+
+.store-inventory-low {
+  color: #cf1322;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.store-inventory-positive {
+  color: #237804;
+}
+
+.store-inventory-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.store-inventory-tag {
+  margin-inline-end: 0;
+}
+
+.store-inventory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+/* 进货单、仓库订单列表里的一格：状态标签后面跟「入库」「撤销入库」，放不下就折行 */
+.store-inventory-receipt-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+
+.store-inventory-receipt-status > .store-inventory-link {
+  white-space: nowrap;
+}
+
+.store-inventory-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0958d9;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.store-inventory-link.is-danger {
+  color: #cf1322;
+}
+
+.store-inventory-link:hover {
+  text-decoration: underline;
+}
+
+.store-inventory-link:focus-visible,
+button.store-inventory-kpi:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* ---------- 展开：怎么算出来的、流水 ---------- */
+
+.store-inventory-detail {
+  display: grid;
+  grid-template-columns: minmax(280px, 400px) minmax(0, 1fr);
+  gap: 16px;
+  padding: 4px 0;
+}
+
+.store-inventory-detail > section {
+  min-width: 0;
+}
+
+.store-inventory-detail h3 {
+  margin: 0 0 6px;
+  color: #1f2430;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.store-inventory-calc {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #e7eaf0;
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 13px;
+}
+
+.store-inventory-calc > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+
+.store-inventory-calc dt {
+  color: #475467;
+  font-weight: 400;
+}
+
+.store-inventory-calc small {
+  margin-left: 6px;
+  color: #667085;
+  font-size: 12px;
+}
+
+.store-inventory-calc dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.store-inventory-calc dd.is-positive {
+  color: #237804;
+}
+
+.store-inventory-calc > .is-total {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid #e7eaf0;
+}
+
+.store-inventory-calc > .is-total > dt {
+  color: #1f2430;
+  font-weight: 600;
+}
+
+.store-inventory-calc > .is-total small {
+  font-weight: 400;
+}
+
+.store-inventory-hint {
+  margin: 0;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.store-inventory-calc + .store-inventory-hint {
+  margin-top: 6px;
+}
+
+.store-inventory-movements {
+  overflow: hidden;
+  border: 1px solid #e7eaf0;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.store-inventory-tickets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.store-inventory-tickets > li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+/* ---------- 入库抽屉 ---------- */
+
+.store-inventory-drawer-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.store-inventory-drawer-title > a {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.store-inventory-drawer-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.store-inventory-drawer-footer > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.store-inventory-drawer-footer small {
+  display: block;
+  color: #667085;
+  font-size: 12px;
+}
+
+.store-inventory-receive {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.store-inventory-receive > small {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.store-inventory-input {
+  width: 84px;
+}
+
+.store-inventory-input input {
+  text-align: right !important;
+}
+
+.store-inventory-input.is-changed {
+  border-color: #1677ff;
+  background: #f5faff;
+}
+
+.store-inventory-undo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 260px;
+}
+
+.store-inventory-undo > p {
+  margin: 0;
+  color: #475467;
+}
+
+/* ---------- 库存设置 ---------- */
+
+.store-inventory-settings {
+  margin: 12px 0 0;
+  padding: 0;
+  border: 1px solid #e7eaf0;
+  border-radius: 10px;
+  list-style: none;
+}
+
+.store-inventory-settings > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+}
+
+.store-inventory-settings > li + li {
+  border-top: 1px solid #f0f2f5;
+}
+
+.store-inventory-settings-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.store-inventory-settings-main b {
+  margin-right: 8px;
+  font-weight: 600;
+}
+
+/* ---------- 窄屏 ---------- */
+
+@media (max-width: 1100px) {
+  .store-inventory-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .store-inventory-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .store-inventory-kpi {
+    padding: 10px 12px;
+  }
+
+  .store-inventory-store,
+  .store-inventory-supplier,
+  .store-inventory-search {
+    width: 100%;
+  }
+
+  .store-inventory-status,
+  .store-inventory-range {
+    flex: 1;
+    width: auto;
+  }
+
+  .store-inventory-toolbar > .ant-segmented {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .store-inventory-total {
+    margin-left: 0;
+  }
+
+  .store-inventory-child {
+    padding-left: 8px;
+  }
+
+  /* 手机上的入库抽屉：不放缩略图、名称可以折行，三列一屏放得下，不用横着滚就能填实收。 */
+  .store-inventory-drawer .store-inventory-thumb {
+    display: none;
+  }
+
+  .store-inventory-drawer .store-inventory-name {
+    white-space: normal;
+  }
+
+  .store-inventory-receive {
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
+
+  .store-inventory-input {
+    width: 64px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .store-inventory-skeleton {
+    animation: none;
+  }
+
+  button.store-inventory-kpi {
+    transition: none;
+  }
+}

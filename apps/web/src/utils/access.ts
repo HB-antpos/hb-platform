@@ -101,6 +101,7 @@ function createEmptyAccess(): AccessControl {
     canCreateStoreProducts: false,
     canManageStoreOps: false,
     canViewStoreCash: false,
+    canViewStoreInventory: false,
     canViewPosSettings: false,
     canManagePosSettings: false,
     canManageLocalPurchase: false,
@@ -370,6 +371,7 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
   // 分店现金管理页只认 Cash.Overview.View（管理员由 hasPermission 统一放行）；可见分店、T2 窗口与按钮由接口裁剪。
   // 父菜单 /pos-admin 不设访问键，由可见子页决定，所以本页权限即可点亮父菜单。
   const canViewStoreCash = hasPermission(P.Cash.OverviewView)
+  const canViewStoreInventory = hasPermission(P.Inventory.View) || hasPermission(P.Inventory.Manage)
 
   // 收银端设置：View / Manage 任一可进入页面；只有 Manage 才能编辑（全局层再由后端限制为管理员）。
   const canManagePosSettings = isAdmin || hasPermission(P.PosSettings.Manage)
@@ -612,6 +614,7 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
     canCreateStoreProducts,
     canManageStoreOps,
     canViewStoreCash,
+    canViewStoreInventory,
     canViewPosSettings,
     canManagePosSettings,
     canManageLocalPurchase,

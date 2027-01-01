@@ -323,6 +323,36 @@
   color: rgba(0, 0, 0, 0.55);
 }
 
+/* 套装行：卖的是哪个子项，还是整套 */
+.posm-orders-set {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-size: 12px;
+}
+
+.posm-orders-set-tag {
+  padding: 0 6px;
+  border: 1px solid #e4e7ec;
+  border-radius: 9px;
+  background: #f2f4f7;
+  color: #475467;
+  line-height: 17px;
+}
+
+.posm-orders-set-tag.is-child {
+  border-color: #b2ddff;
+  background: #eff8ff;
+  color: #175cd3;
+}
+
+.posm-orders-set-tag.is-unresolved {
+  border-color: #fedf89;
+  background: #fffaeb;
+  color: #b54708;
+}
+
 .posm-orders-dash {
   color: rgba(0, 0, 0, 0.25);
 }

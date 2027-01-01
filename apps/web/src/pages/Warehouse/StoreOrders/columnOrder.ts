@@ -82,11 +82,22 @@ function isColumnOrderCustomized<T extends string>(
     normalizedOrder.some((key, index) => key !== defaultOrder[index])
 }
 
+/** 「入库状态」列：名下有启用库存的店才有，要等取到各店的库存设置之后才出现。 */
+export const STORE_ORDER_LIST_RECEIPT_COLUMN_KEY = 'inboundStatus'
+
 export function mergeStoreOrderListColumnOrder(
   savedOrder: unknown,
   availableOrder: readonly StoreOrderListTableColumnKey[],
 ): StoreOrderListTableColumnKey[] {
-  return mergeColumnOrder(savedOrder, availableOrder)
+  const merged = mergeColumnOrder(savedOrder, availableOrder)
+  const defaultIndex = availableOrder.indexOf(STORE_ORDER_LIST_RECEIPT_COLUMN_KEY)
+  if (defaultIndex < 0 || (Array.isArray(savedOrder) && savedOrder.includes(STORE_ORDER_LIST_RECEIPT_COLUMN_KEY))) {
+    return merged
+  }
+  // 这一列第一次出现时放到默认位置（它前一列的后面）；按新列一律补在最后的话，会排到「操作」后面。
+  const order = merged.filter((key) => key !== STORE_ORDER_LIST_RECEIPT_COLUMN_KEY)
+  order.splice(order.indexOf(availableOrder[defaultIndex - 1]) + 1, 0, STORE_ORDER_LIST_RECEIPT_COLUMN_KEY)
+  return order
 }
 
 export function moveStoreOrderListColumnOrder(

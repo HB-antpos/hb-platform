@@ -1,0 +1,66 @@
+/**
+ * 套装子项、退货和导出的文案：随订单页代码块懒注册，不进首屏 i18n 包。
+ * 键都在 posmSetSale 下；t() 调用处同时带中文默认值，注册失败时仍能显示。
+ */
+export const posmSetSaleMessages = {
+  zh: {
+    posmSetSale: {
+      child: '子项',
+      whole: '整套',
+      unresolved: '没分出子项',
+      barcodeTail: '条码尾号 {{digits}}',
+      wholeNote: '{{total}} 个子项各 1 件',
+      unresolvedNote: '几个子项的码或价格一样',
+      returnsTitle: '退货',
+      originalReceipt: '原小票 {{time}}',
+      export: '导出',
+      exportTooMany: '当前条件有 {{total}} 单，一次最多导出 {{limit}} 单；请缩短日期或选择分店。',
+      exportFailed: '导出失败，请重试',
+      dateRange: '{{from}} 至 {{to}}',
+      noLines: '这单没有商品明细',
+      sale: '销售',
+      return: '退货',
+      columns: {
+        kind: '类型',
+        itemNumber: '货号',
+        setItemNumber: '子项货号',
+        setKind: '套装',
+        productName: '商品名称',
+        barcode: '条码',
+        quantity: '数量',
+        unitPrice: '单价',
+        originalReceipt: '退的是哪张小票',
+      },
+    },
+  },
+  en: {
+    posmSetSale: {
+      child: 'Set item',
+      whole: 'Whole set',
+      unresolved: 'Item unknown',
+      barcodeTail: 'Barcode ends {{digits}}',
+      wholeNote: '1 each of {{total}} items',
+      unresolvedNote: 'Items share a barcode or a price',
+      returnsTitle: 'Returns',
+      originalReceipt: 'Original receipt {{time}}',
+      export: 'Export',
+      exportTooMany: '{{total}} orders match, and up to {{limit}} can be exported at once. Choose a shorter date range or one store.',
+      exportFailed: 'Export failed. Try again.',
+      dateRange: '{{from}} to {{to}}',
+      noLines: 'No item details for this order',
+      sale: 'Sale',
+      return: 'Return',
+      columns: {
+        kind: 'Type',
+        itemNumber: 'Item no.',
+        setItemNumber: 'Set item no.',
+        setKind: 'Set',
+        productName: 'Product name',
+        barcode: 'Barcode',
+        quantity: 'Qty',
+        unitPrice: 'Unit price',
+        originalReceipt: 'Original receipt',
+      },
+    },
+  },
+}

@@ -5,6 +5,7 @@ using BlazorApp.Api.Authorization;
 using BlazorApp.Api.Controllers;
 using BlazorApp.Api.Controllers.React;
 using BlazorApp.Api.Features.ProductInsights;
+using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Api.Features.StoreOrders.ProductHistory.Infrastructure;
 using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Api.Interfaces;
@@ -351,6 +352,7 @@ public sealed class TemporaryAccessIntegrationPointTests : IDisposable
             new NavigationService(roleService.Object),
             Mock.Of<IDeviceRegistrationService>(),
             _temporaryAccess.Object,
+            Mock.Of<IStoreInventoryMenuGate>(),
             NullLogger<NavigationController>.Instance)
         {
             ControllerContext = ControllerContext(Principal()),

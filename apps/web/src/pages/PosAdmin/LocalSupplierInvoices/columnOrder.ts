@@ -1,5 +1,6 @@
 // 列表默认列序：随货单号打头作为主识别列；入库/已收/备注/最后修改默认隐藏（见下方默认隐藏列）。
-// 生产数据显示入库状态从未离开「未入库」、入库日期几乎不填，所以只放在列设置里按需打开。
+// 生产数据显示入库状态从未离开「未入库」、入库日期几乎不填，所以只放在列设置里按需打开；
+// 名下有启用库存的店时「入库状态」改成默认显示，见 resolveLocalSupplierInvoiceHiddenColumns。
 export const DEFAULT_LOCAL_SUPPLIER_INVOICE_COLUMN_ORDER = [
   'invoiceNo',
   'storeCode',
@@ -232,6 +233,20 @@ export function toggleLocalSupplierInvoiceHiddenColumn(
   if (hidden.has(key)) hidden.delete(key)
   else hidden.add(key)
   return DEFAULT_LOCAL_SUPPLIER_INVOICE_COLUMN_ORDER.filter((column) => hidden.has(column))
+}
+
+/**
+ * 实际隐藏哪些列。名下有启用库存的店时，「入库状态」默认显示（「入库」「撤销入库」就在这一列），
+ * 关掉它单独记一个开关，不写进原来那份隐藏设置：那里分不清是默认就隐藏，还是用户自己关的。
+ * 一家启用的店都没有时原样返回，列表和没有库存功能时一样。
+ */
+export function resolveLocalSupplierInvoiceHiddenColumns(
+  hiddenColumns: LocalSupplierInvoiceColumnKeyList,
+  receiptStatus: { inUse: boolean; hidden: boolean },
+): LocalSupplierInvoiceColumnKey[] {
+  if (!receiptStatus.inUse) return [...hiddenColumns]
+  return DEFAULT_LOCAL_SUPPLIER_INVOICE_COLUMN_ORDER.filter((key) =>
+    key === 'inboundStatus' ? receiptStatus.hidden : hiddenColumns.includes(key))
 }
 
 export function isLocalSupplierInvoiceColumnLayoutCustomized(

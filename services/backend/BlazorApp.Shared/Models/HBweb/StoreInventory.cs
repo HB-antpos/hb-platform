@@ -178,6 +178,7 @@ public sealed class StoreStockMovement
     [SugarColumn(IsNullable = true, Length = 50)]
     public string? OperatorUserGuid { get; set; }
 
+    /// <summary>操作时的姓名；超期没点、由系统自动入库的是空串。</summary>
     [SugarColumn(IsNullable = false, Length = 100)]
     public string OperatorName { get; set; } = string.Empty;
 
@@ -346,7 +347,11 @@ public static class StoreStockUndoReasons
     public const string GoodsReturned = "goods-returned";
     public const string Other = "other";
 
-    public static readonly IReadOnlyList<string> All = [WrongDocument, WrongQuantity, GoodsReturned, Other];
+    /// <summary>库存关着的时候单据删除、退回或换了分店，重新打开时系统替它撤的。</summary>
+    public const string DocumentRemoved = "document-removed";
+
+    /// <summary>点「撤销入库」时能选的。</summary>
+    public static readonly IReadOnlyList<string> Selectable = [WrongDocument, WrongQuantity, GoodsReturned, Other];
 }
 
 /// <summary>进货单、仓库订单上「入库状态」字段的取值（字段早就有，这次才开始写）。</summary>

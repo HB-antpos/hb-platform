@@ -302,6 +302,8 @@ public sealed class StoreInventoryReceiptTests : IDisposable
             await _data.Receipts.ReceiveAsync(Operator(canReceive: false), "invoice", invoice, new ReceiveRequest())));
         Assert.Equal((409, StoreInventoryErrorCodes.DocumentNotReceived), Code(await UndoAsync("invoice", invoice)));
         Assert.Equal((400, StoreInventoryErrorCodes.InvalidRequest), Code(await UndoAsync("invoice", invoice, "because")));
+        // 这个原因是系统替人撤的时候写的，人不能选。
+        Assert.Equal((400, StoreInventoryErrorCodes.InvalidRequest), Code(await UndoAsync("invoice", invoice, StoreStockUndoReasons.DocumentRemoved)));
         Assert.Empty(_data.Db.Queryable<StoreStockMovement>().ToList());
 
         static (int, string?) Code(StoreInventoryResult<ReceiptOutcomeDto> result) => (result.StatusCode, result.ErrorCode);
@@ -511,7 +513,7 @@ public sealed class StoreInventoryReceiptTests : IDisposable
         Assert.Equal(1, await _data.Receipts.AutoReceiveAsync(StoreCode, CancellationToken.None));
 
         var movement = Assert.Single(_data.Movements(overdue));
-        Assert.Equal((StoreStockReceiveMethods.Overdue, "系统", Day(12, 25)), (movement.Method, movement.OperatorName, movement.EffectiveAt));
+        Assert.Equal((StoreStockReceiveMethods.Overdue, null, "", Day(12, 25)), (movement.Method, movement.OperatorUserGuid, movement.OperatorName, movement.EffectiveAt));
         Assert.Equal(Day(12, 25), _data.Invoice(overdue).InboundDate);
         Assert.Equal(10m, _data.Stock("P1")!.Quantity);
         Assert.Empty(_data.Movements(waiting));

@@ -1332,6 +1332,10 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.StoreInventory.IStoreInventorySettingsService,
     BlazorApp.Api.Features.StoreInventory.StoreInventorySettingsService
 >();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.IStoreInventoryMenuGate,
+    BlazorApp.Api.Features.StoreInventory.StoreInventoryMenuGate
+>();
 builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.StoreInventoryRefresher>();
 builder.Services.AddHostedService<BlazorApp.Api.Services.Background.StoreInventoryWorker>();
 // 通知平台：统一发布入口 + 站内消息收件箱 + SignalR 实时通道（单实例，分组在内存中）。

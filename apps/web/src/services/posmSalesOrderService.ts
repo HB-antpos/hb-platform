@@ -33,6 +33,12 @@ export async function getSalesOrderDetail(orderGuid: string): Promise<PosmSalesO
   return unwrapApiData(response)
 }
 
+/** 条件和列表一样，一次给出全部订单的逐行明细（页码、每页条数不管用）；单数超过上限时接口会拒绝。 */
+export async function getSalesOrderExport(params: PosmSalesOrderQueryParams): Promise<PosmSalesOrderDetailResponse[]> {
+  const response = await request.post<ApiResponse<PosmSalesOrderDetailResponse[]>>(`${API_BASE}/export`, params)
+  return unwrapApiData(response) ?? []
+}
+
 export function getTaxInvoicePdfUrl(orderGuid: string): string {
   const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim()
   return `${baseUrl}${API_BASE}/tax-invoice/${orderGuid}`

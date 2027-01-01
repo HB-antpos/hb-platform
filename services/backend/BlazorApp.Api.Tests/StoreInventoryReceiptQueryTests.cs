@@ -91,6 +91,22 @@ public sealed class StoreInventoryReceiptQueryTests : IDisposable
     }
 
     [Fact]
+    public async Task 列表和批量状态_自动入库的没有操作人_不返回姓名()
+    {
+        var docs = Seed();
+        _data.Clock.Now = _data.Clock.Now.AddDays(7);
+        // 超期没点的进货单，和签过一箱的仓库订单。
+        Assert.Equal(2, await _data.Receipts.AutoReceiveAsync(StoreCode, CancellationToken.None));
+
+        var listed = (await ListAsync(new())).Items.Where(item => item.ReceivedAt != null).ToDictionary(item => item.DocumentGuid);
+        Assert.Equal(("overdue", null), (listed[docs.Invoice].Method, listed[docs.Invoice].OperatorName));
+        Assert.Equal(("on-sign", null), (listed[docs.Order].Method, listed[docs.Order].OperatorName));
+        var status = Assert.Single((await Service.GetStatusesAsync(
+            Operator(), new ReceiptStatusesRequest { DocumentType = "invoice", DocumentGuids = [docs.Invoice] })).Data!);
+        Assert.Equal(("overdue", null), (status.Method, status.OperatorName));
+    }
+
+    [Fact]
     public async Task 列表_启用日后来往后改了_入过库的单据还在()
     {
         var docs = Seed();

@@ -47,6 +47,7 @@ import {
   updateStoreOrderCartItem,
 } from '../../services/storeOrderService'
 import { getCategoryTree, type WarehouseCategoryNode } from '../../services/warehouseCategoryService'
+import { useStoreStocks } from '../PosAdmin/StoreInventory/useStoreStocks'
 import {
   buildWarehouseCategoryLookup,
   getWarehouseProductCategoryTooltip,
@@ -253,6 +254,8 @@ export default function ShopHomePage() {
     () => displayProducts.map((product) => product.productCode),
     [displayProducts],
   )
+  // 本店库存单独取，和购物车、销量那几批互不等待；分店没启用库存时不请求。
+  const stocks = useStoreStocks(selectedStore?.storeCode, displayProductCodes)
   const dynamicDataRequestIdentity = buildShopHomeDynamicDataRequestIdentity({
     active: Boolean(selectedStore?.storeCode && displayProductCodes.length),
     storeCode: selectedStore?.storeCode,
@@ -1345,6 +1348,8 @@ export default function ShopHomePage() {
                   product={product}
                   dynamicData={cardDynamicData}
                   lastYearWindowDays={lastYearWindowDays}
+                  stock={stocks.find(product.productCode)}
+                  stockAsOf={stocks.asOf}
                   categoryPath={categoryPathMap[product.productCode]}
                   onCategoryPathClick={
                     shouldShowCategoryPath && product.warehouseCategoryGUID

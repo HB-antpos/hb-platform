@@ -371,6 +371,8 @@ const backendNavigationEntryCases: Array<[string, string]> = [
   [P.System.ManageAppDownloads, '/system/app-downloads'],
   [P.PosTerminal.AuditView, '/pos-admin/operation-logs'],
   [P.Cash.OverviewView, '/pos-admin/store-cash'],
+  [P.Inventory.View, '/pos-admin/store-inventory'],
+  [P.Inventory.Manage, '/pos-admin/store-inventory'],
   [P.SeasonalCards.Remaining.ViewAllStores, '/pos-admin/seasonal-card-stats'],
   [P.FaceCapture.CamerasManage, '/system/face-cameras'],
   [P.PosSettings.View, '/system/pos-settings'],

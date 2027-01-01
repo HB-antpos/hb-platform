@@ -108,6 +108,7 @@ import {
   moveLocalSupplierInvoiceColumnOrder,
   parseLocalSupplierInvoiceColumnOrder,
   parseLocalSupplierInvoiceHiddenColumns,
+  resolveLocalSupplierInvoiceHiddenColumns,
   toggleLocalSupplierInvoiceHiddenColumn,
   type LocalSupplierInvoiceColumnKey,
 } from './columnOrder'
@@ -123,10 +124,12 @@ import {
 import {
   INVOICE_LIST_REFRESH_DEBOUNCE_MS,
   invoiceChangeAffectsListCounts,
+  publishLocalSupplierInvoiceChanged,
   shouldRefreshInvoiceList,
   subscribeLocalSupplierInvoiceChanged,
 } from './invoiceListSync'
 import { buildUncreatedProductsFilter } from './uncreatedProductsFilter'
+import { useReceiptStatusColumn, type ReceiptRow } from '../StoreInventory/useReceiptStatusColumn'
 import { MeasuredTable } from '../../../components/MeasuredTable'
 import invoiceMessagesEn from './invoiceMessages.en.json'
 import invoiceMessagesZh from './invoiceMessages.zh.json'
@@ -140,6 +143,8 @@ const LOCAL_SUPPLIER_INVOICE_COLUMN_ORDER_STORAGE_KEY =
   'hbweb_rv.localSupplierInvoices.columnOrder.v2'
 const LOCAL_SUPPLIER_INVOICE_HIDDEN_COLUMNS_STORAGE_KEY =
   'hbweb_rv.localSupplierInvoices.hiddenColumns.v1'
+const LOCAL_SUPPLIER_INVOICE_RECEIPT_STATUS_HIDDEN_STORAGE_KEY =
+  'hbweb_rv.localSupplierInvoices.receiptStatusHidden.v1'
 
 interface DraggableHeaderCellProps extends HTMLAttributes<HTMLTableCellElement> {
   'data-column-key'?: string
@@ -343,6 +348,8 @@ const COLUMN_WIDTHS: Partial<Record<LocalSupplierInvoiceColumnKey | 'index' | 'a
   updatedAt: 160,
   action: 86,
 }
+/** 入库状态后面跟「入库」「撤销入库」时的列宽。 */
+const RECEIPT_STATUS_COLUMN_WIDTH = 184
 /** 备注列最小宽度；隐藏备注时由一个空白占位列吸收多余宽度。 */
 const REMARKS_MIN_WIDTH = 140
 /** 批量检测勾选列宽度（仅有编辑权限时显示）。 */
@@ -392,12 +399,24 @@ function readStoredHiddenColumns() {
   }
 }
 
+function readStoredReceiptStatusHidden() {
+  try {
+    return localStorage.getItem(LOCAL_SUPPLIER_INVOICE_RECEIPT_STATUS_HIDDEN_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
 function writeStoredValue(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value))
   } catch {
     // localStorage 不可用时仍保留当前页面内的列配置。
   }
+}
+
+function toReceiptRow(invoice: LocalSupplierInvoiceListDto): ReceiptRow {
+  return { documentGuid: invoice.invoiceGUID, storeCode: invoice.storeCode, storeName: invoice.storeName }
 }
 
 type SearchScope = 'invoiceNo' | 'product'
@@ -444,6 +463,10 @@ export default function LocalSupplierInvoicesPage() {
   const [sortOrder, setSortOrder] = useState<'ascend' | 'descend'>('descend')
   const [columnOrder, setColumnOrder] = useState<LocalSupplierInvoiceColumnKey[]>(readStoredColumnOrder)
   const [hiddenColumns, setHiddenColumns] = useState<LocalSupplierInvoiceColumnKey[]>(readStoredHiddenColumns)
+  // 分店库存：名下有启用库存的店时，「入库状态」列显示库存接口给的状态和「入库」「撤销入库」。
+  const [isReceiptStatusHidden, setIsReceiptStatusHidden] = useState(readStoredReceiptStatusHidden)
+  const receiptRows = useMemo(() => data.map(toReceiptRow), [data])
+  const receiptStatus = useReceiptStatusColumn('invoice', receiptRows, active, publishLocalSupplierInvoiceChanged)
 
   // 筛选条件
   const [storeCode, setStoreCode] = useState<string | undefined>(undefined)
@@ -1268,18 +1291,26 @@ export default function LocalSupplierInvoicesPage() {
       className: 'lsi-num',
       render: (v: string) => formatDate(v),
     },
-    {
-      title: t('posAdmin.invoices.inboundStatus', '入库状态'),
-      dataIndex: 'inboundStatus',
-      key: 'inboundStatus',
-      width: COLUMN_WIDTHS.inboundStatus,
-      sorter: true,
-      sortOrder: sortBy === 'inboundStatus' ? sortOrder : undefined,
-      render: (v: number) => {
-        const info = INBOUND_STATUS_MAP[v]
-        return info ? <span className={info.className}>{t(info.labelKey)}</span> : '--'
-      },
-    },
+    receiptStatus.visible
+      ? {
+          // 这时不给排序：单据自己的字段里，还没启用的店、启用之前的单都和待入库的一样是「未入库」，排出来没有意义。
+          title: columnLabels.inboundStatus,
+          key: 'inboundStatus',
+          width: RECEIPT_STATUS_COLUMN_WIDTH,
+          render: (_, record) => receiptStatus.renderCell(toReceiptRow(record)),
+        }
+      : {
+          title: t('posAdmin.invoices.inboundStatus', '入库状态'),
+          dataIndex: 'inboundStatus',
+          key: 'inboundStatus',
+          width: COLUMN_WIDTHS.inboundStatus,
+          sorter: true,
+          sortOrder: sortBy === 'inboundStatus' ? sortOrder : undefined,
+          render: (v: number) => {
+            const info = INBOUND_STATUS_MAP[v]
+            return info ? <span className={info.className}>{t(info.labelKey)}</span> : '--'
+          },
+        },
     {
       title: t('posAdmin.invoices.receivedTotal', '已收总金额'),
       dataIndex: 'receivedTotalAmount',
@@ -1351,8 +1382,15 @@ export default function LocalSupplierInvoicesPage() {
     },
   ]
 
-  const hiddenColumnSet = useMemo(() => new Set(hiddenColumns), [hiddenColumns])
+  const hiddenColumnSet = useMemo(
+    () => new Set(resolveLocalSupplierInvoiceHiddenColumns(hiddenColumns, {
+      inUse: receiptStatus.visible,
+      hidden: isReceiptStatusHidden,
+    })),
+    [hiddenColumns, isReceiptStatusHidden, receiptStatus.visible],
+  )
   const isColumnLayoutCustomized = isLocalSupplierInvoiceColumnLayoutCustomized(columnOrder, hiddenColumns)
+    || (receiptStatus.visible && isReceiptStatusHidden)
 
   const handleColumnDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return
@@ -1362,6 +1400,11 @@ export default function LocalSupplierInvoicesPage() {
   }
 
   const handleToggleColumn = (key: LocalSupplierInvoiceColumnKey) => {
+    if (key === 'inboundStatus' && receiptStatus.visible) {
+      setIsReceiptStatusHidden(!isReceiptStatusHidden)
+      writeStoredValue(LOCAL_SUPPLIER_INVOICE_RECEIPT_STATUS_HIDDEN_STORAGE_KEY, !isReceiptStatusHidden)
+      return
+    }
     const nextHidden = toggleLocalSupplierInvoiceHiddenColumn(hiddenColumns, key)
     setHiddenColumns(nextHidden)
     writeStoredValue(LOCAL_SUPPLIER_INVOICE_HIDDEN_COLUMNS_STORAGE_KEY, nextHidden)
@@ -1370,9 +1413,11 @@ export default function LocalSupplierInvoicesPage() {
   const resetColumnLayout = () => {
     setColumnOrder([...DEFAULT_LOCAL_SUPPLIER_INVOICE_COLUMN_ORDER])
     setHiddenColumns([...DEFAULT_LOCAL_SUPPLIER_INVOICE_HIDDEN_COLUMNS])
+    setIsReceiptStatusHidden(false)
     try {
       localStorage.removeItem(LOCAL_SUPPLIER_INVOICE_COLUMN_ORDER_STORAGE_KEY)
       localStorage.removeItem(LOCAL_SUPPLIER_INVOICE_HIDDEN_COLUMNS_STORAGE_KEY)
+      localStorage.removeItem(LOCAL_SUPPLIER_INVOICE_RECEIPT_STATUS_HIDDEN_STORAGE_KEY)
     } catch {
       // localStorage 不可用时仍恢复当前页面内的默认列配置。
     }
@@ -2005,6 +2050,7 @@ export default function LocalSupplierInvoicesPage() {
         onCancel={() => setImportVisible(false)}
         onCreated={handleImportedInvoiceCreated}
       />
+      {receiptStatus.drawer}
     </div>
   )
 }

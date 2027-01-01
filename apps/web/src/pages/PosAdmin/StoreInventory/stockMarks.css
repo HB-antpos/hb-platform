@@ -1,0 +1,95 @@
+/* 库存数字和来源标，分店库存页、订货前台的商品卡、进货单销量分析共用。
+   实盘绿、入库累计蓝（实线）、预测琥珀（虚线，数字前带 ≈）、无库存数据灰、卖超红。 */
+
+.store-inventory-empty {
+  color: #98a2b3;
+}
+
+.store-inventory-quantity {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.store-inventory-quantity.is-negative {
+  color: #cf1322;
+}
+
+.store-inventory-approx {
+  margin-right: 1px;
+  color: #b54708;
+  font-size: 0.82em;
+}
+
+.store-inventory-mark {
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.store-inventory-mark.is-counted {
+  border-color: #abefc6;
+  background: #ecfdf3;
+  color: #067647;
+}
+
+.store-inventory-mark.is-accumulated {
+  border-color: #b2ddff;
+  background: #eff8ff;
+  color: #175cd3;
+}
+
+.store-inventory-mark.is-predicted {
+  border: 1px dashed #f79009;
+  background: #fffaeb;
+  color: #b54708;
+}
+
+.store-inventory-mark.is-none {
+  border-color: #e4e7ec;
+  background: #f2f4f7;
+  color: #475467;
+}
+
+.store-inventory-mark.is-danger {
+  border-color: #fecdca;
+  background: #fef3f2;
+  color: #b42318;
+}
+
+.store-inventory-mark.is-warning {
+  border-color: #fedf89;
+  background: #fffaeb;
+  color: #b54708;
+}
+
+/* 套装的各子项，点「合 N 套」展开 */
+.store-inventory-children > summary {
+  color: #0958d9;
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.store-inventory-children > ul {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.store-inventory-children li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.store-inventory-children .store-inventory-quantity {
+  font-size: 12px;
+}

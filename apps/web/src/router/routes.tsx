@@ -110,6 +110,7 @@ const PosAdminStoreCashPage = lazy(() => import('../pages/PosAdmin/StoreCash'))
 // 节日贺卡分店填报统计（后台只读，页面文案与 exceljs 都随页面懒加载）。
 const SeasonalCardStatsPage = lazy(() => import('../pages/PosAdmin/SeasonalCardStats'))
 const LocalSupplierInvoicesPage = lazy(() => import('../pages/PosAdmin/LocalSupplierInvoices'))
+const StoreInventoryPage = lazy(() => import('../pages/PosAdmin/StoreInventory'))
 const PackingPage = lazy(() => import('../pages/Packing'))
 const LocalSupplierInvoiceSalesAnalysisPage = lazy(() => import('../pages/PosAdmin/LocalSupplierInvoiceSalesAnalysis'))
 const InvoiceEditPage = lazy(() => import('../pages/PosAdmin/LocalSupplierInvoices/InvoiceEdit'))
@@ -1078,6 +1079,19 @@ export const appRoutes: AppRouteItem[] = [
           accessKey: 'canManageLocalPurchase',
         },
         element: <LocalSupplierInvoicesPage />,
+      },
+      {
+        // 分店库存按分店启用：名下一家启用的店都没有时不显示入口，这件事只有后端菜单知道。
+        // 所以这里标 hidden，入口只由后端菜单给；不标的话后端少这一项会让整个菜单退回本地版（menuFallback）。
+        path: '/pos-admin/store-inventory',
+        meta: {
+          title: 'menu.storeInventory',
+          icon: 'DatabaseOutlined',
+          hidden: true,
+          keepAlive: true,
+          accessKey: 'canViewStoreInventory',
+        },
+        element: <StoreInventoryPage />,
       },
       {
         // 分店打包：打包台 / 箱 / 托盘 / 到货签收 / 商品位置 / 存放位置 / 运输公司，一个页面七个标签，只显示账号所属的分店。

@@ -323,6 +323,8 @@ public sealed class StoreInventoryStockServiceTests : IDisposable
             Service.GetMovementsAsync(Operator(), new() { StoreCode = StoreCode, ProductCode = "P1" }).Result.Data!.Items.Single();
 
         Assert.Equal(("overdue", new DateOnly(2026, 12, 20), invoice), (Movement().Method, Movement().EffectiveDate!.Value, Movement().DocumentGuid));
+        // 自动入库没有操作人：不返回，由页面按自己的语言写「系统」。
+        Assert.Null(Movement().OperatorName);
         _data.Db.Updateable<StoreLocalSupplierInvoice>().SetColumns(row => row.IsDeleted == true).Where(row => row.InvoiceGUID == invoice).ExecuteCommand();
         Assert.Equal((null, _data.Invoice(invoice).InvoiceNo), (Movement().DocumentGuid, Movement().DocumentNo));
     }

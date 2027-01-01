@@ -37,13 +37,12 @@ internal sealed class StoreInventoryReceiptService(
     ILogger<StoreInventoryReceiptService> logger
 ) : IStoreInventoryReceiptService
 {
-    private const string SystemOperatorName = "系统";
     private const int MaxNoteLength = 300;
 
     private readonly ISqlSugarClient _db = context.Db;
     private readonly StoreInventoryReader _reader = new(context.Db);
 
-    /// <summary>谁、用什么方式入库。</summary>
+    /// <summary>谁、用什么方式入库；定时任务自动入的没有人，编号和姓名都空着。</summary>
     private sealed record ReceiptActor(string? UserGuid, string Name, int Method)
     {
         public bool IsAutomatic => Method != StoreStockReceiveMethods.Manual;
@@ -84,7 +83,7 @@ internal sealed class StoreInventoryReceiptService(
     {
         var reason = request.Reason?.Trim();
         var note = request.Note?.Trim();
-        if (reason == null || !StoreStockUndoReasons.All.Contains(reason))
+        if (reason == null || !StoreStockUndoReasons.Selectable.Contains(reason))
         {
             return Fail(400, StoreInventoryErrorCodes.InvalidRequest, "请选择撤销原因");
         }
@@ -167,7 +166,7 @@ internal sealed class StoreInventoryReceiptService(
             try
             {
                 var result = await RunLockedAsync(
-                    document, locked => ReceiveLockedAsync(locked, new ReceiptActor(null, SystemOperatorName, method), null));
+                    document, locked => ReceiveLockedAsync(locked, new ReceiptActor(null, string.Empty, method), null));
                 count += result is { Success: true, Data.LineCount: > 0 } ? 1 : 0;
             }
             catch (Exception exception)
