@@ -403,6 +403,8 @@ function wpfRule(patch: Partial<WpfUpdateRule>): WpfUpdateRule {
     minimumSupportedVersion: "1.0.114",
     forceUpdate: false,
     targetScope: "stores",
+    targetStoreGuids: [],
+    targetDeviceRegistrationIds: [],
     targetStoreSummaries: [],
     targetDeviceSummaries: [],
     updatedAt: null,

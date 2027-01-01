@@ -625,6 +625,8 @@ const sources: ReleaseOverviewSources = {
     minimumSupportedVersion: null,
     forceUpdate: false,
     targetScope: "stores",
+    targetStoreGuids: [],
+    targetDeviceRegistrationIds: [],
     targetStoreSummaries: [],
     targetDeviceSummaries: [],
     updatedAt: null,
