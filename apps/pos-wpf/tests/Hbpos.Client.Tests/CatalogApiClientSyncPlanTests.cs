@@ -109,6 +109,41 @@ public sealed class CatalogApiClientSyncPlanTests
     }
 
     [Fact]
+    public async Task Set_codes_request_sends_the_known_version_only_when_there_is_one()
+    {
+        var requests = new List<Uri>();
+        var client = CreateClient(request =>
+        {
+            requests.Add(request.RequestUri!);
+            return Json(ApiResult<CatalogSetCodesResponse>.Ok(new CatalogSetCodesResponse(
+                Store, "v2", Changed: true, [new CatalogSetCodeDto("100", "P-SET", SetCodeId: "set-1", SetItemNumber: "S-RED")])));
+        });
+
+        await client.GetSetCodesAsync(Store, knownVersion: null);
+        var response = await client.GetSetCodesAsync(Store, knownVersion: "v1");
+
+        Assert.Equal(
+            [
+                "/api/v1/catalog/sellable-items/set-codes?storeCode=1042",
+                "/api/v1/catalog/sellable-items/set-codes?storeCode=1042&knownVersion=v1"
+            ],
+            requests.Select(request => request.PathAndQuery));
+        Assert.Equal(("v2", true), (response.Version, response.Changed));
+        Assert.Equal(new CatalogSetCodeDto("100", "P-SET", SetCodeId: "set-1", SetItemNumber: "S-RED"), Assert.Single(response.Items));
+    }
+
+    [Fact]
+    public async Task Set_codes_missing_on_an_older_server_is_an_error_not_an_empty_list()
+    {
+        // 服务端还没有这个接口，或者换回了旧版本：当成「清单是空的」会把本机存着的那份清掉。
+        var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+
+        var exception = await Assert.ThrowsAsync<CatalogApiException>(() => client.GetSetCodesAsync(Store, knownVersion: "v1"));
+
+        Assert.Equal(HttpStatusCode.NotFound, exception.StatusCode);
+    }
+
+    [Fact]
     public void Catalog_http_client_accepts_gzip_so_the_server_compresses_catalog_pages()
     {
         var services = new ServiceCollection();

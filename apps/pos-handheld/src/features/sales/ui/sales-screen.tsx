@@ -65,8 +65,13 @@ import {
 } from "./sales-toolbar-order";
 
 import type { CartLine, CartSnapshot } from "@/core/contracts";
+import type {
+  CatalogSetCodeKey,
+  SetSaleMark,
+} from "@hb/pos-domain/core/contracts/catalog-set-codes";
 import type { NewTransactionGate } from "@/core/contracts/app-updates";
 import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
+import { CartLineSetSale } from "@/features/catalog/set-sale-tag";
 import {
   isClearanceCartLine,
   MAX_MANUAL_UNIT_PRICE_DISPLAY,
@@ -142,6 +147,8 @@ export type SalesScreenProps = Readonly<{
     productCode: string;
     lookupCode: string;
   }) => Promise<string | null>;
+  /** 查这一行卖的是套装的哪个子项还是整套，只用来在商品名下面显示；不传就不显示。 */
+  resolveCartSetSale?: (line: CatalogSetCodeKey) => Promise<SetSaleMark | null>;
   onOpenAttendanceAudit?: () => void;
   onOpenCashDrawer?: () => Promise<SalesUtilityActionResult>;
   /** 钱箱（现金存入 / 取出）入口；只有组合根开关开启时路由才会传入，缺省则工具栏不出现该项。 */
@@ -193,6 +200,7 @@ export function SalesScreen({
   locale: localeOverride,
   newTransactionGate,
   resolveCartProductImage,
+  resolveCartSetSale,
   onOpenAttendanceAudit,
   onOpenCashDrawer,
   onOpenCashMovement,
@@ -1152,6 +1160,7 @@ export function SalesScreen({
           {...(resolveCartProductImage
             ? { resolveProductImage: resolveCartProductImage }
             : {})}
+          {...(resolveCartSetSale ? { resolveSetSale: resolveCartSetSale } : {})}
           t={t}
         />
       </View>
@@ -1166,6 +1175,7 @@ export function SalesScreen({
       handleSelectCartLine,
       openLineEditor,
       resolveCartProductImage,
+      resolveCartSetSale,
       state.capabilities.cartEditing,
       state.selectedLineId,
       t,
@@ -3166,6 +3176,7 @@ type CartLineRowProps = Readonly<{
     productCode: string;
     lookupCode: string;
   }) => Promise<string | null>;
+  resolveSetSale?: (line: CatalogSetCodeKey) => Promise<SetSaleMark | null>;
   t(
     key: SalesCopyKey,
     values?: Readonly<Record<string, string | number>>,
@@ -3186,6 +3197,7 @@ const CartLineRow = memo(function CartLineRow({
   onRemove,
   onSelect,
   resolveProductImage,
+  resolveSetSale,
   t,
 }: CartLineRowProps) {
   const [imageUri, setImageUri] = useState<string | null | undefined>();
@@ -3373,6 +3385,14 @@ const CartLineRow = memo(function CartLineRow({
           <Text numberOfLines={2} style={styles.cartLineName}>
             {item.displayName}
           </Text>
+          {resolveSetSale ? (
+            <CartLineSetSale
+              line={item}
+              locale={locale}
+              resolve={resolveSetSale}
+              testID={`sales-line-${item.lineId}-set-sale`}
+            />
+          ) : null}
           <Text numberOfLines={1} style={styles.cartLineCode}>
             {item.lookupCode || item.productCode}
           </Text>
@@ -3465,6 +3485,7 @@ function cartLineRowPropsEqual(
     previous.onRemove === next.onRemove &&
     previous.onSelect === next.onSelect &&
     previous.resolveProductImage === next.resolveProductImage &&
+    previous.resolveSetSale === next.resolveSetSale &&
     previous.t === next.t &&
     before.lineId === after.lineId &&
     before.productCode === after.productCode &&

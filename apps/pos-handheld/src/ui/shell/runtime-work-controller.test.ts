@@ -298,3 +298,35 @@ test("未提供总部设置同步入口时静默跳过", async () => {
   await controller.onNetworkChanged(false);
   controller.onReceiptProfileTimer();
 });
+
+test("套装码清单：启动、回前台、联网恢复、定时都来叫，断网不叫；挂起、reject 不影响订单同步", async () => {
+  const calls: string[] = [];
+  let requests = 0;
+  const controllerWith = (requestSync: () => Promise<unknown>) =>
+    new RuntimeWorkController({
+      ...basePort(calls),
+      setCodeSync: {
+        requestSync: () => {
+          requests += 1;
+          return requestSync();
+        },
+      },
+    });
+  const hanging = controllerWith(() => new Promise(() => undefined));
+
+  await hanging.onApplicationStarted();
+  assert.equal(requests, 1);
+  await hanging.onForeground();
+  assert.equal(requests, 2);
+  await hanging.onNetworkChanged(false);
+  assert.equal(requests, 2);
+  await hanging.onNetworkChanged(true);
+  assert.equal(requests, 3);
+  hanging.onReceiptProfileTimer();
+  assert.equal(requests, 4);
+
+  const rejecting = controllerWith(() => Promise.reject(new Error("rejected")));
+  await rejecting.onNetworkChanged(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.filter((call) => call === "sync-network:true").length, 2);
+});

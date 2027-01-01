@@ -94,6 +94,10 @@ import type {
   SpecialProductCategorySnapshot,
 } from "@hb/pos-domain/core/contracts/special-product-categories";
 import type {
+  CatalogSetCodeKey,
+  CatalogSetCodeList,
+} from "@hb/pos-domain/core/contracts/catalog-set-codes";
+import type {
   ActiveCatalogMetadata,
   ActiveCatalogPromotions,
   LocalCatalogMatch,
@@ -5979,6 +5983,106 @@ test("旧服务端没有码冲突接口时目录下载结果不变", async () =>
   );
 });
 
+test("套装码清单：后台拉回来后查得到是哪个子项，订单上传带上子项编号；runtime 关闭时叫停", async () => {
+  const listRequests: HbposTransportRequest[] = [];
+  const uploads: unknown[] = [];
+  // 上传前会核对编号格式和每一行的来源，示例小票的假编号过不了。
+  const cashOrder = lastCashOrder();
+  const order: LocalOrder = {
+    ...cashOrder,
+    orderGuid: "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9d01",
+    lines: cashOrder.lines.map((line) => ({
+      ...line,
+      lineId: "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9d02",
+      syncProvenance: { referenceCode: null, priceSource: 1 },
+    })),
+    tenders: cashOrder.tenders.map((tender) => ({
+      ...tender,
+      tenderGuid: "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9d03",
+    })),
+  };
+  const respond = <T>(data: unknown) => ({
+    status: 200,
+    data: { success: true, data } as T,
+  });
+  const services = createTestComposition(
+    databaseFor([], {
+      lastOrder: order,
+      dailyCloseUploads: new MemoryDailyCloseUploadRepository(
+        new MemoryDailyCloseRepository(),
+      ),
+      orderSyncLeases: [
+        {
+          messageId: "message-1",
+          aggregateId: order.orderGuid,
+          kind: "order-sync",
+          payloadJson: JSON.stringify({ orderGuid: order.orderGuid }),
+          attemptCount: 1,
+          leaseId: "lease-1",
+        },
+      ],
+    }),
+    {
+      transport: {
+        async request<T>(request: HbposTransportRequest) {
+          if (request.url === "/api/v1/catalog/sellable-items/set-codes") {
+            listRequests.push(request);
+            return respond<T>({
+              storeCode: "S001",
+              version: "v1",
+              changed: true,
+              items: [
+                {
+                  lookupCode: "930000000001",
+                  productCode: "P-1",
+                  setCodeId: "CHILD-1",
+                  setItemNumber: "KI-01",
+                },
+              ],
+            });
+          }
+          if (request.url === "/api/v1/orders/sync") {
+            uploads.push(request.data);
+            return respond<T>({
+              orderGuid: order.orderGuid,
+              accepted: true,
+              alreadySynced: false,
+            });
+          }
+          throw new HbposApiError("not used", { kind: "http", status: 404 });
+        },
+      },
+    },
+  );
+  await services.initialize();
+  const line = {
+    lookupCode: "930000000001",
+    productCode: "P-1",
+    referenceCode: null,
+    manualPrice: false,
+  };
+  assert.equal(await services.catalog.findSetSale?.(line), null);
+
+  await services.setCodeSync.requestSync();
+
+  assert.deepEqual(await services.catalog.findSetSale?.(line), {
+    kind: "child",
+    itemNumber: "KI-01",
+  });
+  await services.sync.requestDrain();
+  const [upload] = uploads as readonly { lines: readonly object[] }[];
+  assert.equal(
+    (upload?.lines[0] as { setCodeId?: string } | undefined)?.setCodeId,
+    "CHILD-1",
+  );
+
+  await services.shutdownBackgroundWork();
+  assert.deepEqual(
+    listRequests.map((request) => request.signal?.aborted),
+    [true],
+  );
+});
+
 test("settings 与维护页共享目录重载告警，已切换目录保持可用", async () => {
   const cases: readonly Readonly<{
     name: string;
@@ -8282,6 +8386,7 @@ function databaseFor(
   const cashMovementStore = options.cashMovements ?? new MemoryCashMovementStore();
   const lookupOverlays = new Map<string, LocalCatalogMatch | null>();
   const codeConflicts = new Map<string, readonly LocalCatalogMatch[]>();
+  let setCodeList: CatalogSetCodeList | null = null;
   let stagingCatalog: Readonly<{
     snapshotId: string;
     catalogVersion: string;
@@ -8397,6 +8502,9 @@ function databaseFor(
     orderSyncMaterial: () => ({
       async resolve(order: LocalOrder) {
         return order;
+      },
+      async resolveForSync(order: LocalOrder) {
+        return { order, cardSyncEvidenceByTenderGuid: new Map() };
       },
     }),
     orderSyncStatus: () => ({
@@ -8573,20 +8681,48 @@ function databaseFor(
         );
       },
     }),
+    catalogSetCodes: () => ({
+      async getVersion() {
+        return setCodeList?.version ?? null;
+      },
+      async replace(
+        list: CatalogSetCodeList,
+        beforeWrite: () => Promise<void>,
+      ) {
+        await beforeWrite();
+        setCodeList = list;
+      },
+      async find(storeCode: string, key: CatalogSetCodeKey) {
+        if (setCodeList?.storeCode !== storeCode) return null;
+        return (
+          setCodeList.items.find(
+            (item) =>
+              item.lookupCode === key.lookupCode &&
+              item.productCode === key.productCode,
+          ) ?? null
+        );
+      },
+    }),
     // 与生产 PosDatabase.readCatalogForScan 同形：替身没有第二条只读连接，
     // 直接用上面的覆盖层 / 一码多商品替身（等同生产上只读连接不可用时回退主连接）。
     readCatalogForScan<T>(
       this: Readonly<{
         catalogLookupOverlay(): unknown;
         catalogCodeConflicts(): unknown;
+        catalogSetCodes(): unknown;
       }>,
       operation: (
-        reader: Readonly<{ overlay: unknown; codeConflicts: unknown }>,
+        reader: Readonly<{
+          overlay: unknown;
+          codeConflicts: unknown;
+          setCodes: unknown;
+        }>,
       ) => Promise<T>,
     ): Promise<T> {
       return operation({
         overlay: this.catalogLookupOverlay(),
         codeConflicts: this.catalogCodeConflicts(),
+        setCodes: this.catalogSetCodes(),
       });
     },
     specialProducts: () => ({

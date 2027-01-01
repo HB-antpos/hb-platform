@@ -139,8 +139,5 @@ public sealed class OrderSetSaleHistoryTests
 
             throw new InvalidOperationException("db down");
         }
-
-        public Task<IReadOnlyDictionary<string, ProductSetDefinition>> ReloadAsync(string storeCode, CancellationToken cancellationToken) =>
-            GetAsync(storeCode, cancellationToken);
     }
 }

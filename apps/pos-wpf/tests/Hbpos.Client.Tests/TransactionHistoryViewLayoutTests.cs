@@ -345,8 +345,17 @@ public sealed class TransactionHistoryViewLayoutTests
         var itemsGrid = Assert.Single(dialog.Descendants(presentation + "DataGrid").Where(element =>
             (string?)element.Attribute(x + "Name") == "OrderDetailsItemsGrid"));
         Assert.Equal("{Binding OrderDetailLines}", (string?)itemsGrid.Attribute("ItemsSource"));
-        Assert.Equal("48", (string?)itemsGrid.Attribute("RowHeight"));
+        // 普通行 48，套装行多一行标签、按内容撑高。表格上必须写 NaN：共用样式的 RowHeight=44 会把单元格那一层定死。
+        Assert.Equal("NaN", (string?)itemsGrid.Attribute("RowHeight"));
         Assert.Equal("48", (string?)itemsGrid.Attribute("MinRowHeight"));
+        var rowStyle = Assert.Single(Assert.Single(itemsGrid.Elements(presentation + "DataGrid.RowStyle")).Elements());
+        Assert.Equal("48", (string?)Assert.Single(rowStyle.Elements(presentation + "Setter"), setter =>
+            (string?)setter.Attribute("Property") == "Height").Attribute("Value"));
+        var setLineTrigger = Assert.Single(rowStyle.Descendants(presentation + "DataTrigger"));
+        Assert.Equal("{Binding HasSetSale}", (string?)setLineTrigger.Attribute("Binding"));
+        Assert.Equal("True", (string?)setLineTrigger.Attribute("Value"));
+        var setLineHeight = Assert.Single(setLineTrigger.Elements(presentation + "Setter"));
+        Assert.Equal(("Height", "Auto"), ((string?)setLineHeight.Attribute("Property"), (string?)setLineHeight.Attribute("Value")));
         Assert.Equal("Disabled", (string?)itemsGrid.Attribute("ScrollViewer.HorizontalScrollBarVisibility"));
 
         var productImage = Assert.Single(itemsGrid.Descendants(presentation + "Border").Where(element =>
@@ -365,6 +374,13 @@ public sealed class TransactionHistoryViewLayoutTests
             (string?)element.Attribute(x + "Name") == "OrderDetailItemMetadata"));
         Assert.Equal("NoWrap", (string?)metadata.Attribute("TextWrapping"));
         Assert.Equal("CharacterEllipsis", (string?)metadata.Attribute("TextTrimming"));
+        var setSaleTag = Assert.Single(itemsGrid.Descendants(presentation + "ContentControl").Where(element =>
+            (string?)element.Attribute(x + "Name") == "OrderDetailItemSetSale"));
+        Assert.Equal("{StaticResource SetSaleTagStyle}", (string?)setSaleTag.Attribute("Style"));
+        Assert.Equal(
+            ["SetSale", "CurrentCulture"],
+            setSaleTag.Descendants(presentation + "Binding").Select(binding => (string?)binding.Attribute("Path")));
+        Assert.Same(metadata, setSaleTag.ElementsAfterSelf().First());
         Assert.Contains(metadata.Elements(presentation + "Run"), run =>
             (string?)run.Attribute("Text") == "{loc:Loc ItemNumber}");
         Assert.Contains(metadata.Elements(presentation + "Run"), run =>

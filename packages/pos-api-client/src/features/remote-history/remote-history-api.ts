@@ -8,6 +8,7 @@ import {
   type RemoteOrderHistoryQuery,
   type RemoteOrderHistorySummary,
 } from "@hb/pos-domain/core/contracts/remote-history";
+import type { SetSaleMark } from "@hb/pos-domain/core/contracts/catalog-set-codes";
 import {
   printableItemNumber,
   printableProductName,
@@ -192,6 +193,7 @@ export class HbposRemoteHistoryApi implements RemoteOrderHistoryPort {
 }
 
 function mapLine(value: GeneratedHistoryLine): RemoteOrderHistoryLine {
+  const setSale = mapSetSale(value);
   return Object.freeze({
     orderLineGuid: requiredUuid(
       value.orderLineGuid,
@@ -239,7 +241,25 @@ function mapLine(value: GeneratedHistoryLine): RemoteOrderHistoryLine {
       "Remote history line actual money",
     ),
     kind: value.kind === 1 ? "sale" : value.kind === 2 ? "return" : invalidKind(),
+    ...(setSale === null ? {} : { setSale }),
   });
+}
+
+/** 套装标记只用来显示：认不得的值当没有，不能让整张单打不开。 */
+function mapSetSale(value: GeneratedHistoryLine): SetSaleMark | null {
+  switch (value.setSaleKind) {
+    case 1:
+      return {
+        kind: "child",
+        itemNumber: printableItemNumber(value.setItemNumber) ?? null,
+      };
+    case 2:
+      return { kind: "whole-set", childCount: value.setChildCount ?? null };
+    case 3:
+      return { kind: "unknown" };
+    default:
+      return null;
+  }
 }
 
 function mapPayment(

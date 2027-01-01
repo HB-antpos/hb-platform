@@ -319,6 +319,65 @@ test("details 带回服务端存下的现金实收与找零；缺失、不合法
   assert.deepEqual(await settlement({ cashTenderedAmount: 5.001, cashChangeAmount: 2.5 }), [null, 250]);
 });
 
+test("details 带回服务端认出来的套装子项；没有、认不得的当没有，整张单照常打开", async () => {
+  const setSaleOf = async (fields: Record<string, unknown>) => {
+    const line = {
+      orderLineGuid: "20000000-0000-4000-8000-000000000001",
+      productCode: "P1",
+      displayName: "WATER BOTTLE 3 COLOURS",
+      quantity: 1,
+      unitPrice: 4,
+      discountAmount: 0,
+      actualAmount: 4,
+      kind: 1,
+      ...fields,
+    };
+    const details = await new HbposRemoteHistoryApi(
+      new QueueTransport([
+        {
+          success: true,
+          data: {
+            orderGuid: "10000000-0000-4000-8000-000000000001",
+            storeCode: "S1",
+            deviceCode: "POS-2",
+            cashierName: "Alice",
+            soldAt: "2026-07-27T01:02:03Z",
+            totalAmount: 4,
+            discountAmount: 0,
+            actualAmount: 4,
+            lines: [line],
+            payments: [],
+          },
+        },
+      ]),
+      "S1",
+    ).getDetails("10000000-0000-4000-8000-000000000001");
+    return details?.lines[0];
+  };
+
+  assert.deepEqual(
+    (await setSaleOf({ setSaleKind: 1, setCodeId: "C1", setItemNumber: "KI093120-02" }))?.setSale,
+    { kind: "child", itemNumber: "KI093120-02" },
+  );
+  assert.deepEqual((await setSaleOf({ setSaleKind: 1 }))?.setSale, {
+    kind: "child",
+    itemNumber: null,
+  });
+  assert.deepEqual((await setSaleOf({ setSaleKind: 2, setChildCount: 3 }))?.setSale, {
+    kind: "whole-set",
+    childCount: 3,
+  });
+  assert.deepEqual((await setSaleOf({ setSaleKind: 3, setChildCount: 3 }))?.setSale, {
+    kind: "unknown",
+  });
+  // 旧服务端没有这个字段、不是套装返回 null、以后新加的值：行上都不出现 setSale。
+  for (const fields of [{}, { setSaleKind: null }, { setSaleKind: 9 }]) {
+    const line = await setSaleOf(fields);
+    assert.ok(line);
+    assert.equal("setSale" in line, false);
+  }
+});
+
 test("details 的 200/null 保持 null", async () => {
   const transport = new QueueTransport([{ success: true, data: null }]);
 

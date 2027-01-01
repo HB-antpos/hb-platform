@@ -52,6 +52,24 @@ public sealed class OrderSetSaleRecorderTests : IDisposable
         Assert.Equal(expected, database.SaleMark(line));
     }
 
+    [Theory]
+    [InlineData("SET-A", "BAR-OLD", 10, "A-3", "1 A-3 KI-A-3")]  // 档案里的条码刚换过，扫的码认不出来：靠收银端带的编号
+    [InlineData("SET-D", "MAIN-D", 12, "D-1", "2")]              // 扫出来是 D-1 的价，改成整套价：卖的是整套
+    [InlineData("SET-C", "SHARED", 6, "C-1", "3")]               // 共用条码，改成另外两个子项的价：没分出
+    [InlineData("SET-A", "BAR-A2", 7, "A-2", "1 A-2 KI-A-2")]    // 条码只属于一个子项：改成什么价都是它
+    public async Task 收银端带的编号_收的是那个子项的价才作数(string productCode, string lookupCode, int price, string setCodeId, string expected)
+    {
+        var sold = Sale(productCode, lookupCode, price, referenceCode: $"REF-{setCodeId}", setCodeId: setCodeId);
+        var returned = Return(productCode, lookupCode, price, setCodeId: setCodeId);
+        var order = Order(sold, returned);
+        await database.SaveAsync(order);
+
+        await database.RecordAsync(order);
+
+        Assert.Equal(expected, database.SaleMark(sold));
+        Assert.Equal(expected, database.ReturnMark(returned));
+    }
+
     [Fact]
     public async Task 退货_原小票记过的照抄_哪怕档案后来改了()
     {

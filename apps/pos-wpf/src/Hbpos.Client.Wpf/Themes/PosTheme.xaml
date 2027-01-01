@@ -2,6 +2,7 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:controls="clr-namespace:Hbpos.Client.Wpf.Views.Controls"
                     xmlns:converters="clr-namespace:Hbpos.Client.Wpf.Converters"
+                    xmlns:models="clr-namespace:Hbpos.Client.Wpf.Models"
                     xmlns:services="clr-namespace:Hbpos.Client.Wpf.Services"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
     <ResourceDictionary.MergedDictionaries>
@@ -167,6 +168,83 @@
         <Setter Property="Height" Value="28" />
         <Setter Property="Background" Value="{DynamicResource PosDividerBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!--
+        商品名下面的套装标签：卖的是套装里的哪个子项，还是整套。购物车和交易历史明细共用。
+        内容是 SetSaleLabel；不是套装的行内容为空，整个收起、不占位置。字号跟使用它的 ContentControl 走。
+    -->
+    <Style x:Key="SetSaleTagStyle" TargetType="ContentControl">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <!-- 放不下时说明换到下一行，不截断：子项货号往往只有最后两位不同。 -->
+                    <WrapPanel>
+                        <Border Margin="0,0,6,0"
+                                Padding="5,0"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                VerticalAlignment="Center">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource PosSurfaceAltBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource PosBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:SetSaleKind.Child}">
+                                            <Setter Property="Background" Value="{DynamicResource PosPrimarySoftBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PosPrimarySoftBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:SetSaleKind.Unresolved}">
+                                            <Setter Property="Background" Value="{DynamicResource PosWarningSoftBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PosWarningBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding Tag}"
+                                       FontSize="{Binding FontSize, RelativeSource={RelativeSource AncestorType=ContentControl}}"
+                                       FontWeight="Bold">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource PosMutedForegroundBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:SetSaleKind.Child}">
+                                                <Setter Property="Foreground" Value="{DynamicResource PosPrimaryTextBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:SetSaleKind.Unresolved}">
+                                                <Setter Property="Foreground" Value="{DynamicResource PosWarningTextBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Border>
+                        <TextBlock Text="{Binding Detail}"
+                                   FontSize="{Binding FontSize, RelativeSource={RelativeSource AncestorType=ContentControl}}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource PosMutedForegroundBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static models:SetSaleKind.Child}">
+                                            <Setter Property="Foreground" Value="{DynamicResource PosTextBrush}" />
+                                            <Setter Property="FontWeight" Value="Bold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </WrapPanel>
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="Content" Value="{x:Null}">
+                <Setter Property="Visibility" Value="Collapsed" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <DataTemplate x:Key="ReceiptPreviewRowTemplate">

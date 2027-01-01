@@ -56,6 +56,46 @@ public sealed class CatalogSyncPlanTests
         Assert.False(result.CodeConflictsChanged);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("offline")]
+    [InlineData("own-time-limit")]
+    public async Task Set_codes_refresh_with_every_sync_and_never_break_it(string? failure)
+    {
+        // 目录「无变化」也要问：只改了套装资料时目录本身可能没变。
+        var repository = new VersionedCatalogRepository { CatalogVersion = "catalog-v1:a" };
+        var api = new PlanCatalogApiClient();
+        api.Plans.Enqueue(Plan(CatalogSyncModes.NoChange, baseVersion: "catalog-v1:a", target: "catalog-v1:a", total: 10));
+        var setCodes = new StubProductSetCodeService
+        {
+            Exception = failure switch
+            {
+                "offline" => new HttpRequestException("network down"),
+                // 它自己限时，到点抛的也是取消异常：不能被当成「有人要求停下」。
+                "own-time-limit" => new TaskCanceledException("timed out"),
+                _ => null
+            }
+        };
+
+        var result = await new LocalCatalogSyncService(repository, api, productSetCodes: setCodes).FullSyncAsync(Store);
+
+        Assert.Equal([Store], setCodes.SyncedStores);
+        Assert.Equal(CatalogSyncModes.NoChange, result.SyncMode);
+    }
+
+    [Fact]
+    public async Task Canceling_the_sync_while_set_codes_refresh_cancels_the_whole_sync()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var repository = new VersionedCatalogRepository { CatalogVersion = "catalog-v1:a" };
+        var api = new PlanCatalogApiClient();
+        api.Plans.Enqueue(Plan(CatalogSyncModes.NoChange, baseVersion: "catalog-v1:a", target: "catalog-v1:a", total: 10));
+        var setCodes = new StubProductSetCodeService { OnSync = cancellation.Cancel };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new LocalCatalogSyncService(repository, api, productSetCodes: setCodes).FullSyncAsync(Store, cancellation.Token));
+    }
+
     [Fact]
     public async Task Delta_plan_applies_all_operations_in_one_versioned_call()
     {
@@ -416,6 +456,25 @@ public sealed class CatalogSyncPlanTests
         public void Report(CatalogSyncProgress value)
         {
             reports.Add(value);
+        }
+    }
+
+    private sealed class StubProductSetCodeService : IProductSetCodeService
+    {
+        public Exception? Exception { get; init; }
+
+        public Action? OnSync { get; init; }
+
+        public List<string> SyncedStores { get; } = [];
+
+        public Task LoadAsync(string storeCode, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task SyncAsync(string storeCode, CancellationToken cancellationToken = default)
+        {
+            SyncedStores.Add(storeCode);
+            OnSync?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Exception is null ? Task.CompletedTask : Task.FromException(Exception);
         }
     }
 

@@ -393,6 +393,21 @@
   <data name="pos.terminal.cart.clearanceTag" xml:space="preserve">
     <value>清仓</value>
   </data>
+  <data name="pos.setSale.child" xml:space="preserve">
+    <value>子项</value>
+  </data>
+  <data name="pos.setSale.wholeSet" xml:space="preserve">
+    <value>整套</value>
+  </data>
+  <data name="pos.setSale.wholeSetDetail" xml:space="preserve">
+    <value>{0} 个子项各 1 件</value>
+  </data>
+  <data name="pos.setSale.unresolved" xml:space="preserve">
+    <value>没分出子项</value>
+  </data>
+  <data name="pos.setSale.unresolvedDetail" xml:space="preserve">
+    <value>几个子项的码或价格一样</value>
+  </data>
   <data name="pos.terminal.totals.total" xml:space="preserve">
     <value>最终合计</value>
   </data>

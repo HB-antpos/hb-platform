@@ -35,6 +35,8 @@ export type RuntimeBackgroundWorkPort = Readonly<{
         reportConnectivity(isOnline: boolean): void;
       }>
     | undefined;
+  /** 套装码清单的后台刷新，触发点同小票资料；多久真去问一次由它自己管，永不 reject。 */
+  setCodeSync?: Readonly<{ requestSync(): Promise<unknown> }> | undefined;
 }>;
 
 /**
@@ -52,6 +54,7 @@ export class RuntimeWorkController {
   public onApplicationStarted(): Promise<void> {
     this.requestReceiptProfileSync("startup");
     this.requestPosSettingsSync("startup");
+    this.requestSetCodeSync();
     return this.runWithHardware(
       () => this.services.sync.onApplicationStarted(),
       () => this.services.appUpdates?.refreshOnStartup(),
@@ -61,6 +64,7 @@ export class RuntimeWorkController {
   public onForeground(): Promise<void> {
     this.requestReceiptProfileSync("foreground");
     this.requestPosSettingsSync("foreground");
+    this.requestSetCodeSync();
     return this.runWithHardware(
       () => this.services.sync.onForeground(),
       () => this.services.appUpdates?.refreshOnForeground(),
@@ -74,6 +78,7 @@ export class RuntimeWorkController {
     if (isOnline) {
       this.requestReceiptProfileSync("network");
       this.requestPosSettingsSync("network");
+      this.requestSetCodeSync();
     }
     await this.services.sync.onNetworkChanged(isOnline);
     if (isOnline) {
@@ -85,6 +90,7 @@ export class RuntimeWorkController {
   public onReceiptProfileTimer(): void {
     this.requestReceiptProfileSync("timer");
     this.requestPosSettingsSync("timer");
+    this.requestSetCodeSync();
   }
 
   /** 与小票资料同步同一节奏；同样不等待、不让异常影响其他触发器。 */
@@ -126,6 +132,11 @@ export class RuntimeWorkController {
     } catch {
       // 同步入口抛出同步异常时同样不能影响启动、前台与联网流程。
     }
+  }
+
+  /** 清单只用来显示：不等它，出错也不影响其他触发器。 */
+  private requestSetCodeSync(): void {
+    void this.services.setCodeSync?.requestSync().catch(() => undefined);
   }
 
   private async runWithHardware(

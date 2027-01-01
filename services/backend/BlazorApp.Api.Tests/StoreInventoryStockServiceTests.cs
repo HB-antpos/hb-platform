@@ -133,6 +133,46 @@ public sealed class StoreInventoryStockServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 套装_子项没录货号_系统编号不显示也不参加搜索_都改看条码()
+    {
+        var setting = _data.Enable();
+        foreach (var code in new[] { "SET", "SOLD" })
+        {
+            _data.AddProduct(code, productType: 1);
+            var children = _data.AddSetChildren(code, 1, $"{code}-c2", $"{code}-c1", $"{code}-c3");
+            // 系统编号的先后和条码反着来：列出来要按条码排。
+            _data.SetSystemItemNumber(children[0], "00112233445566778899aabbccddeeff");
+            _data.SetSystemItemNumber(children[1], "11112233445566778899aabbccddeeff");
+            _data.SetSystemItemNumber(children[2], "22112233445566778899aabbccddeeff");
+        }
+        _data.AddInvoice(Day(12, 1), [("SET", 12m)]);
+        _data.AddTicket(Day(12, 28).AddHours(10), ("SET", "SET-c1", null, 4m, 2));
+        // SOLD 卖过、没进过货，在「无库存数据」那一份里。
+        _data.AddDailySales("SOLD", Day(12, 20), 5);
+        await RebuildAsync(setting);
+
+        foreach (var source in new[] { null, "none" })
+        {
+            Assert.Empty(await CodesAsync(new() { Source = source, Keyword = "778899" }));
+        }
+        Assert.Equal(["SET"], await CodesAsync(new() { Keyword = "SET-c1" }));
+        Assert.Equal(["SOLD"], await CodesAsync(new() { Source = "none", Keyword = "SOLD-c1" }));
+
+        var item = Assert.Single((await ListAsync(new())).Items);
+        Assert.Equal(
+            [(null, "SET-c1", 10m), (null, "SET-c2", 12m), (null, "SET-c3", 12m)],
+            item.Children.Select(child => (child.ItemNumber, child.Barcode, child.Quantity!.Value)));
+        // 小票上只有一栏写卖的是哪个子项，给条码。
+        var tickets = await Service.GetTicketsAsync(Operator(), new() { StoreCode = StoreCode, ProductCode = "SET", Date = new(2026, 12, 28) });
+        Assert.Equal(("child", "SET-c1"), (Assert.Single(tickets.Data!).Kind, tickets.Data![0].ItemNumber));
+
+        _data.Db.Updateable<ProductSetCode>().SetColumns(row => row.IsActive == false).Where(row => row.SetBarcode == "SET-c3").ExecuteCommand();
+        await _data.RecalculateAsync(setting);
+        var retired = (await DetailAsync("SET")).Item.Children[^1];
+        Assert.Equal((null, "SET-c3", false), (retired.ItemNumber, retired.Barcode, retired.IsActive));
+    }
+
+    [Fact]
     public async Task 多码和只有1个子项的套装_只有主商品一行_写明几个码共用()
     {
         var setting = _data.Enable();

@@ -478,6 +478,17 @@ public sealed class PosTerminalViewLayoutTests
         var itemMetadataLine = Assert.Single(itemColumn.Descendants(presentation + "StackPanel").Where(panel =>
             (string?)panel.Attribute(x + "Name") == "CartItemMetadataLine"));
         Assert.Equal("Horizontal", (string?)itemMetadataLine.Attribute("Orientation"));
+        // 套装标签：单独占商品名和货号之间的一行；不是套装的行内容为空，由共用样式收起。
+        var setSaleTag = Assert.Single(itemColumn.Descendants(presentation + "ContentControl").Where(element =>
+            (string?)element.Attribute(x + "Name") == "CartItemSetSale"));
+        Assert.Equal("{StaticResource SetSaleTagStyle}", (string?)setSaleTag.Attribute("Style"));
+        Assert.Equal("11", Metric((string?)setSaleTag.Attribute("FontSize")));
+        Assert.Same(clearanceTag.Parent, setSaleTag.ElementsBeforeSelf().Last());
+        Assert.Same(itemMetadataLine, setSaleTag.ElementsAfterSelf().First());
+        // 转换器按位置取前五项，顺序不能变；后两项让清单换新、切换语言时重新算。
+        Assert.Equal(
+            ["StoreCode", "LookupCode", "ProductCode", "ReferenceCode", "IsManualPrice", "Revision", "CurrentCulture"],
+            setSaleTag.Descendants(presentation + "Binding").Select(binding => (string?)binding.Attribute("Path")));
         var itemNumberValue = Assert.Single(itemColumn.Descendants(presentation + "TextBlock").Where(text =>
             (string?)text.Attribute("Text") == "{Binding ItemNumber}" &&
             Metric((string?)text.Attribute("FontSize")) == "11"));
@@ -510,7 +521,8 @@ public sealed class PosTerminalViewLayoutTests
             "{Binding LookupCode, Converter={StaticResource StringIsEmptyToVis}}");
         var cartGrid = Assert.Single(view.Descendants(presentation + "DataGrid").Where(element =>
             (string?)element.Attribute("AutomationProperties.AutomationId") == "CartItemsGrid"));
-        Assert.Null(cartGrid.Attribute("RowHeight"));
+        // 必须写 NaN（按内容）：不写的话用的是共用样式的 44，单元格停在最小行高，套装标签那一行会被裁掉。
+        Assert.Equal("NaN", (string?)cartGrid.Attribute("RowHeight"));
         Assert.Equal("67", Metric((string?)cartGrid.Attribute("MinRowHeight")));
         Assert.Equal("36", Metric((string?)cartGrid.Attribute("ColumnHeaderHeight")));
         Assert.Equal("1000000", (string?)cartGrid.Attribute("AlternationCount"));
@@ -971,6 +983,11 @@ public sealed class PosTerminalViewLayoutTests
             Assert.True(
                 boxHeight + 8 <= metric("PosHomeCartMinRowHeight"),
                 $"{name}主题的按钮高度会撑高购物车行。");
+            // 行高是按内容的：普通行（缩略图、商品名加货号两行字、上下外边距各 6）不能超过最小行高，否则每一行都会变高。
+            var twoTextLines = ((metric("PosHomeCartNameFontSize") + metric("PosHomeCartMetaFontSize")) * 1.34) + 2;
+            Assert.True(
+                Math.Max(metric("PosHomeCartThumbSize"), twoTextLines) + 12 <= metric("PosHomeCartMinRowHeight"),
+                $"{name}主题的普通购物车行会被内容撑高。");
         }
 
         double ElderMetricOrStandard(string key)

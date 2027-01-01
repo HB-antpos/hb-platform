@@ -145,6 +145,39 @@ public sealed class OrderUploadServiceTests
         }
     }
 
+    [Fact]
+    public void ToRequest_sends_the_set_code_id_only_for_lines_that_sell_one_set_item()
+    {
+        var productSetCodes = new ProductSetCodeDirectory();
+        productSetCodes.Replace(new CatalogSetCodesResponse("S001", "v1", Changed: true,
+        [
+            new CatalogSetCodeDto("690101", "SKU-101", SetCodeId: "set-apple", SetItemNumber: "APPLE-RED"),
+            new CatalogSetCodeDto("690102", "SKU-102", SetCodeId: "set-bread", SetItemNumber: "BREAD-A"),
+            new CatalogSetCodeDto("690103", "SKU-103", SetChildCount: 3),
+            // 主条码同时是蓝色的条码：带引用号的那一行卖的是蓝色，不带的卖的是整套。
+            new CatalogSetCodeDto("690103", "SKU-103", ReferenceCode: "BLUE", SetCodeId: "set-blue", SetItemNumber: "GIFT-BLUE")
+        ]));
+        var order = CreateLocalOrder();
+        order = order with
+        {
+            Lines =
+            [
+                .. order.Lines,
+                new LocalOrderLine(Guid.NewGuid(), "SKU-103", null, "Gift Set", "690103", "ITEM-103", 1m, 9m, 0m, 9m, PriceSourceKind.StoreRetailPrice),
+                new LocalOrderLine(Guid.NewGuid(), "SKU-103", "BLUE", "Gift Set", "690103", "ITEM-103", 1m, 3m, 0m, 3m, PriceSourceKind.StoreRetailPrice),
+                new LocalOrderLine(Guid.NewGuid(), "SKU-104", null, "Plain", "690104", "ITEM-104", 1m, 1m, 0m, 1m, PriceSourceKind.StoreRetailPrice)
+            ]
+        };
+
+        // 卖子项、退子项都带；整套和普通商品不带，服务端自己认。
+        Assert.Equal(
+            ["set-apple", "set-bread", null, "set-blue", null],
+            OrderUploadService.ToRequest(order, productSetCodes).Lines.Select(line => line.SetCodeId));
+        // 还没有清单（刚升级、一直没联网）：照常上传，只是不带。
+        Assert.All(OrderUploadService.ToRequest(order, new ProductSetCodeDirectory()).Lines, line => Assert.Null(line.SetCodeId));
+        Assert.All(OrderUploadService.ToRequest(order).Lines, line => Assert.Null(line.SetCodeId));
+    }
+
     private static LocalOrder CreateCashSettlementOrder(
         decimal actualAmount,
         PaymentMethodKind method,
@@ -782,6 +815,34 @@ public sealed class OrderUploadServiceTests
             Assert.Equal("merchant receipt", transaction.ReceiptText);
             Assert.Equal(OrderLineKind.Return, apiClient.LastRequest.Lines[1].Kind);
             Assert.Equal("RETURN-UPLOAD-1", apiClient.LastRequest.Lines[1].ReturnSourceKey);
+        }
+        finally
+        {
+            await SqliteTestDatabaseCleanup.DeleteDatabaseFilesAsync(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task UploadOrderAsync_sends_the_set_code_id_found_in_the_set_code_list()
+    {
+        var databasePath = Path.Combine(Path.GetTempPath(), $"hbpos-set-code-upload-{Guid.NewGuid():N}.db");
+
+        try
+        {
+            var store = new LocalSqliteStore(databasePath);
+            var orders = new LocalOrderRepository(store);
+            var order = CreateLocalOrder();
+            var apiClient = new CapturingOrderSyncApiClient(order.OrderGuid);
+            var productSetCodes = new ProductSetCodeDirectory();
+            productSetCodes.Replace(new CatalogSetCodesResponse("S001", "v1", Changed: true,
+                [new CatalogSetCodeDto("690101", "SKU-101", SetCodeId: "set-apple", SetItemNumber: "APPLE-RED")]));
+
+            await new LocalSchemaService(store).InitializeAsync();
+            await orders.SavePendingOrderAsync(order);
+            await new OrderUploadService(orders, apiClient, new LocalOrderUploadRepository(store), productSetCodes: productSetCodes)
+                .UploadOrderAsync(order.OrderGuid);
+
+            Assert.Equal(["set-apple", null], apiClient.LastRequest!.Lines.Select(line => line.SetCodeId));
         }
         finally
         {

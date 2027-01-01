@@ -346,15 +346,13 @@ internal sealed class SpecialProductsSqliteDatabase : IAsyncDisposable
 
     public CatalogService CreateService(
         ICatalogIndexCache? cache = null,
-        HbposSqlSugarContext? context = null,
-        IProductSetCatalog? productSetCatalog = null)
+        HbposSqlSugarContext? context = null)
     {
         return new CatalogService(
             context ?? DbContext,
             new PriceIndexBuilder(),
             cache ?? new CatalogIndexCache(),
-            new CatalogBaseDataCache(),
-            productSetCatalog: productSetCatalog);
+            new CatalogBaseDataCache());
     }
 
     /// <summary>真的从这个库读套装档案；和生产一样每次读取用自己的作用域。</summary>

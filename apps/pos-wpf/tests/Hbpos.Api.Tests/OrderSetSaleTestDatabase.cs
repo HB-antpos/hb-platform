@@ -175,9 +175,6 @@ internal sealed class StubProductSetCatalog(Func<string, IReadOnlyDictionary<str
 
     public Task<IReadOnlyDictionary<string, ProductSetDefinition>> GetAsync(string storeCode, CancellationToken cancellationToken) =>
         Task.FromResult(read(storeCode));
-
-    public Task<IReadOnlyDictionary<string, ProductSetDefinition>> ReloadAsync(string storeCode, CancellationToken cancellationToken) =>
-        GetAsync(storeCode, cancellationToken);
 }
 
 internal sealed class StubOrderSetSaleColumns(int failures = 0, bool ready = false, bool hang = false) : IOrderSetSaleColumns

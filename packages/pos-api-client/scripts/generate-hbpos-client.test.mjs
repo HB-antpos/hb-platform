@@ -9,11 +9,11 @@ assert.equal(existsSync(snapshotPath), true, "缺少由 Hbpos.Api 测试宿主�
 assert.equal(existsSync(generatedPath), true, "缺少由 openapi-typescript 生成的 DTO 类型");
 
 const document = JSON.parse(readFileSync(snapshotPath, "utf8"));
-assert.equal(Object.keys(document.paths ?? {}).length, 152, "共享 OpenAPI 必须锁定当前 152 条路径");
+assert.equal(Object.keys(document.paths ?? {}).length, 153, "共享 OpenAPI 必须锁定当前 153 条路径");
 assert.equal(
   Object.keys(document.components?.schemas ?? {}).length,
-  358,
-  "共享 OpenAPI 必须锁定当前 358 个 schema",
+  361,
+  "共享 OpenAPI 必须锁定当前 361 个 schema",
 );
 
 for (const route of [
@@ -58,6 +58,8 @@ for (const route of [
   "/api/v1/catalog/files/full",
   "/api/v1/catalog/files/delta",
   "/api/v1/catalog/sellable-items/code-conflicts",
+  // 套装码清单：哪个码卖的是套装里的哪个子项，收银端显示子项货号、上传订单带子项编号用。
+  "/api/v1/catalog/sellable-items/set-codes",
   "/api/v1/catalog/special-products/price",
   "/api/v1/catalog/special-products/categories",
   "/api/v1/catalog/special-products/categories/assign",

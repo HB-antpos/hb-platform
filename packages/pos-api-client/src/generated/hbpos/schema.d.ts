@@ -1080,6 +1080,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/sellable-items/set-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    storeCode?: string;
+                    knownVersion?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["CatalogSetCodesResponseApiResult"];
+                        "application/json": components["schemas"]["CatalogSetCodesResponseApiResult"];
+                        "text/json": components["schemas"]["CatalogSetCodesResponseApiResult"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/catalog/special-products/page": {
         parameters: {
             query?: never;
@@ -7235,10 +7275,6 @@ export interface components {
             /** Format: double */
             discountRate?: number | null;
             isSpecialProduct?: boolean;
-            setCodeId?: string | null;
-            setItemNumber?: string | null;
-            /** Format: int32 */
-            setChildCount?: number | null;
         };
         CatalogLookupResponse: {
             storeCode?: string | null;
@@ -7288,6 +7324,27 @@ export interface components {
         CatalogPromotionsResponseApiResult: {
             success?: boolean;
             data?: components["schemas"]["CatalogPromotionsResponse"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
+        CatalogSetCodeDto: {
+            lookupCode?: string | null;
+            productCode?: string | null;
+            referenceCode?: string | null;
+            setCodeId?: string | null;
+            setItemNumber?: string | null;
+            /** Format: int32 */
+            setChildCount?: number | null;
+        };
+        CatalogSetCodesResponse: {
+            storeCode?: string | null;
+            version?: string | null;
+            changed?: boolean;
+            items?: components["schemas"]["CatalogSetCodeDto"][] | null;
+        };
+        CatalogSetCodesResponseApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["CatalogSetCodesResponse"];
             errorCode?: string | null;
             message?: string | null;
         };
@@ -9311,10 +9368,6 @@ export interface components {
             /** Format: double */
             discountRate?: number | null;
             isSpecialProduct?: boolean;
-            setCodeId?: string | null;
-            setItemNumber?: string | null;
-            /** Format: int32 */
-            setChildCount?: number | null;
         };
         SellableItemsResponse: {
             storeCode?: string | null;

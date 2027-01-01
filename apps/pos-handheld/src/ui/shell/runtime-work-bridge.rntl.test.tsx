@@ -447,3 +447,29 @@ test("总部设置：回到前台立即触发一次同步", async () => {
     AppState.currentState = previous;
   }
 });
+
+test("套装码清单：设备认证好了才去问，没认证的不问", async () => {
+  const previous = AppState.currentState;
+  try {
+    AppState.currentState = "active";
+    for (const [device, asks] of [
+      ["authorized-online", true],
+      ["pending-approval", false],
+      ["locked", false],
+    ] as const) {
+      const requestSync = jest.fn(async () => undefined);
+      mockRuntime = {
+        services: receiptProfileServices({
+          device,
+          setCodeSync: { requestSync },
+        }).services,
+      };
+      const screen = await render(<RuntimeWorkBridge />);
+      await act(async () => { await Promise.resolve(); });
+      expect(requestSync.mock.calls.length > 0).toBe(asks);
+      await screen.unmount();
+    }
+  } finally {
+    AppState.currentState = previous;
+  }
+});

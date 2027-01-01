@@ -23,6 +23,7 @@ public sealed class CatalogControllerTests
         Assert.Equal("sellable-items/lookup", GetHttpGetTemplate(nameof(CatalogController.LookupSellableItem)));
         Assert.Equal("special-products/page", GetHttpGetTemplate(nameof(CatalogController.GetSpecialProductsPage)));
         Assert.Equal("sellable-items/code-conflicts", GetHttpGetTemplate(nameof(CatalogController.GetCodeConflicts)));
+        Assert.Equal("sellable-items/set-codes", GetHttpGetTemplate(nameof(CatalogController.GetSetCodes)));
         Assert.Equal("promotions", GetHttpGetTemplate(nameof(CatalogController.GetPromotionRules)));
         Assert.Equal("sellable-items/compare", GetHttpPostTemplate(nameof(CatalogController.CompareSellableItems)));
         Assert.Equal("special-products/mark", GetHttpPostTemplate(nameof(CatalogController.MarkSpecialProduct)));
@@ -472,6 +473,35 @@ public sealed class CatalogControllerTests
             Assert.IsType<OkObjectResult>(full.Result).Value).Data!;
         Assert.Empty(legacyData.Items);
         Assert.Same(expected, fullData);
+    }
+
+    [Fact]
+    public async Task GetSetCodes_ReturnsTheListOnceAndOnlyForTheDeviceStore()
+    {
+        var requested = new List<string>();
+        var catalog = new StubProductSetCatalog(storeCode =>
+        {
+            requested.Add(storeCode);
+            return OrderSetSaleTestDatabase.Sets;
+        });
+        var controller = new CatalogController(new FakeCatalogService());
+        SetAuthenticatedDevice(controller, storeCode: "S01", deviceCode: "POS-01");
+
+        var first = ReadData(await controller.GetSetCodes("S01", catalog, CancellationToken.None));
+        var second = ReadData(await controller.GetSetCodes("S01", catalog, CancellationToken.None, first.Version));
+        var empty = await controller.GetSetCodes(" ", catalog, CancellationToken.None);
+        var otherStore = await controller.GetSetCodes("S02", catalog, CancellationToken.None);
+
+        Assert.Equal(("S01", true), (first.StoreCode, first.Changed));
+        Assert.NotEmpty(first.Items);
+        Assert.Equal((first.Version, false), (second.Version, second.Changed));
+        Assert.Empty(second.Items);
+        Assert.IsType<BadRequestObjectResult>(empty.Result);
+        Assert.Equal(StatusCodes.Status403Forbidden, Assert.IsType<ObjectResult>(otherStore.Result).StatusCode);
+        Assert.Equal(["S01", "S01"], requested);
+
+        static CatalogSetCodesResponse ReadData(ActionResult<ApiResult<CatalogSetCodesResponse>> result) =>
+            Assert.IsType<ApiResult<CatalogSetCodesResponse>>(Assert.IsType<OkObjectResult>(result.Result).Value).Data!;
     }
 
     [Fact]

@@ -95,7 +95,8 @@ public sealed class LocalCatalogSyncService(
     IUiPriorityCoordinator? uiPriorityCoordinator = null,
     ILocalPromotionRepository? localPromotionRepository = null,
     IPromotionApiClient? promotionApiClient = null,
-    ICatalogFileDownloader? catalogFileDownloader = null) : ILocalCatalogSyncService
+    ICatalogFileDownloader? catalogFileDownloader = null,
+    IProductSetCodeService? productSetCodes = null) : ILocalCatalogSyncService
 {
     private const int ComparePageSize = 2000;
     // 与服务端 v2 标准页大小一致，才能命中服务端缓存的标准页与摘要。
@@ -890,7 +891,7 @@ public sealed class LocalCatalogSyncService(
     }
 
     /// <summary>
-    /// 商品目录落地后的附属数据：促销、码冲突候选、新版促销规则。任何一项失败都只降级，不影响目录同步结果。
+    /// 商品目录落地后的附属数据：促销、码冲突候选、新版促销规则、套装码清单。任何一项失败都只降级，不影响目录同步结果。
     /// 返回码冲突候选是否有变化。
     /// </summary>
     private async Task<bool> SyncAuxiliaryDataAsync(string storeCode, CancellationToken cancellationToken)
@@ -940,6 +941,21 @@ public sealed class LocalCatalogSyncService(
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Log($"promotion sync failed store={storeCode} error={ex.Message}");
+            }
+        }
+
+        if (productSetCodes is not null)
+        {
+            try
+            {
+                // 中文注释：只用来显示子项货号，拿不到就沿用本机那份。
+                await _uiPriorityCoordinator.WaitForUiIdleAsync(cancellationToken);
+                await productSetCodes.SyncAsync(storeCode, cancellationToken);
+            }
+            // 它自己限时，超时抛的也是取消异常：只有外面真的要求停下才往外抛，否则整个目录同步会被当成取消。
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                Log($"product set code sync failed store={storeCode} error={ex.Message}");
             }
         }
 

@@ -8,7 +8,8 @@ namespace Hbpos.Api.Services;
 /// 1. 商品分页且 checksumVersion=2。v1/WPF 分页即使发送 Accept-Encoding 头也保持未压缩，
 ///    保证 WPF v1 下载响应与修改前字节级一致；
 /// 2. 码冲突候选（整包返回，没有字节级一致约束）。客户端声明 gzip 才压缩，
-///    不发送 Accept-Encoding 的旧版 WPF 仍收到未压缩响应。
+///    不发送 Accept-Encoding 的旧版 WPF 仍收到未压缩响应；
+/// 3. 套装码清单，同上。
 /// </summary>
 public sealed class CatalogResponseCompressionProvider : ResponseCompressionProvider
 {
@@ -21,25 +22,23 @@ public sealed class CatalogResponseCompressionProvider : ResponseCompressionProv
 
     public override bool ShouldCompressResponse(HttpContext context)
     {
-        return (IsCatalogV2PageRequest(context) || IsCodeConflictsRequest(context))
+        return (IsCatalogV2PageRequest(context)
+                || IsRequest(context, "/api/v1/catalog/sellable-items/code-conflicts")
+                || IsRequest(context, "/api/v1/catalog/sellable-items/set-codes"))
                && base.ShouldCompressResponse(context);
     }
 
     private static bool IsCatalogV2PageRequest(HttpContext context)
     {
-        return context.Request.Path.StartsWithSegments(
-                   "/api/v1/catalog/sellable-items/page",
-                   StringComparison.OrdinalIgnoreCase)
+        return IsRequest(context, "/api/v1/catalog/sellable-items/page")
                && string.Equals(
                    context.Request.Query["checksumVersion"].ToString(),
                    "2",
                    StringComparison.Ordinal);
     }
 
-    private static bool IsCodeConflictsRequest(HttpContext context)
+    private static bool IsRequest(HttpContext context, string path)
     {
-        return context.Request.Path.StartsWithSegments(
-            "/api/v1/catalog/sellable-items/code-conflicts",
-            StringComparison.OrdinalIgnoreCase);
+        return context.Request.Path.StartsWithSegments(path, StringComparison.OrdinalIgnoreCase);
     }
 }

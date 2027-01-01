@@ -757,6 +757,9 @@ export default function SalesRoute() {
         onManualInputFocusChange={handleManualInputFocusChange}
         resolveCartProductDetails={resolveCartProductDetails}
         resolveCartProductImage={resolveCartProductImage}
+        {...(services.catalog.findSetSale
+          ? { resolveCartSetSale: services.catalog.findSetSale }
+          : {})}
         onSwitchLanguage={handleSwitchLanguage}
         {...(navigation?.model.onPinnedChange
           ? { onPinnedDestinationsChange: navigation.model.onPinnedChange }

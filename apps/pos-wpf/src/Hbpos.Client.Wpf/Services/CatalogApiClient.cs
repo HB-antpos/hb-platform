@@ -46,6 +46,16 @@ public interface ICatalogApiClient
         CatalogSpecialProductMarkRequest request,
         CancellationToken cancellationToken = default);
 
+    // 中文注释：套装码清单（哪个码卖的是套装里的哪个子项），只用来显示和上传时带上子项编号。
+    // knownVersion 是本机那份的版本，没变服务端就不重发。默认实现按"服务端不支持"处理，既有测试替身无需实现。
+    Task<CatalogSetCodesResponse> GetSetCodesAsync(
+        string storeCode,
+        string? knownVersion,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromException<CatalogSetCodesResponse>(CatalogApiClient.CreateProtocolNotSupportedException());
+    }
+
     // 中文注释：修改特殊商品门店零售价（必须在线）。默认实现按"服务端不支持"处理，既有测试替身无需实现。
     Task<CatalogSpecialProductPriceResponse> UpdateSpecialProductPriceAsync(
         CatalogSpecialProductPriceRequest request,
@@ -315,6 +325,40 @@ public sealed class CatalogApiClient : ICatalogApiClient
             stopwatch.Stop();
             Log($"GET {requestUri} completed status={(int)response.StatusCode} available={result.Available} items={result.Items.Count} elapsedMs={stopwatch.ElapsedMilliseconds}");
             return result;
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            LogFailed("GET", requestUri, $"elapsedMs={stopwatch.ElapsedMilliseconds} error={ex.Message}", stopwatch.ElapsedMilliseconds, ex, cancellationToken);
+            throw;
+        }
+    }
+
+    public async Task<CatalogSetCodesResponse> GetSetCodesAsync(
+        string storeCode,
+        string? knownVersion,
+        CancellationToken cancellationToken = default)
+    {
+        var requestUri = BuildUri(
+            "api/v1/catalog/sellable-items/set-codes",
+            ("storeCode", storeCode),
+            ("knownVersion", knownVersion));
+
+        var stopwatch = Stopwatch.StartNew();
+        Log($"GET {requestUri} start base={_httpClient.BaseAddress}");
+        try
+        {
+            using var response = await _httpClient.GetAsync(requestUri, cancellationToken);
+            var result = await ReadApiResultAsync<CatalogSetCodesResponse>(response, cancellationToken);
+            stopwatch.Stop();
+            Log($"GET {requestUri} completed status={(int)response.StatusCode} changed={result.Changed} version={result.Version} items={result.Items.Count} elapsedMs={stopwatch.ElapsedMilliseconds}");
+            return result;
+        }
+        catch (CatalogApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            // 中文注释：服务端还没换到有这个接口的版本。每轮目录同步都会问一次，只记普通日志，不当成故障上报。
+            Log($"GET {requestUri} not supported by server elapsedMs={stopwatch.ElapsedMilliseconds}");
+            throw;
         }
         catch (Exception ex)
         {

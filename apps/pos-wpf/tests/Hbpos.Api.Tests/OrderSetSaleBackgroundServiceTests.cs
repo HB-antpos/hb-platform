@@ -237,9 +237,6 @@ public sealed class OrderSetSaleBackgroundServiceTests : IDisposable
             await Gate.Task.WaitAsync(cancellationToken);
             return Sets;
         }
-
-        public Task<IReadOnlyDictionary<string, ProductSetDefinition>> ReloadAsync(string storeCode, CancellationToken cancellationToken) =>
-            GetAsync(storeCode, cancellationToken);
     }
 
     /// <summary>记下等了多久，但马上到点。</summary>

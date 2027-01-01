@@ -32,6 +32,7 @@ import {
 } from "./local-history-receipt-preview";
 
 import { quickHistoryDateRange } from "@hb/pos-domain/features/remote-history/quick-date-range";
+import { SetSaleTag } from "@/features/catalog/set-sale-tag";
 import { HistoryQuickRangeRow } from "@/ui/controls/history-quick-range-row";
 import { PosDatePickerField } from "@/ui/controls/pos-date-picker-field";
 import {
@@ -768,6 +769,13 @@ function OrderLine({
     <View style={styles.detailRow}>
       <View style={styles.detailMain}>
         <Text style={styles.detailName}>{line.displayName}</Text>
+        {line.setSale ? (
+          <SetSaleTag
+            locale={locale}
+            mark={line.setSale}
+            testID={`local-history-line-${line.lineId}-set-sale`}
+          />
+        ) : null}
         <Text numberOfLines={1} style={styles.rowMeta}>
           {[line.lookupCode, line.itemNumber, line.productCode]
             .filter((part): part is string => Boolean(part))

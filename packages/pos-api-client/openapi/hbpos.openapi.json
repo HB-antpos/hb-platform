@@ -1298,6 +1298,51 @@
         }
       }
     },
+    "/api/v1/catalog/sellable-items/set-codes": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "parameters": [
+          {
+            "name": "storeCode",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "knownVersion",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogSetCodesResponseApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogSetCodesResponseApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogSetCodesResponseApiResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalog/special-products/page": {
       "get": {
         "tags": [
@@ -9649,19 +9694,6 @@
           },
           "isSpecialProduct": {
             "type": "boolean"
-          },
-          "setCodeId": {
-            "type": "string",
-            "nullable": true
-          },
-          "setItemNumber": {
-            "type": "string",
-            "nullable": true
-          },
-          "setChildCount": {
-            "type": "integer",
-            "format": "int32",
-            "nullable": true
           }
         },
         "additionalProperties": false
@@ -9814,6 +9846,81 @@
           },
           "data": {
             "$ref": "#/components/schemas/CatalogPromotionsResponse"
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "CatalogSetCodeDto": {
+        "type": "object",
+        "properties": {
+          "lookupCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "productCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "referenceCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "setCodeId": {
+            "type": "string",
+            "nullable": true
+          },
+          "setItemNumber": {
+            "type": "string",
+            "nullable": true
+          },
+          "setChildCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "CatalogSetCodesResponse": {
+        "type": "object",
+        "properties": {
+          "storeCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "version": {
+            "type": "string",
+            "nullable": true
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogSetCodeDto"
+            },
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "CatalogSetCodesResponseApiResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CatalogSetCodesResponse"
           },
           "errorCode": {
             "type": "string",
@@ -16078,19 +16185,6 @@
           },
           "isSpecialProduct": {
             "type": "boolean"
-          },
-          "setCodeId": {
-            "type": "string",
-            "nullable": true
-          },
-          "setItemNumber": {
-            "type": "string",
-            "nullable": true
-          },
-          "setChildCount": {
-            "type": "integer",
-            "format": "int32",
-            "nullable": true
           }
         },
         "additionalProperties": false

@@ -28,6 +28,11 @@ public sealed class ProductSetCatalogTests
         await SpecialProductsLiveTestData.AddMultiCodeAsync(db, "S01", "SET", "C2", "BAR-2", 12m, 6);
         await SpecialProductsLiveTestData.AddMultiCodeAsync(db, "S01", "SET", "C2", "BAR-2", null, 8);
         await SpecialProductsLiveTestData.AddMultiCodeAsync(db, "S02", "SET", "C1", "BAR-1", 99m, 6);
+        // C3 没录货号，档案里存的是一串系统编号：用条码顶上。
+        await db.Updateable<ProductSetCode>()
+            .SetColumns(row => row.SetItemNumber == "FF112233445566778899AABBCCDDEEFF")
+            .Where(row => row.SetProductCode == "C3")
+            .ExecuteCommandAsync();
         var catalog = database.CreateProductSetCatalog();
 
         var set = Assert.Single(await catalog.GetAsync("S01", CancellationToken.None)).Value;
@@ -35,7 +40,7 @@ public sealed class ProductSetCatalogTests
 
         Assert.Equal(("SET", "KI-SET", "MAIN", 29m), (set.ProductCode, set.ItemNumber, set.Barcode, set.RetailPrice));
         Assert.Equal(
-            [("C1-ITEM", "BAR-1", 10m), ("C2-ITEM", "BAR-2", 12m), ("C3-ITEM", "BAR-3", 29m)],
+            [("C1-ITEM", "BAR-1", 10m), ("C2-ITEM", "BAR-2", 12m), ("BAR-3", "BAR-3", 29m)],
             set.Children.Select(child => (child.ItemNumber!, child.Barcode!, child.RetailPrice)));
         // 引用号：套装档案的子项编码，加上本店这个子项的每一行多码价。
         Assert.Equal(4, set.Children[1].ReferenceCodes!.Count);

@@ -1,4 +1,3 @@
-using BlazorApp.Shared.Helper;
 using Hbpos.Contracts.Catalog;
 
 namespace Hbpos.Api.Services;
@@ -165,51 +164,9 @@ public sealed class PriceIndexBuilder : IPriceIndexBuilder
             }
         }
 
-        if (input.Sets is { Count: > 0 } sets)
-        {
-            // 决胜完再标：套装信息只给收银端显示和上传用，不参与取价和同码决胜。
-            MarkSets(winners, sets);
-            if (codeConflicts is not null)
-            {
-                MarkSets(codeConflicts, sets);
-            }
-        }
-
         return winners
             .OrderBy(x => NormalizeLookupKey(x.LookupCode), StringComparer.Ordinal)
             .ToList();
-    }
-
-    /// <summary>
-    /// 给套装的售卖码标上卖的是哪个子项，或者卖的是整套。规则和收单后认子项是同一份，
-    /// 所以收银端把标记原样带回来，得到的结果和服务端自己认的一样。分不出的不标。
-    /// </summary>
-    private static void MarkSets(
-        List<SellableItemDto> items,
-        IReadOnlyDictionary<string, ProductSetDefinition> sets)
-    {
-        for (var i = 0; i < items.Count; i++)
-        {
-            var item = items[i];
-            if (!sets.TryGetValue(item.ProductCode, out var set))
-            {
-                continue;
-            }
-
-            var match = ProductSetSaleClassifier.Classify(
-                set,
-                new ProductSetSaleLine(null, item.ReferenceCode, item.LookupCode, item.RetailPrice));
-            items[i] = match.Kind switch
-            {
-                ProductSetSaleKinds.Child => item with
-                {
-                    SetCodeId = match.Child!.SetCodeId,
-                    SetItemNumber = match.Child.ItemNumber,
-                },
-                ProductSetSaleKinds.WholeSet => item with { SetChildCount = set.Children.Count },
-                _ => item,
-            };
-        }
     }
 
     private static IOrderedEnumerable<SellableItemDto> OrderByPriority(IEnumerable<SellableItemDto> items)
@@ -456,9 +413,7 @@ public sealed record PriceIndexInput(
     IReadOnlyList<StoreRetailPriceRecord> StoreRetailPrices,
     IReadOnlyList<StoreMultiCodeProductRecord> StoreMultiCodeProducts,
     IReadOnlyList<StoreClearancePriceRecord> StoreClearancePrices,
-    IReadOnlyList<ProductSetCodeRecord> ProductSetCodes,
-    // 主商品编码 → 套装。没有就不标子项，目录和以前一样。
-    IReadOnlyDictionary<string, ProductSetDefinition>? Sets = null);
+    IReadOnlyList<ProductSetCodeRecord> ProductSetCodes);
 
 public sealed record ProductPriceRecord(
     string? ProductCode,

@@ -400,6 +400,9 @@ export default function SalesRoute() {
         onManualInputFocusChange={handleManualInputFocusChange}
         onOpenCameraScanner={() => setCameraScannerVisible(true)}
         resolveCartProductImage={resolveCartProductImage}
+        {...(services.catalog.findSetSale
+          ? { resolveCartSetSale: services.catalog.findSetSale }
+          : {})}
         onSwitchLanguage={handleSwitchLanguage}
         onToolbarOrderChange={handleToolbarOrderChange}
         {...(iosUpdateDownloadUrl
