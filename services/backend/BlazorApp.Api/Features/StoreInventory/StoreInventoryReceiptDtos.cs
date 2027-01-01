@@ -2,6 +2,9 @@ namespace BlazorApp.Api.Features.StoreInventory;
 
 public sealed class ReceiveRequest
 {
+    /// <summary>核对时看到的是哪一版，原样带回明细里的 Version。和现在的对不上（包括没带）就不入库，让人再核对一遍。</summary>
+    public string? Version { get; set; }
+
     /// <summary>改过实收的行；不传、或没列出来的行按单据数量入库。</summary>
     public List<ReceiveLineRequest>? Lines { get; set; }
 }
@@ -72,8 +75,11 @@ public sealed class ReceiptListQuery
     /// <summary>invoice / order；不传 = 全部。</summary>
     public string? DocumentType { get; set; }
 
-    /// <summary>pending / partial / received；不传 = 全部。</summary>
+    /// <summary>pending / partial / received；open = 还没入完的（pending 加 partial）；不传 = 全部。</summary>
     public string? Status { get; set; }
+
+    /// <summary>只要今天（分店当地）入过库、没有撤销的，和汇总里的「今天入库」同一个口径。</summary>
+    public bool ReceivedToday { get; set; }
 
     /// <summary>单据日期范围，含两头；不传 = 不限。</summary>
     public DateOnly? From { get; set; }
@@ -99,8 +105,8 @@ public sealed record ReceiptSummaryDto(
     IReadOnlyDictionary<string, int> UndoneLast30DaysByReason
 );
 
-/// <summary>「核对实收」页面。</summary>
-public sealed record ReceiptDetailDto(ReceiptDocumentDto Document, string StoreCode, IReadOnlyList<ReceiptLineDto> Lines);
+/// <summary>「核对实收」页面。Version 点入库时要原样带回来，见 <see cref="ReceiveRequest.Version"/>。</summary>
+public sealed record ReceiptDetailDto(ReceiptDocumentDto Document, string StoreCode, string Version, IReadOnlyList<ReceiptLineDto> Lines);
 
 public sealed record ReceiptLineDto
 {

@@ -230,12 +230,13 @@ public sealed class StoreInventoryReceiptGuardTests : IDisposable
         _data.AddProduct("P1");
         var order = _data.AddOrder(Day(12, 28), [("P1", 10m, 10m)]);
         var store = new StoreInventoryReceiptService(_data.NewContext(), _data.Clock, NullLogger<StoreInventoryReceiptService>.Instance);
+        var review = await _data.ReviewAsync("order", order);
         var received = false;
         _data.Db.Aop.OnLogExecuting = (sql, _) =>
         {
             if (!received && IsOrderHeaderUpdate(sql))
             {
-                received = Task.Run(() => store.ReceiveAsync(Operator(), "order", order, new ReceiveRequest())).GetAwaiter().GetResult().Success;
+                received = Task.Run(() => store.ReceiveAsync(Operator(), "order", order, review)).GetAwaiter().GetResult().Success;
             }
         };
 
@@ -289,7 +290,7 @@ public sealed class StoreInventoryReceiptGuardTests : IDisposable
 
     private async Task<ReceiptOutcomeDto> ReceiveAsync(string type, string guid)
     {
-        var result = await _data.Receipts.ReceiveAsync(Operator(), type, guid, new ReceiveRequest());
+        var result = await _data.ReceiveAsync(type, guid);
         Assert.True(result.Success, $"{result.ErrorCode} {result.Message}");
         return result.Data!;
     }

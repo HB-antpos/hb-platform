@@ -75,6 +75,7 @@ assert.equal(
   '套装写合几套，点开看每个子项；子项没有货号就写条码',
 )
 assert.ok(html(<StockChildren item={set} tr={tr} />).startsWith('<details'), '默认收起，用键盘也能展开')
+assert.ok(text(<StockChildren item={{ ...set, source: 'predicted' }} tr={tr} />).startsWith('合 ≈10.5 套|'), '预测的，合几套也是估的')
 
 // ---- 英文界面 ----
 await i18n.changeLanguage('en')

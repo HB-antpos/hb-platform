@@ -39,6 +39,7 @@ const listItemSchema = orderSchema.extend({
       z.object({
         productCode: text,
         itemNumber: nullableText,
+        setItemNumber: nullableText,
         productName: nullableText,
         barcode: nullableText,
         quantity: number,
@@ -65,21 +66,30 @@ const branchesSchema = z.object({
   branches: z.array(z.object({ storeCode: text.min(1), storeName: nullableText })),
 });
 
+const lineSchema = z.object({
+  productImage: nullableText,
+  productCode: nullableText,
+  itemNumber: nullableText,
+  productName: nullableText,
+  barcode: nullableText,
+  setSaleKind: nullableNumber,
+  setItemNumber: nullableText,
+  setChildCount: nullableNumber,
+  quantity: nullableNumber,
+  unitPrice: nullableNumber,
+  discountAmount: nullableNumber,
+  actualAmount: nullableNumber,
+});
+
 const detailSchema = z.object({
   order: orderSchema,
   orderDetails: z
-    .array(
-      z.object({
-        productImage: nullableText,
-        productCode: nullableText,
-        itemNumber: nullableText,
-        productName: nullableText,
-        quantity: nullableNumber,
-        unitPrice: nullableNumber,
-        discountAmount: nullableNumber,
-        actualAmount: nullableNumber,
-      }),
-    )
+    .array(lineSchema)
+    .nullish()
+    .transform((value) => value ?? []),
+  // 旧后端没有这个字段，按没有退货行显示，和原来一样。
+  returnDetails: z
+    .array(lineSchema.extend({ originalOrderTime: nullableText }))
     .nullish()
     .transform((value) => value ?? []),
   paymentDetails: z
@@ -124,6 +134,7 @@ export function normalizeSalesOrderDetail(payload: unknown): SalesOrderDetail {
   return {
     order: { ...parsed.data.order, quantityTotal: null },
     lines: parsed.data.orderDetails,
+    returns: parsed.data.returnDetails,
     payments: parsed.data.paymentDetails,
   };
 }

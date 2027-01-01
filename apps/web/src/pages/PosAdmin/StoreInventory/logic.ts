@@ -264,28 +264,66 @@ export function createReceiveDraft(detail: ReceiptDetail): ReceiveDraft {
   return Object.fromEntries(detail.lines.flatMap(slotsOf).map((slot) => [slot.key, slot.remaining]))
 }
 
+/** 填过的数，和填的时候看的是哪一份明细。 */
+export interface EditedDraft {
+  detail: ReceiptDetail
+  draft: ReceiveDraft
+}
+
+/**
+ * 现在每一格该显示什么。单据在别处变过、重新取过之后：还是那个商品、该入的数也没变的格子，留着填过的；
+ * 别的从新单据上的数重新开始，不能拿着旧数去入新单据。
+ */
+export function draftOf(detail: ReceiptDetail, edited: EditedDraft | null): ReceiveDraft {
+  if (edited?.detail === detail) return edited.draft
+  const initial = createReceiveDraft(detail)
+  if (!edited) return initial
+  const contentsOf = (source: ReceiptDetail) => new Map(
+    source.lines.flatMap((line) => slotsOf(line).map((slot): [string, string] => [slot.key, `${line.productCode}/${slot.remaining}`])),
+  )
+  const [before, now] = [contentsOf(edited.detail), contentsOf(detail)]
+  return Object.fromEntries(
+    Object.entries(initial).map(([key, value]) => [key, before.get(key) === now.get(key) ? edited.draft[key] : value]),
+  )
+}
+
+/** 这一行按整套算。单据上写的就是某一个子项的码时只进那一个子项，不是一套。 */
+export function isSetLine(line: ReceiptLine): boolean {
+  return line.children.length > 1
+}
+
+/** 这一格和单据差多少：负数是少了几件，退货行也按件数比（少退了几件）。没填的不算。 */
+export function shortfallOf(remaining: number, value: number | null): number {
+  return value === null ? 0 : round2(Math.abs(value) - Math.abs(remaining))
+}
+
 export interface ReceiveSummary {
   lineCount: number
   /** 库存一共会变多少件（套装按子项件数算） */
   quantity: number
-  /** 比单据多 / 少几件；负数是少收 */
-  difference: number
+  /** 比单据少收几件、多收几件，各算各的：一样少 6 件、另一样多 6 件，不能当成和单据一样 */
+  short: number
+  over: number
   /** 还有几格没填 */
   blankCount: number
   unmatchedCount: number
+  /** 有套装：件数是各子项加起来的，和单据上写的几套对不上，要说明一句 */
+  hasSets: boolean
 }
 
 export function summarizeReceive(detail: ReceiptDetail, draft: ReceiveDraft): ReceiveSummary {
-  const ready = detail.lines.map(slotsOf).filter((slots) => slots.length > 0)
-  const slots = ready.flat()
-  const quantity = slots.reduce((sum, slot) => sum + (draft[slot.key] ?? 0), 0)
-  const expected = slots.reduce((sum, slot) => sum + slot.remaining, 0)
+  const ready = detail.lines.filter((line) => slotsOf(line).length > 0)
+  const slots = ready.flatMap(slotsOf)
+  const differences = slots.map((slot) => shortfallOf(slot.remaining, draft[slot.key]))
+  const sumOf = (numbers: readonly number[]) => round2(numbers.reduce((sum, value) => sum + value, 0))
   return {
     lineCount: ready.length,
-    quantity: round2(quantity),
-    difference: round2(quantity - expected),
+    quantity: sumOf(slots.map((slot) => draft[slot.key] ?? 0)),
+    short: sumOf(differences.map((value) => Math.max(0, -value))),
+    over: sumOf(differences.map((value) => Math.max(0, value))),
     blankCount: slots.filter((slot) => draft[slot.key] === null).length,
     unmatchedCount: detail.lines.filter((line) => line.state === 'unmatched').length,
+    hasSets: ready.some(isSetLine),
   }
 }
 
@@ -319,16 +357,19 @@ export function round2(value: number): number {
 export interface ReceiveRow {
   key: string
   line: ReceiptLine
-  /** 套装的子项行才有 */
+  /** 这一行填的是哪个子项；整套那一行和普通商品没有 */
   child?: ReceiptLineChild
+  /** 排在整套那一行下面的子项 */
+  isNested?: boolean
 }
 
-/** 一个商品一行；套装的各子项跟在后面，可以逐个改实收。 */
+/** 一个商品一行；套装的各子项跟在后面，可以逐个改实收。只进一个子项的就是一行。 */
 export function buildReceiveRows(lines: readonly ReceiptLine[]): ReceiveRow[] {
-  return lines.flatMap((line) => [
-    { key: line.lineGuid, line },
-    ...line.children.map((child) => ({ key: `${line.lineGuid}/${child.setCodeId}`, line, child })),
-  ])
+  return lines.flatMap((line): ReceiveRow[] => {
+    const isNested = isSetLine(line)
+    const children = line.children.map((child) => ({ key: `${line.lineGuid}/${child.setCodeId}`, line, child, isNested }))
+    return children.length === 1 ? children : [{ key: line.lineGuid, line }, ...children]
+  })
 }
 
 // ---- 报错 ----
@@ -344,6 +385,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   DOCUMENT_NOT_FOUND: 'errors.documentNotFound',
   DOCUMENT_BEFORE_ENABLED: 'errors.beforeEnabled',
   DOCUMENT_ALREADY_RECEIVED: 'errors.alreadyReceived',
+  DOCUMENT_CHANGED: 'errors.documentChanged',
   DOCUMENT_NOT_RECEIVED: 'errors.notReceived',
   ORDER_NOT_COMPLETED: 'errors.orderNotCompleted',
   NOTHING_TO_RECEIVE: 'errors.nothingToReceive',
@@ -351,11 +393,37 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
 
 export type InventoryError = { kind: 'abort' } | { kind: 'error'; key: string; message: string | null }
 
+interface RawError {
+  name?: unknown
+  payload?: { errorCode?: unknown; message?: unknown }
+}
+
+function errorCodeOf(error: unknown): string {
+  const code = ((error ?? {}) as RawError).payload?.errorCode
+  return typeof code === 'string' ? code : ''
+}
+
+/** 单据在别处被动过（别人刚入了库、撤了、改了、删了）：页面上这份已经不对，要重新取。 */
+const CHANGED_ELSEWHERE: ReadonlySet<string> = new Set([
+  'INVENTORY_NOT_ENABLED',
+  'DOCUMENT_NOT_FOUND',
+  'DOCUMENT_BEFORE_ENABLED',
+  'DOCUMENT_ALREADY_RECEIVED',
+  'DOCUMENT_CHANGED',
+  'DOCUMENT_NOT_RECEIVED',
+  'ORDER_NOT_COMPLETED',
+  'NOTHING_TO_RECEIVE',
+])
+
+export function isChangedElsewhere(error: unknown): boolean {
+  return CHANGED_ELSEWHERE.has(errorCodeOf(error))
+}
+
 /** 请求取消的不提示；其余带上接口的中文说明和英文界面用的文案键。 */
 export function resolveInventoryError(error: unknown): InventoryError {
-  const raw = (error ?? {}) as { name?: unknown; status?: unknown; payload?: { errorCode?: unknown; message?: unknown } }
+  const raw = (error ?? {}) as RawError
   if (raw.name === 'AbortError') return { kind: 'abort' }
-  const code = typeof raw.payload?.errorCode === 'string' ? raw.payload.errorCode : ''
+  const code = errorCodeOf(error)
   const message = typeof raw.payload?.message === 'string' ? raw.payload.message.trim() : ''
   const fallback = error instanceof TypeError ? 'errors.network' : 'errors.unknown'
   return { kind: 'error', key: ERROR_KEYS[code] ?? fallback, message: code && message ? message : null }

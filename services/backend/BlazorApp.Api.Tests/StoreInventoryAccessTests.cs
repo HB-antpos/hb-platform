@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using BlazorApp.Api.Authorization;
+using BlazorApp.Api.Controllers;
 using BlazorApp.Api.Controllers.React;
 using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Api.Features.TemporaryAccess;
@@ -138,6 +139,20 @@ public sealed class StoreInventoryAccessTests : IDisposable
         var extension = new Claim("token_use", "browser_extension");
         Assert.False(await AuthorizeAsync(Permissions.Inventory.View, extension));
         Assert.Equal(403, (await ResolveAsync(claims: extension)).StatusCode);
+    }
+
+    [Fact]
+    public async Task 店员_App里的库存管理_打卡上班后出现并标临时_下班后消失()
+    {
+        Assert.Empty(await InventoryEntriesAsync());
+
+        _host.AddPunch("ClockIn", "09:00");
+        Assert.True(Assert.Single(await InventoryEntriesAsync()).Temporary);
+        // 旧版 App 不认识「临时」，不给它。
+        Assert.Empty(await InventoryEntriesAsync(temporaryAccess: false));
+
+        _host.AddPunch("ClockOut", "12:30");
+        Assert.Empty(await InventoryEntriesAsync());
     }
 
     // ---- 正式权限 ----
@@ -308,6 +323,28 @@ public sealed class StoreInventoryAccessTests : IDisposable
     {
         await using var chain = CreateChain(onShift, temporaryAccess, claims);
         return await chain.Access.ResolveAsync(chain.HttpContext.User);
+    }
+
+    /// <summary>真实的菜单接口和鉴权链路，取出 App 菜单里的「库存管理」。</summary>
+    private async Task<List<AppNavigationMenuDto>> InventoryEntriesAsync(bool temporaryAccess = true)
+    {
+        await using var chain = CreateChain();
+        var navigation = new NavigationService();
+        // 店长没有授过任何临时权限：入口只靠打卡。
+        var grants = new Mock<ITemporaryAccessService>();
+        grants.Setup(service => service.GetItemsAsync("staff")).ReturnsAsync([]);
+        var controller = new NavigationController(
+            navigation,
+            Mock.Of<IDeviceRegistrationService>(),
+            grants.Object,
+            new StoreInventoryMenuGate(_host.MainContext, chain.Access, navigation, NullLogger<StoreInventoryMenuGate>.Instance),
+            NullLogger<NavigationController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = chain.HttpContext },
+        };
+        return Assert.IsType<List<AppNavigationMenuDto>>(Assert.IsType<OkObjectResult>(await controller.GetAppMenu(temporaryAccess)).Value)
+            .Where(node => node.RouteName == StoreInventoryMenuGate.AppRouteName)
+            .ToList();
     }
 
     private async Task<bool> AuthorizeAsync(string permission, params Claim[] claims)

@@ -223,6 +223,9 @@ assert.equal(shouldHidePrimaryTabBar("/attendance-overtime"), true, "加班页�
 assert.equal(shouldHidePrimaryTabBar("/attendance-overtime-shifts"), false, "选班次页没有底部按钮，仍显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/seasonal-card-count"), true, "贺卡填数量页底部是合计和提交按钮，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/seasonal-cards"), false, "贺卡任务列表仍显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/store-inventory/receipt"), true, "核对实收页底部是「确认入库」，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/store-inventory/receipts"), false, "入库单据列表仍显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/store-inventory"), false, "库存管理首页仍显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/policy"), true, "策略编辑底部是保存栏，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/policy/kiosk"), true, "策略分类页同样不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/enroll"), true, "开通新平板底部是「生成开通码」按钮，不显示全局底栏");
@@ -736,6 +739,8 @@ assert.equal(zhWorkbench.routes.notifications, "通知", "中文工作台必须�
 assert.equal(enWorkbench.routes.notifications, "Notifications", "英文工作台必须显示 Notifications");
 assert.equal(zhWorkbench.routes.dailyCloses, "日结记录", "中文工作台必须显示日结记录");
 assert.equal(enWorkbench.routes.dailyCloses, "Daily closes", "英文工作台必须显示 Daily closes");
+assert.equal(zhWorkbench.routes.storeInventory, "库存管理", "中文工作台必须显示库存管理");
+assert.equal(enWorkbench.routes.storeInventory, "Store stock", "英文工作台必须显示 Store stock");
 assert.deepEqual(
   buildWorkbenchSections(["local-supplier-invoices"]).map((section) => ({
     key: section.key,
@@ -760,6 +765,7 @@ assert.deepEqual(
     "cart",
     "orders",
     "sales-orders",
+    "store-inventory",
     "local-supplier-invoices",
     "installment-orders",
     "store-vouchers",
@@ -771,7 +777,7 @@ assert.deepEqual(
   [
     {
       key: "product-purchasing",
-      itemRouteNames: ["container-new-products", "home", "cart", "orders", "local-supplier-invoices"],
+      itemRouteNames: ["container-new-products", "home", "cart", "orders", "local-supplier-invoices", "store-inventory"],
     },
     {
       key: "product-sales",

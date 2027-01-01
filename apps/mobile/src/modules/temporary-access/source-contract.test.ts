@@ -92,7 +92,7 @@ test("人员详情两个版本都只在有授予权限时显示入口", () => {
 test("中英文案齐全：每种状态和失效原因都有", () => {
   for (const language of ["zh", "en"]) {
     const locale = JSON.parse(read(`src/locales/${language}/screens/temporaryAccess.json`));
-    for (const reason of ["clockedOut", "storeClosed", "waitingClockIn", "ended"]) {
+    for (const reason of ["clockedOut", "storeClosed", "waitingClockIn", "ended", "offShift"]) {
       assert.equal(typeof locale.lost.reasons[reason], "string", `${language} lost.reasons.${reason}`);
     }
     for (const key of TEMPORARY_ACCESS_FEATURE_KEYS) {

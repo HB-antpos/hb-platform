@@ -113,8 +113,9 @@ export async function exportStocks({ store, filters, summary, today, tr }: {
       width: 12,
       value: (row) => figuresOf(row).lastReceivedQuantity,
       format: (row) => {
-        const format = countFormat(figuresOf(row).lastReceivedQuantity)
-        return isSetRow(row) ? `${format}" ${tr('receive.sets')}"` : format
+        const quantity = figuresOf(row).lastReceivedQuantity
+        const format = countFormat(quantity)
+        return isSetRow(row) ? `${format}" ${tr('receive.sets', { count: quantity ?? 0 })}"` : format
       },
     },
     { title: tr('stocks.columns.sales'), width: 15, value: (row) => salesOf(row)?.sales28Days, format: (row) => countFormat(figuresOf(row).sales28Days) },

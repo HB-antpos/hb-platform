@@ -198,6 +198,7 @@
       "setHint": "套装按整套算：单据写 12，就是每个子项各 12 件。单据写的要是总件数，请把每个子项改成实际到的数。",
       "setQuantity": "{{quantity}} 套",
       "sets": "套",
+      "setPieces": "套装按子项件数算",
       "uneven": "不一致",
       "fewer": "少 {{quantity}}",
       "extra": "多 {{quantity}}",
@@ -219,12 +220,14 @@
     "undo": {
       "title": "撤销这张单的入库？",
       "confirm": "撤销入库",
-      "description": "这张单入的货会从 {{store}} 的库存里减回去。流水里留一条反向记录。",
+      "description": "这张单入库时记的数会全部撤掉，{{store}} 的库存跟着改回来。流水里留一条反向记录。",
       "descriptionWithTotal": "{{count}} 行、{{quantity}} 件会从 {{store}} 的库存里减回去。流水里留一条反向记录。",
+      "descriptionReturn": "{{count}} 行、{{quantity}} 件会加回 {{store}} 的库存。流水里留一条反向记录。",
       "reason": "原因",
       "reasonOption": "原因：{{reason}}",
       "note": "写一句说明（可不填）",
-      "done": "已撤销，库存减回 {{quantity}} 件"
+      "done": "已撤销，库存减回 {{quantity}} 件",
+      "doneReturn": "已撤销，库存加回 {{quantity}} 件"
     },
     "settings": {
       "title": "库存设置",
@@ -282,6 +285,7 @@
       "productNotFound": "找不到这个商品。",
       "documentNotFound": "找不到这张单据，可能已经删除。",
       "beforeEnabled": "这张单在启用库存之前，不用入库。",
+      "documentChanged": "核对之后这张单有变化，请再核对一遍。",
       "alreadyReceived": "这张单已经入过库了。",
       "notReceived": "这张单还没有入库。",
       "orderNotCompleted": "订单还没完成，不能入库。",

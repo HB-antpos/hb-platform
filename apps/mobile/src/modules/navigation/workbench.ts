@@ -35,6 +35,8 @@ const WORKBENCH_SECTIONS: WorkbenchNavigationSection[] = [
       // 分店打包 / 签收到货：分店装箱、发出、签收，入口放在分店区；总仓打包在「仓库与采购」组。
       { routeName: "packing", labelKey: "routes.packing", icon: "package-variant" },
       { routeName: "local-supplier-invoices", labelKey: "routes.localSupplierInvoices", icon: "receipt-text-outline" },
+      // 库存管理：看本店库存、货到了点入库。名下没有店启用库存的账号，菜单里没有这一项。
+      { routeName: "store-inventory", labelKey: "routes.storeInventory", icon: "package-variant-closed-check" },
     ],
   },
   {

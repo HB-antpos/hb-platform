@@ -163,13 +163,14 @@ export async function getReceiptDetail(
   return { ...raw, lines: arrayOf(raw.lines).map((line) => ({ ...line, children: arrayOf(line.children) })) }
 }
 
-/** 入库。lines 只放改过实收的行；不放的按单据数量入。 */
+/** 入库。version 是核对时那份明细的版本；lines 只放改过实收的行，不放的按单据数量入。 */
 export function receiveReceipt(
   documentType: ReceiptDocumentType,
   documentGuid: string,
-  lines: ReceiveLineInput[] = [],
+  version: string,
+  lines: ReceiveLineInput[],
 ): Promise<ReceiptOutcome> {
-  return post(`${receiptUrl(documentType, documentGuid)}/receive`, { lines })
+  return post(`${receiptUrl(documentType, documentGuid)}/receive`, { version, lines })
 }
 
 export function undoReceipt(

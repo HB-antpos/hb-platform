@@ -348,11 +348,16 @@ public sealed class TemporaryAccessIntegrationPointTests : IDisposable
                 PermissionCodes = [.. permissionCodes],
                 ExactPermissionCodes = [.. permissionCodes],
             }));
+        // 「库存管理」入口另有测试（StoreInventoryMenuGateTests、StoreInventoryAccessTests），这里原样放行。
+        var storeInventory = new Mock<IStoreInventoryMenuGate>();
+        storeInventory
+            .Setup(gate => gate.ApplyAppMenuAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<List<AppNavigationMenuDto>>(), temporaryAccess))
+            .ReturnsAsync((ClaimsPrincipal _, List<AppNavigationMenuDto> menu, bool _) => menu);
         var controller = new NavigationController(
             new NavigationService(roleService.Object),
             Mock.Of<IDeviceRegistrationService>(),
             _temporaryAccess.Object,
-            Mock.Of<IStoreInventoryMenuGate>(),
+            storeInventory.Object,
             NullLogger<NavigationController>.Instance)
         {
             ControllerContext = ControllerContext(Principal()),

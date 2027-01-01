@@ -8,21 +8,19 @@ import { Link } from 'react-router-dom'
 import { MeasuredTable } from '../../../components/MeasuredTable'
 import ProductListImage from '../../../components/ProductListImage'
 import { useIsMobile } from '../../../hooks/useIsMobile'
-import { useKeyedRequest } from '../../../hooks/useKeyedRequest'
-import { getReceiptDetail, receiveReceipt } from '../../../services/storeInventoryService'
 import { useAuthStore } from '../../../store/auth'
-import type { ReceiptDetail, ReceiptDocument, ReceiptDocumentType } from '../../../types/storeInventory'
+import type { ReceiptDetail, ReceiptDocument, ReceiptLineChild } from '../../../types/storeInventory'
 import { formatSydneyIsoDate } from '../../../utils/sydneyDate'
 import { methodLabel, momentLabel, supplierLabel } from './labels'
 import {
   barcodeTail,
-  buildReceiveLines,
   buildReceiveRows,
-  createReceiveDraft,
   formatDay,
   formatQuantity,
+  isSetLine,
   receivedSets,
   round2,
+  shortfallOf,
   slotsOf,
   summarizeReceive,
   type ReceiveDraft,
@@ -31,11 +29,9 @@ import {
 import { LoadErrorAlert, ReceiptStatusTag } from './parts'
 import { EmptyCell } from './StockMarks'
 import { useStoreInventoryErrorText, useStoreInventoryText, type Tr } from './text'
+import { useReceiveDraft, type ReceiptTarget } from './useReceiveDraft'
 
-export interface ReceiptTarget {
-  documentType: ReceiptDocumentType
-  documentGuid: string
-}
+export type { ReceiptTarget }
 
 /**
  * 一张单据的入库明细：还能入库的，实收默认填好单据上的数，少收多收改了再确认；已经入库的只能看。
@@ -45,7 +41,7 @@ export default function ReceiptDrawer({ target, onClose, onChanged }: {
   /** 为空 = 关着 */
   target: ReceiptTarget | null
   onClose: () => void
-  /** 入库成功之后 */
+  /** 入库成功，或者发现单据在别处变过：外面的列表要跟着换成新的 */
   onChanged: () => void
 }) {
   const tr = useStoreInventoryText()
@@ -53,27 +49,9 @@ export default function ReceiptDrawer({ target, onClose, onChanged }: {
   const isMobile = useIsMobile()
   const { active } = useKeepAliveContext()
   const [saving, setSaving] = useState(false)
-  // 每打开一次算一次：上次打开之后，单据可能改过、也可能别人已经入过库，要重新取。关上之后留着，收起的动画里内容不会先空掉。
-  const [opened, setOpened] = useState<{ target: ReceiptTarget; times: number } | null>(null)
-  if (target && target !== opened?.target) setOpened({ target, times: (opened?.times ?? 0) + 1 })
-
-  const key = opened ? JSON.stringify([opened.target.documentType, opened.target.documentGuid, opened.times]) : null
-  const request = useKeyedRequest(
-    key,
-    async (signal) => ({ key, detail: await getReceiptDetail(opened!.target.documentType, opened!.target.documentGuid, signal) }),
-    true,
-  )
-  // 换了一张单，新的取到之前不显示上一张的。
-  const detail = request.data?.key === key ? request.data?.detail ?? null : null
-  const error = request.error ? errorText(request.error) : null
-
-  // 填的数跟着取到的这份明细走：重新取过就从单据上的数重新开始。
-  const initialDraft = useMemo(() => (detail ? createReceiveDraft(detail) : {}), [detail])
-  const [edited, setEdited] = useState<{ detail: ReceiptDetail; draft: ReceiveDraft } | null>(null)
-  const draft = detail && edited?.detail === detail ? edited.draft : initialDraft
-  const fill = (patch: ReceiveDraft) => {
-    if (detail) setEdited({ detail, draft: { ...draft, ...patch } })
-  }
+  const form = useReceiveDraft(target, onChanged)
+  const { detail, draft } = form
+  const error = form.error ? errorText(form.error) : null
 
   const summary = useMemo(() => (detail ? summarizeReceive(detail, draft) : null), [detail, draft])
   const editable = Boolean(detail?.document.canReceive && summary && summary.lineCount > 0)
@@ -82,10 +60,9 @@ export default function ReceiptDrawer({ target, onClose, onChanged }: {
 
   const submit = async () => {
     if (!detail) return
-    const { documentType, documentGuid } = detail.document
     setSaving(true)
     try {
-      const outcome = await receiveReceipt(documentType, documentGuid, buildReceiveLines(detail, draft))
+      const outcome = await form.submit(detail)
       message.success(outcome.lineCount > 0
         ? tr('receive.done', { count: outcome.lineCount, quantity: formatQuantity(outcome.quantity) })
         : tr('receive.marked'))
@@ -120,20 +97,21 @@ export default function ReceiptDrawer({ target, onClose, onChanged }: {
             <small>
               {[
                 summary.blankCount > 0 ? tr('receive.blank', { total: summary.blankCount }) : null,
-                summary.difference < 0 ? tr('receive.less', { quantity: formatQuantity(-summary.difference) }) : null,
-                summary.difference > 0 ? tr('receive.more', { quantity: formatQuantity(summary.difference) }) : null,
+                summary.short > 0 ? tr('receive.less', { quantity: formatQuantity(summary.short) }) : null,
+                summary.over > 0 ? tr('receive.more', { quantity: formatQuantity(summary.over) }) : null,
                 summary.unmatchedCount > 0 ? tr('receive.unmatchedLines', { count: summary.unmatchedCount }) : null,
+                summary.hasSets ? tr('receive.setPieces') : null,
               ].filter(Boolean).join(' · ')}
             </small>
           </span>
           <Button disabled={saving} onClick={onClose}>{tr('actions.cancel')}</Button>
-          <Button type="primary" loading={saving} disabled={summary.blankCount > 0} onClick={submit}>
+          <Button type="primary" loading={saving} disabled={summary.blankCount > 0 || form.loading} onClick={submit}>
             {nothingLeft ? tr('receive.markReceived') : tr('receive.confirm')}
           </Button>
         </div>
       ) : null}
     >
-      {error ? <LoadErrorAlert message={error} tr={tr} onRetry={request.reload} /> : null}
+      {error ? <LoadErrorAlert message={error} tr={tr} onRetry={form.reload} /> : null}
       {!detail && !error ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
       {detail ? (
         <div className="store-inventory-stack">
@@ -141,10 +119,8 @@ export default function ReceiptDrawer({ target, onClose, onChanged }: {
           {summary && summary.unmatchedCount > 0 ? (
             <Alert type="warning" showIcon message={tr('receive.unmatchedHint', { count: summary.unmatchedCount })} />
           ) : null}
-          {editable && detail.lines.some((line) => line.state === 'ready' && line.children.length > 1)
-            ? <p className="store-inventory-hint">{tr('receive.setHint')}</p>
-            : null}
-          <ReceiptLines detail={detail} draft={draft} editable={editable} disabled={saving} compact={isMobile} tr={tr} onFill={fill} />
+          {editable && summary?.hasSets ? <p className="store-inventory-hint">{tr('receive.setHint')}</p> : null}
+          <ReceiptLines detail={detail} draft={draft} editable={editable} disabled={saving} compact={isMobile} tr={tr} onFill={form.fill} />
         </div>
       ) : null}
     </Drawer>
@@ -194,6 +170,10 @@ function ReceiptFacts({ document, tr }: { document: ReceiptDocument; tr: Tr }) {
 
 const QUANTITY_LIMIT = 1_000_000
 
+function childName(child: ReceiptLineChild): string {
+  return child.itemNumber || child.barcode || ''
+}
+
 function QuantityInput({ value, expected, disabled, label, placeholder, onChange }: {
   value: number | null
   expected: number
@@ -241,21 +221,21 @@ function ReceiptLines({ detail, draft, editable, disabled, compact, tr, onFill }
       if (line.state === 'ignored') return <span className="store-inventory-sub">{tr('receive.ignored')}</span>
       return received !== 0 ? formatQuantity(received) : <EmptyCell />
     }
-    const isSet = !child && line.children.length > 0
+    const isSet = !child && isSetLine(line)
     // 套装那一行写几套，改它就是所有子项一起改；各子项填得不一样时空着。
     const expected = isSet ? slots[0].remaining : child?.remainingQuantity ?? line.remainingQuantity
     const value = isSet ? receivedSets(line, draft) : draft[key] ?? null
-    const difference = isSet || value === null ? 0 : round2(value - expected)
+    const difference = isSet ? 0 : shortfallOf(expected, value)
     return (
       <span className="store-inventory-receive">
         {difference < 0 ? <small className="store-inventory-low">{tr('receive.fewer', { quantity: formatQuantity(-difference) })}</small> : null}
         {difference > 0 ? <small>{tr('receive.extra', { quantity: formatQuantity(difference) })}</small> : null}
-        {isSet ? <small>{tr('receive.sets')}</small> : null}
+        {isSet ? <small>{tr('receive.sets', { count: value ?? 0 })}</small> : null}
         <QuantityInput
           value={value}
           expected={expected}
           disabled={disabled}
-          label={tr('receive.inputLabel', { name: child?.itemNumber ?? line.itemNumber ?? line.productName ?? '' })}
+          label={tr('receive.inputLabel', { name: child?.itemNumber || child?.barcode || line.itemNumber || line.productName || '' })}
           placeholder={isSet ? tr('receive.uneven') : undefined}
           onChange={(next) => onFill(Object.fromEntries((isSet ? slots.map((slot) => slot.key) : [key]).map((slotKey) => [slotKey, next])))}
         />
@@ -268,10 +248,10 @@ function ReceiptLines({ detail, draft, editable, disabled, compact, tr, onFill }
       title: tr('stocks.columns.product'),
       key: 'product',
       width: widths.product,
-      render: (_, { line, child }) => (child ? (
+      render: (_, { line, child, isNested }) => (child && isNested ? (
         <span className="store-inventory-child">
           <span className="store-inventory-child-arrow" aria-hidden="true">↳</span>
-          {child.itemNumber || child.barcode}
+          {childName(child)}
           {barcodeTail(child.barcode) ? <small>{tr('stocks.barcodeTail', { digits: barcodeTail(child.barcode)! })}</small> : null}
         </span>
       ) : (
@@ -285,8 +265,10 @@ function ReceiptLines({ detail, draft, editable, disabled, compact, tr, onFill }
             <span className="store-inventory-name" title={line.productName}>{line.productName || line.itemNumber || line.barcode}</span>
             <span className="store-inventory-sub">
               {[
-                line.itemNumber || line.barcode,
-                line.children.length > 1 ? tr('stocks.setChildren', { total: line.children.length }) : null,
+                child && childName(child) === line.itemNumber ? null : line.itemNumber || line.barcode,
+                // 单据上写的就是某一个子项的码：标题是整个商品的名字，要写清楚进的是哪个子项。
+                child ? tr('tickets.child', { itemNumber: childName(child) }) : null,
+                isSetLine(line) ? tr('stocks.setChildren', { total: line.children.length }) : null,
               ].filter(Boolean).join(' · ')}
             </span>
           </span>
@@ -300,7 +282,7 @@ function ReceiptLines({ detail, draft, editable, disabled, compact, tr, onFill }
       align: 'right',
       render: (_, { line, child }) => (child
         ? formatQuantity(child.documentQuantity)
-        : line.children.length > 0
+        : isSetLine(line)
           ? tr('receive.setQuantity', { count: line.documentQuantity, quantity: formatQuantity(line.documentQuantity) })
           : formatQuantity(line.documentQuantity)),
     },
@@ -325,8 +307,8 @@ function ReceiptLines({ detail, draft, editable, disabled, compact, tr, onFill }
       virtual
       scroll={{ x: widths.product + widths.document + widths.received, y: height }}
       pagination={false}
-      rowClassName={({ line, child }) =>
-        [child && 'store-inventory-row-child', (line.state === 'unmatched' || line.state === 'ignored') && 'store-inventory-row-undone']
+      rowClassName={({ line, isNested }) =>
+        [isNested && 'store-inventory-row-child', (line.state === 'unmatched' || line.state === 'ignored') && 'store-inventory-row-undone']
           .filter(Boolean).join(' ')}
     />
   )

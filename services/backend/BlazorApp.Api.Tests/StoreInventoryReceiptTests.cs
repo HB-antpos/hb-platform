@@ -17,7 +17,7 @@ public sealed class StoreInventoryReceiptTests : IDisposable
     private static DateTime Day(int month, int day) => new(month >= 7 ? 2026 : 2027, month, day);
 
     private Task<StoreInventoryResult<ReceiptOutcomeDto>> ReceiveAsync(string type, string guid, params ReceiveLineRequest[] lines) =>
-        _data.Receipts.ReceiveAsync(Operator(), type, guid, new ReceiveRequest { Lines = [.. lines] });
+        _data.ReceiveAsync(type, guid, lines);
 
     private Task<StoreInventoryResult<ReceiptOutcomeDto>> UndoAsync(string type, string guid, string reason = "wrong-quantity") =>
         _data.Receipts.UndoAsync(Operator(), type, guid, new UndoReceiptRequest { Reason = reason });
@@ -229,6 +229,91 @@ public sealed class StoreInventoryReceiptTests : IDisposable
         Assert.Null(_data.Invoice(invoice).InboundDate);
     }
 
+    // ---- 核对之后单据变了 ----
+
+    [Theory]
+    [InlineData("改了数量")]
+    [InlineData("换了商品")]
+    [InlineData("加了一行")]
+    [InlineData("删了一行")]
+    [InlineData("没匹配的行匹配好了")]
+    [InlineData("套装多了一个子项")]
+    public async Task 核对之后进货单变了_一行都不入_再核对一遍才能入(string change)
+    {
+        _data.Enable(Day(12, 20), isNewStore: true);
+        _data.AddProduct("P1");
+        _data.AddProduct("P2");
+        _data.AddProduct("SET", productType: 1);
+        _data.AddSetChildren("SET", 1, "c1", "c2");
+        var invoice = _data.AddInvoice(Day(12, 30), [("P1", 10m), ("SET", 6m), (null, 3m)]);
+        var review = await _data.ReviewAsync("invoice", invoice);
+
+        switch (change)
+        {
+            case "改了数量": EditLine("P1", line => line.Quantity = 12m); break;
+            case "换了商品": EditLine("P1", line => line.ProductCode = "P2"); break;
+            case "加了一行": _data.AddInvoiceLine(invoice, "P2", 4m); break;
+            case "删了一行": EditLine("P1", line => line.IsDeleted = true); break;
+            case "没匹配的行匹配好了": EditLine(null, line => line.ProductCode = "P2"); break;
+            case "套装多了一个子项": _data.AddSetChildren("SET", 1, "c3"); break;
+        }
+
+        var result = await _data.Receipts.ReceiveAsync(Operator(), "invoice", invoice, review);
+        Assert.Equal((409, StoreInventoryErrorCodes.DocumentChanged), (result.StatusCode, result.ErrorCode));
+        Assert.Empty(_data.Movements(invoice));
+        Assert.Equal(InboundStatuses.NotReceived, _data.Invoice(invoice).InboundStatus);
+
+        Success(await ReceiveAsync("invoice", invoice));
+
+        void EditLine(string? productCode, Action<StoreLocalSupplierInvoiceDetails> edit)
+        {
+            var line = _data.InvoiceLines(invoice).Single(line => line.ProductCode == productCode);
+            edit(line);
+            _data.Db.Updateable(line).ExecuteCommand();
+        }
+    }
+
+    [Fact]
+    public async Task 核对的时候同事签收了一箱_不会把签收过的再加一遍()
+    {
+        _data.Enable(Day(12, 20), isNewStore: true);
+        _data.AddProduct("P1");
+        _data.AddProduct("P2");
+        var order = _data.AddOrder(Day(12, 30), [("P1", 10m, 10m), ("P2", 5m, 5m)]);
+        var carton = _data.AddCartonInTransit(order, [("P1", 6)]);
+        _data.AddCartonInTransit(order, [("P1", 4), ("P2", 5)]);
+        var line = _data.Db.Queryable<WareHouseOrderDetails>().First(row => row.OrderGUID == order && row.ProductCode == "P1").DetailGUID;
+        // 页面上 P1 是 10 件，数出来 9 件；还没点，同事扫了第一箱，已经自动加了 6 件。
+        var review = await _data.ReviewAsync("order", order, new ReceiveLineRequest { LineGuid = line, Quantity = 9m });
+        await SignAsync(carton, Today.AddHours(14));
+        await _data.Receipts.ReceiveSignedAsync([order], "u-tom", "Tom");
+
+        var result = await _data.Receipts.ReceiveAsync(Operator(), "order", order, review);
+
+        Assert.Equal(StoreInventoryErrorCodes.DocumentChanged, result.ErrorCode);
+        Assert.Equal(6m, _data.Stock("P1")!.Quantity);
+        // 再打开时 P1 只剩 4 件要入，数出来 3 件。
+        Success(await ReceiveAsync("order", order, new ReceiveLineRequest { LineGuid = line, Quantity = 3m }));
+        Assert.Equal((9m, 5m), (_data.Stock("P1")!.Quantity, _data.Stock("P2")!.Quantity));
+    }
+
+    [Fact]
+    public async Task 核对之后只改了价和备注_照常能入_没带版本的不能入()
+    {
+        _data.Enable(Day(12, 20), isNewStore: true);
+        _data.AddProduct("P1");
+        var invoice = _data.AddInvoice(Day(12, 30), [("P1", 10m)]);
+        var review = await _data.ReviewAsync("invoice", invoice);
+        _data.Db.Updateable<StoreLocalSupplierInvoiceDetails>()
+            .SetColumns(line => line.PurchasePrice == 3m).Where(line => line.InvoiceGUID == invoice).ExecuteCommand();
+        _data.Db.Updateable<StoreLocalSupplierInvoice>()
+            .SetColumns(row => row.Remarks == "已核价").Where(row => row.InvoiceGUID == invoice).ExecuteCommand();
+
+        var unseen = await _data.Receipts.ReceiveAsync(Operator(), "invoice", invoice, new ReceiveRequest());
+        Assert.Equal(StoreInventoryErrorCodes.DocumentChanged, unseen.ErrorCode);
+        Assert.Equal(10m, Success(await _data.Receipts.ReceiveAsync(Operator(), "invoice", invoice, review)).Quantity);
+    }
+
     [Fact]
     public async Task 进货单先填了入库日期_从那天起算_入库和撤销都保留这个日期()
     {
@@ -299,7 +384,7 @@ public sealed class StoreInventoryReceiptTests : IDisposable
         Assert.Equal((409, StoreInventoryErrorCodes.OrderNotCompleted), Code(await ReceiveAsync("order", draft)));
         Assert.Equal((400, StoreInventoryErrorCodes.InvalidRequest), Code(await ReceiveAsync("transfer", invoice)));
         Assert.Equal((403, StoreInventoryErrorCodes.NotAllowed), Code(
-            await _data.Receipts.ReceiveAsync(Operator(canReceive: false), "invoice", invoice, new ReceiveRequest())));
+            await _data.Receipts.ReceiveAsync(Operator(canReceive: false), "invoice", invoice, await _data.ReviewAsync("invoice", invoice))));
         Assert.Equal((409, StoreInventoryErrorCodes.DocumentNotReceived), Code(await UndoAsync("invoice", invoice)));
         Assert.Equal((400, StoreInventoryErrorCodes.InvalidRequest), Code(await UndoAsync("invoice", invoice, "because")));
         // 这个原因是系统替人撤的时候写的，人不能选。

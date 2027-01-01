@@ -1143,7 +1143,8 @@ public class NavigationServiceTests
         var menu = _service.BuildAppMenu(user);
 
         // 管理员可见完整 App 菜单；商品查询与同权限的商品进销查询都必须保留。
-        Assert.Equal(56, menu.Count); // +1 收银屏消息（pos-messages） +1 群聊（chat） +1 邮件（mail）
+        Assert.Equal(57, menu.Count); // +1 群聊（chat） +1 邮件（mail） +1 库存管理（store-inventory）
+        Assert.Contains(menu, item => item.RouteName == "store-inventory");
         Assert.Contains(menu, item => item.RouteName == "chat");
         Assert.Contains(menu, item => item.RouteName == "supplier-assistant");
         Assert.Contains(menu, item => item.RouteName == "device-agent");
@@ -2543,6 +2544,33 @@ public class NavigationServiceTests
         var menu = _service.BuildDeviceAppMenu("Mobile");
 
         Assert.DoesNotContain(menu, item => item.RouteName == "device-management");
+    }
+
+    [Fact]
+    public void BuildAppMenu_库存管理凭库存权限可见_排在进货单后面()
+    {
+        var viewer = _service.BuildAppMenu(CreateUser(
+            new Claim("permission", Permissions.Inventory.View),
+            new Claim("permission", Permissions.LocalPurchase.View)));
+        var manager = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.Inventory.Manage)));
+        var none = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.LocalPurchase.View)));
+
+        var item = Assert.Single(viewer, item => item.RouteName == "store-inventory");
+        Assert.Equal("tabs.storeInventory", item.TitleKey);
+        Assert.Equal(Permissions.Inventory.View, item.Permission);
+        Assert.Null(item.Temporary);
+        var routeNames = viewer.Select(entry => entry.RouteName).ToList();
+        Assert.Equal(routeNames.IndexOf("local-supplier-invoices") + 1, routeNames.IndexOf("store-inventory"));
+        Assert.Contains(manager, item => item.RouteName == "store-inventory");
+        Assert.DoesNotContain(none, item => item.RouteName == "store-inventory");
+    }
+
+    [Theory]
+    [InlineData("Mobile")]
+    [InlineData("WarehousePDA")]
+    public void BuildDeviceAppMenu_设备模式不显示库存管理(string deviceType)
+    {
+        Assert.DoesNotContain(_service.BuildDeviceAppMenu(deviceType), item => item.RouteName == "store-inventory");
     }
 
     [Fact]

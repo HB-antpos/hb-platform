@@ -44,6 +44,7 @@ import { SearchPanel } from "@/components/product-maintenance/SearchPanel";
 import { SetCodeCompactSection } from "@/components/product-maintenance/SetCodeCompactSection";
 import { buildPriceUpdatesRoute } from "@/modules/price-updates/navigation";
 import { ProductPriceTaskCard } from "@/modules/product-price-task/ProductPriceTaskCard";
+import { ProductStockCard } from "@/modules/store-inventory/product-stock-card";
 import { useProductPriceTask } from "@/modules/product-price-task/use-product-price-task";
 import { StickyActionBar } from "@/components/product-maintenance/StickyActionBar";
 import { StoreClearancePriceCard } from "@/components/product-maintenance/StoreClearancePriceCard";
@@ -5406,6 +5407,15 @@ function ProductQueryContent() {
                 onTogglePrintMain={handleTogglePrintMain}
               />
             ) : null}
+
+            {/* 分店启用了库存、这个商品有库存数据才显示。 */}
+            <ProductStockCard
+              key={`stock:${selectedStoreCode ?? ""}:${detail.productCode}`}
+              storeCode={selectedStoreCode ?? null}
+              productCode={detail.productCode}
+              focusSetCodeId={scannedCodeFocus?.codeId ?? null}
+              enabled={!offlineMode && !isDeviceMode}
+            />
 
             <ProductPriceTaskCard
               key={`${selectedStoreCode ?? ""}:${detail.productCode}`}

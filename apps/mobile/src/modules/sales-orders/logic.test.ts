@@ -10,6 +10,7 @@ import {
   formatLocalDate,
   formatSalesOrderGuidTail,
   hasMoreSalesOrderPages,
+  isMatchedSalesOrderLine,
   matchSalesOrderRangePreset,
   resolveSalesOrderRefundTone,
   mergeSalesOrderPages,
@@ -19,7 +20,7 @@ import {
   toggleSortDirection,
   validateSalesOrderRange,
 } from "./logic";
-import type { SalesOrderListItem } from "./types";
+import type { SalesOrderLine, SalesOrderListItem } from "./types";
 
 assert.equal(SALES_ORDER_MAX_RANGE_DAYS, 30, "区间上限必须与后端 PosmSalesOrderMobileRules 一致");
 assert.equal(SALES_ORDER_PAGE_SIZE, 20, "每页 20 条");
@@ -185,11 +186,15 @@ assert.equal(canViewSalesOrders(true, () => true, true), false);
 assert.equal(canViewSalesOrders(false, () => true, false), false);
 
 // 详情明细统计：同一货号多行只算一个 SKU，件数求和
-const line = (productCode: string | null, quantity: number | null) => ({
+const line = (productCode: string | null, quantity: number | null): SalesOrderLine => ({
   productCode,
   itemNumber: null,
   productName: null,
   productImage: null,
+  barcode: null,
+  setSaleKind: null,
+  setItemNumber: null,
+  setChildCount: null,
   quantity,
   unitPrice: null,
   discountAmount: null,
@@ -200,5 +205,17 @@ assert.deepEqual(
   { skuCount: 3, itemCount: 7 },
 );
 assert.deepEqual(summarizeSalesOrderLines([]), { skuCount: 0, itemCount: 0 });
+
+// 关键词命中：按商品搜到的整个商品都算；按套装子项搜到的，只认卖了那个子项的行
+const matchedProduct = (setItemNumber: string | null) => [
+  { productCode: "SET1", itemNumber: "KI093120", setItemNumber, productName: null, barcode: null, quantity: 1 },
+];
+const soldChild = (setItemNumber: string): SalesOrderLine => ({ ...line("SET1", 1), setSaleKind: 1, setItemNumber });
+assert.equal(isMatchedSalesOrderLine(soldChild("KI093120-01"), matchedProduct(null)), true);
+assert.equal(isMatchedSalesOrderLine(soldChild("KI093120-01"), matchedProduct("KI093120-01")), true);
+assert.equal(isMatchedSalesOrderLine(soldChild("KI093120-02"), matchedProduct("KI093120-01")), false, "同一套装的另一个子项不算");
+assert.equal(isMatchedSalesOrderLine(line("SET1", 1), matchedProduct("KI093120-01")), false, "整套卖的、没记过的也不算");
+assert.equal(isMatchedSalesOrderLine(line("HB1", 1), matchedProduct(null)), false);
+assert.equal(isMatchedSalesOrderLine(line(null, 1), matchedProduct(null)), false);
 
 console.log("sales-orders logic tests passed");

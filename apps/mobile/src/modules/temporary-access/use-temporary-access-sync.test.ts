@@ -122,6 +122,31 @@ async function run() {
   emitApiForbidden();
   assert.deepEqual(refreshes, []);
 
+  // ───────────── 库存管理：打卡就出现，账号数据里没有授权记录，只看菜单 ─────────────
+  const intervals: (number | undefined)[] = [];
+  const realSetInterval = globalThis.setInterval;
+  globalThis.setInterval = ((handler: () => void, ms?: number) => {
+    intervals.push(ms);
+    return realSetInterval(handler, ms);
+  }) as typeof setInterval;
+  auth = staff([]);
+  await restart({ pathname: "/store-inventory/receipt", menuItems: menu("attendance", "store-inventory*") });
+  assert.deepEqual(refreshes, [], "本来就没有授权记录，不用补拉账号");
+  assert.deepEqual(intervals, [5 * 60_000], "闭店只能靠定时核对发现");
+  emitApiForbidden();
+  assert.deepEqual(refreshes.splice(0), [10_000], "闭店后接口先报 403，随即核对");
+  await update({ menuItems: menu("attendance") });
+  assert.deepEqual(exits, ["/(shell)/workbench"]);
+  assert.deepEqual(alerts, ["lost.title(workbench:routes.storeInventory)|lost.reasons.offShift"]);
+  // 同时有店长授的功能：那一个照旧要补拉账号。
+  await restart({ menuItems: menu("packing*", "store-inventory*") });
+  assert.deepEqual(refreshes.splice(0), [60_000]);
+  // 菜单里没有临时页面的，不定时核对。
+  intervals.length = 0;
+  await restart({ menuItems: menu("attendance") });
+  assert.deepEqual([refreshes, intervals], [[], []]);
+  globalThis.setInterval = realSetInterval;
+
   await act(async () => root.unmount());
   emitApiForbidden();
   assert.deepEqual(refreshes, [], "卸载后退订");

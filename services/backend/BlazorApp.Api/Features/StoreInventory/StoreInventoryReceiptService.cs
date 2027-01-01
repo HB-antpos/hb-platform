@@ -75,7 +75,7 @@ internal sealed class StoreInventoryReceiptService(
             return StoreInventoryResult<ReceiptOutcomeDto>.Fail(error!);
         }
         var actor = new ReceiptActor(op.UserGuid, op.Name, StoreStockReceiveMethods.Manual);
-        return await RunLockedAsync(document, locked => ReceiveLockedAsync(locked, actor, request.Lines));
+        return await RunLockedAsync(document, locked => ReceiveLockedAsync(locked, actor, request));
     }
 
     public async Task<StoreInventoryResult<ReceiptOutcomeDto>> UndoAsync(
@@ -178,7 +178,7 @@ internal sealed class StoreInventoryReceiptService(
     }
 
     private async Task<StoreInventoryResult<ReceiptOutcomeDto>> ReceiveLockedAsync(
-        LockedDocument locked, ReceiptActor actor, IReadOnlyCollection<ReceiveLineRequest>? requested)
+        LockedDocument locked, ReceiptActor actor, ReceiveRequest? request)
     {
         var (document, setting, active, utcNow, zone) = locked;
         var localNow = locked.LocalNow;
@@ -202,6 +202,13 @@ internal sealed class StoreInventoryReceiptService(
         var products = await _reader.LoadProductsAsync(lines.Select(line => line.ProductCode));
         var plans = StoreInventoryReceiptPlanner.Expand(document.MovementType, lines, products, active);
         var unmatched = plans.Count(plan => plan.State == ReceiptLineState.Unmatched && !plan.IsClosed);
+        // 人是对着页面上的数点的：单据已经不是那一版了，就一行都不入。自动入库没有人核对，直接按现在的单据。
+        if (!actor.IsAutomatic && request?.Version != StoreInventoryReceiptPlanner.VersionOf(plans))
+        {
+            return Fail(
+                409, StoreInventoryErrorCodes.DocumentChanged,
+                "核对之后这张单有变化（改了单、签收了箱，或有人先入了一部分），请再核对一遍");
+        }
 
         IReadOnlyList<ReceiptDraft> drafts;
         var allArrived = true;
@@ -220,7 +227,7 @@ internal sealed class StoreInventoryReceiptService(
         }
         else
         {
-            (drafts, var error) = StoreInventoryReceiptPlanner.PlanAll(plans, requested);
+            (drafts, var error) = StoreInventoryReceiptPlanner.PlanAll(plans, request?.Lines);
             if (error != null)
             {
                 return Fail(400, StoreInventoryErrorCodes.InvalidRequest, error);

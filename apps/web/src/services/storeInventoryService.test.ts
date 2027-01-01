@@ -126,15 +126,15 @@ try {
   assert.deepEqual((await getReceiptDetail('invoice', 'd1')).lines[0].children, [])
   assert.equal(last().path, 'receipts/invoice/d1')
   ok({ status: 'received' })
-  await receiveReceipt('invoice', 'd1', [{ lineGuid: 'l1', quantity: 18 }])
-  assert.deepEqual([last().method, last().path, last().body], ['POST', 'receipts/invoice/d1/receive', { lines: [{ lineGuid: 'l1', quantity: 18 }] }])
+  await receiveReceipt('invoice', 'd1', 'v1', [{ lineGuid: 'l1', quantity: 18 }])
+  assert.deepEqual([last().method, last().path, last().body], ['POST', 'receipts/invoice/d1/receive', { version: 'v1', lines: [{ lineGuid: 'l1', quantity: 18 }] }])
   await undoReceipt('order', 'd2', 'goods-returned', '整箱退回')
   assert.deepEqual([last().path, last().body], ['receipts/order/d2/undo', { reason: 'goods-returned', note: '整箱退回' }])
 
   // ---- 失败 ----
   status = 409
   respond = () => ({ success: false, errorCode: 'DOCUMENT_ALREADY_RECEIVED', message: '这张单已经入过库了' })
-  await assert.rejects(receiveReceipt('invoice', 'd1', []), (error: unknown) => {
+  await assert.rejects(receiveReceipt('invoice', 'd1', 'v1', []), (error: unknown) => {
     assert.ok(error instanceof RequestError)
     assert.equal((error.payload as { errorCode: string }).errorCode, 'DOCUMENT_ALREADY_RECEIVED', '错误码要留给页面换成对应的文字')
     return true

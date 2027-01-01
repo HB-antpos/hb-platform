@@ -41,7 +41,7 @@ public sealed class StoreInventoryReceiptQueryTests : IDisposable
     public async Task 列表_筛选和分页()
     {
         var docs = Seed();
-        await _data.Receipts.ReceiveAsync(Operator(), "order", docs.Order, new ReceiveRequest());
+        await _data.ReceiveAsync("order", docs.Order);
 
         async Task<IEnumerable<string>> GuidsAsync(ReceiptListQuery query) => (await ListAsync(query)).Items.Select(item => item.DocumentGuid);
 
@@ -62,6 +62,33 @@ public sealed class StoreInventoryReceiptQueryTests : IDisposable
     }
 
     [Fact]
+    public async Task 列表_还没入完的_今天入的_和汇总同一个口径()
+    {
+        var docs = Seed();
+        _data.AddProduct("P9");
+        var mistaken = _data.AddInvoice(Day(12, 29), [("P9", 5m)]);
+        // 订单全入、进货单有 1 行没匹配（部分入库）、另一张入了又撤销。
+        await _data.ReceiveAsync("order", docs.Order);
+        await _data.ReceiveAsync("invoice", docs.Invoice);
+        await _data.ReceiveAsync("invoice", mistaken);
+        await _data.Receipts.UndoAsync(Operator(), "invoice", mistaken, new UndoReceiptRequest { Reason = "wrong-document" });
+
+        async Task<IEnumerable<string>> GuidsAsync(ReceiptListQuery query) => (await ListAsync(query)).Items.Select(item => item.DocumentGuid);
+
+        Assert.Equal([mistaken, docs.Invoice, docs.Legacy], await GuidsAsync(new() { Status = "open" }));
+        Assert.Equal([docs.Order, docs.Invoice], await GuidsAsync(new() { ReceivedToday = true }));
+        Assert.Equal([docs.Invoice], await GuidsAsync(new() { ReceivedToday = true, Status = "open" }));
+        var summary = (await Service.GetSummaryAsync(Operator(), StoreCode)).Data!;
+        Assert.Equal(2, summary.ReceivedTodayInvoiceCount + summary.ReceivedTodayOrderCount);
+        Assert.Equal(3, summary.PendingInvoiceCount + summary.PendingOrderCount + summary.PartialCount);
+
+        // 到了悉尼第二天，「今天入的」就空了；还没入完的不变。
+        _data.Clock.Now = new DateTimeOffset(2027, 1, 1, 13, 0, 0, TimeSpan.Zero);
+        Assert.Empty(await GuidsAsync(new() { ReceivedToday = true }));
+        Assert.Equal(3, (await ListAsync(new() { Status = "open" })).Total);
+    }
+
+    [Fact]
     public async Task 列表_入库后写明谁几点入的_撤销后写明为什么_重新入库就不再提()
     {
         var docs = Seed();
@@ -70,7 +97,7 @@ public sealed class StoreInventoryReceiptQueryTests : IDisposable
             Assert.Single((await Service.GetDocumentsAsync(
                 Operator(canReceive: canReceive), new() { StoreCode = StoreCode, DocumentType = "invoice" })).Data!.Items);
 
-        await _data.Receipts.ReceiveAsync(Operator(), "invoice", docs.Invoice, new ReceiveRequest());
+        await _data.ReceiveAsync("invoice", docs.Invoice);
         var received = await InvoiceAsync();
         // 1 行没匹配到商品，所以是部分入库；还能再点，也能撤销。
         Assert.Equal(("partial", 1, 24m, 1), (received.Status, received.ReceivedLineCount, received.ReceivedQuantity, received.UnmatchedCount));
@@ -86,7 +113,7 @@ public sealed class StoreInventoryReceiptQueryTests : IDisposable
         Assert.Equal((Today.AddHours(14).AddMinutes(40), "wrong-quantity"), (undone.UndoneAt!.Value, undone.UndoReason));
         Assert.Equal((null, null, true, false), (undone.ReceivedAt, undone.OperatorName, undone.CanReceive, undone.CanUndo));
 
-        await _data.Receipts.ReceiveAsync(Operator(), "invoice", docs.Invoice, new ReceiveRequest());
+        await _data.ReceiveAsync("invoice", docs.Invoice);
         Assert.Null((await InvoiceAsync()).UndoneAt);
     }
 
@@ -110,7 +137,7 @@ public sealed class StoreInventoryReceiptQueryTests : IDisposable
     public async Task 列表_启用日后来往后改了_入过库的单据还在()
     {
         var docs = Seed();
-        await _data.Receipts.ReceiveAsync(Operator(), "invoice", docs.Invoice, new ReceiveRequest());
+        await _data.ReceiveAsync("invoice", docs.Invoice);
 
         _data.Db.Updateable<StoreStockSetting>().SetColumns(row => row.EnabledDate == Today).Where(row => row.StoreCode == StoreCode).ExecuteCommand();
 
@@ -125,9 +152,9 @@ public sealed class StoreInventoryReceiptQueryTests : IDisposable
         var docs = Seed();
         _data.AddProduct("P9");
         var mistaken = _data.AddInvoice(Day(12, 29), [("P9", 5m)]);
-        await _data.Receipts.ReceiveAsync(Operator(), "invoice", docs.Invoice, new ReceiveRequest());
-        await _data.Receipts.ReceiveAsync(Operator(), "order", docs.Order, new ReceiveRequest());
-        await _data.Receipts.ReceiveAsync(Operator(), "invoice", mistaken, new ReceiveRequest());
+        await _data.ReceiveAsync("invoice", docs.Invoice);
+        await _data.ReceiveAsync("order", docs.Order);
+        await _data.ReceiveAsync("invoice", mistaken);
         await _data.Receipts.UndoAsync(Operator(), "invoice", mistaken, new UndoReceiptRequest { Reason = "wrong-document" });
 
         var summary = (await Service.GetSummaryAsync(Operator(), StoreCode)).Data!;
@@ -172,10 +199,8 @@ public sealed class StoreInventoryReceiptQueryTests : IDisposable
         Assert.Equal((null, "没匹配到的行", "unknown", 0m), (unmatched.ProductCode, unmatched.ProductName, unmatched.Barcode, unmatched.RemainingQuantity));
 
         // c1 实收 5、c2 实收 6；入完再看，剩余都是 0。
-        await _data.Receipts.ReceiveAsync(Operator(), "invoice", invoice, new ReceiveRequest
-        {
-            Lines = [new ReceiveLineRequest { LineGuid = setLine, Children = [new ReceiveChildRequest { SetCodeId = children[0], Quantity = 5m }] }],
-        });
+        await _data.ReceiveAsync("invoice", invoice,
+            new ReceiveLineRequest { LineGuid = setLine, Children = [new ReceiveChildRequest { SetCodeId = children[0], Quantity = 5m }] });
         detail = (await Service.GetDetailAsync(Operator(), "invoice", invoice)).Data!;
         Assert.Equal(["unmatched", "received", "received", "received", "ignored", "ignored"], detail.Lines.Select(line => line.State));
         set = detail.Lines.Single(line => line.LineGuid == setLine);
@@ -228,7 +253,7 @@ public sealed class StoreInventoryReceiptQueryTests : IDisposable
         var docs = Seed();
         var otherStore = _data.AddInvoice(Day(12, 28), [("P1", 1m)], storeCode: OtherStoreCode);
         var unfinished = _data.AddOrder(Day(12, 29), [("P1", 5m, null)], flowStatus: 1);
-        await _data.Receipts.ReceiveAsync(Operator(), "invoice", docs.Invoice, new ReceiveRequest());
+        await _data.ReceiveAsync("invoice", docs.Invoice);
         // 两家店都归这个账号管，但 1020 没启用库存。
         var both = new StoreInventoryOperator(
             "u-lily", "Lily", CanManage: false,
