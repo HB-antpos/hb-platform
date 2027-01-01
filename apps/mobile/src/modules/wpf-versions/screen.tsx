@@ -87,6 +87,7 @@ import {
   type WpfDecisionSegment,
   type WpfPolicyMode,
 } from "./logic";
+import { WpfRuleDeleteSheet, WpfRuleEditorSheet } from "./rule-editor";
 import {
   InfoPill,
   RuleTag,
@@ -178,15 +179,13 @@ export interface WpfReleaseViewProps {
   channel: WpfChannel;
   /** 保存中通知父级锁住终端与通道切换，避免写到一半切走。 */
   onBusyChange?: (busy: boolean) => void;
-  /** 策略或版本状态写入后通知父级刷新投放总览缓存。 */
+  /** 策略、规则或版本状态写入后通知父级刷新投放总览缓存。 */
   onChanged?: () => void;
-  /** Web 版本发布中心里 WPF 这一页的地址；推送规则只能在那里改，没有地址时不显示入口。 */
-  webUrl?: string | null;
 }
 
 /**
  * 版本发布中心的「WPF 收银端」视图（原 WPF 版本管理页）：
- * 推送规则（只读）+ 默认策略卡 + 「调整默认策略」弹层（编辑 → 确认两步）+ 已登记版本列表。
+ * 推送规则（可新增、修改、删除）+ 默认策略卡 + 「调整默认策略」弹层（编辑 → 确认两步）+ 已登记版本列表。
  * 读取、保存后回读核验、回滚判断的逻辑沿用原页面。
  */
 export function WpfReleaseView({
@@ -194,7 +193,6 @@ export function WpfReleaseView({
   channel,
   onBusyChange,
   onChanged,
-  webUrl,
 }: WpfReleaseViewProps) {
   const { t, language } = useAppTranslation(["wpfVersions", "common"]);
   const isAdmin = useAuthStore((state) => state.access.isAdmin);
@@ -212,10 +210,17 @@ export function WpfReleaseView({
   const [policyReady, setPolicyReady] = useState(false);
   const [snapshot, setSnapshot] = useState<PolicySnapshot | null>(null);
   const [activeVersions, setActiveVersions] = useState<string[]>([]);
-  // 推送规则（只读）：null 表示还没读到；读失败时保留上一次读到的内容，另外显示错误。
+  // 推送规则：null 表示还没读到；读失败时保留上一次读到的内容，另外显示错误。
   const [ruleList, setRuleList] = useState<WpfUpdateRuleList | null>(null);
   const [rulesError, setRulesError] = useState("");
   const [ruleDetail, setRuleDetail] = useState<WpfUpdateRule | null>(null);
+  // 规则表单：rule 为 null 是新增；key 每次打开都换，保证拿到一份新草稿。
+  const [ruleEditor, setRuleEditor] = useState<{
+    rule: WpfUpdateRule | null;
+    key: number;
+  } | null>(null);
+  const [ruleDeleting, setRuleDeleting] = useState<WpfUpdateRule | null>(null);
+  const [ruleBusy, setRuleBusy] = useState(false);
   const [detail, setDetail] = useState<WpfRelease | null>(null);
   const [qrRelease, setQrRelease] = useState<WpfRelease | null>(null);
   const [menuReleaseId, setMenuReleaseId] = useState("");
@@ -384,6 +389,8 @@ export function WpfReleaseView({
     setRuleList(null);
     setRulesError("");
     setRuleDetail(null);
+    setRuleEditor(null);
+    setRuleDeleting(null);
     setPolicy(EMPTY_POLICY(query.channel));
     void loadPolicySnapshot(query.channel);
   }, [loadPolicySnapshot, query.channel]);
@@ -483,7 +490,7 @@ export function WpfReleaseView({
   const joinSentences = (parts: (string | null | false)[]) =>
     parts.filter(Boolean).join(language.toLowerCase().startsWith("zh") ? "" : " ");
   const policyError = getPolicyValidationError({ ...policy, activeVersions });
-  const mutationBusy = policySaving || Boolean(updatingId);
+  const mutationBusy = policySaving || Boolean(updatingId) || ruleBusy;
   const pages = Math.max(1, Math.ceil(total / query.pageSize));
 
   useEffect(() => {
@@ -557,10 +564,26 @@ export function WpfReleaseView({
     [t],
   );
 
-  const openWeb = useCallback(() => {
-    if (!webUrl) return;
-    void Linking.openURL(webUrl).catch(() => setSnackbar(t("openFailed")));
-  }, [t, webUrl]);
+  /**
+   * 规则保存或删除成功：关弹层、提示，再重读默认策略和规则
+   * （规则一变，每条规则和默认策略的命中统计都跟着变），并让投放总览的缓存失效。
+   */
+  const afterRuleChanged = useCallback(
+    (message: string) => {
+      setRuleEditor(null);
+      setRuleDeleting(null);
+      setSnackbar(message);
+      void loadPolicySnapshot(query.channel);
+      onChanged?.();
+    },
+    [loadPolicySnapshot, onChanged, query.channel],
+  );
+  const reloadRules = useCallback(
+    () => void loadRules(query.channel),
+    [loadRules, query.channel],
+  );
+  const channelLabel =
+    query.channel === "preview" ? t("preview") : t("production");
 
   const copyUrl = useCallback(
     async (url: string | null) => {
@@ -1467,7 +1490,7 @@ export function WpfReleaseView({
           error={rulesError}
           onRetry={() => void loadRules(query.channel)}
           onOpenRule={setRuleDetail}
-          onOpenWeb={webUrl ? openWeb : undefined}
+          onCreate={() => setRuleEditor({ rule: null, key: Date.now() })}
         />
         {policyCard}
         {releaseList}
@@ -1475,20 +1498,44 @@ export function WpfReleaseView({
       <WpfRuleDetailSheet
         rule={ruleDetail}
         rules={rules}
-        channelLabel={
-          query.channel === "preview" ? t("preview") : t("production")
-        }
+        channelLabel={channelLabel}
         onDismiss={() => setRuleDetail(null)}
-        onOpenWeb={
-          webUrl
-            ? () => {
-                // 先关弹层再跳转：打不开时的提示在页面上，弹层开着会把它盖住。
-                setRuleDetail(null);
-                openWeb();
-              }
-            : undefined
-        }
+        // 先关详情再开表单 / 删除确认：同一时间只留一个弹层。
+        onEdit={(rule) => {
+          setRuleDetail(null);
+          setRuleEditor({ rule, key: Date.now() });
+        }}
+        onDelete={(rule) => {
+          setRuleDetail(null);
+          setRuleDeleting(rule);
+        }}
       />
+      {ruleEditor ? (
+        <WpfRuleEditorSheet
+          key={ruleEditor.key}
+          channel={query.channel}
+          channelLabel={channelLabel}
+          rule={ruleEditor.rule}
+          rules={rules}
+          activeVersions={activeVersions}
+          defaultMinimumVersion={summary?.minimumSupportedVersion ?? null}
+          onDismiss={() => setRuleEditor(null)}
+          onSaved={() => afterRuleChanged(t("ruleEditor.saved"))}
+          onRulesStale={reloadRules}
+          onBusyChange={setRuleBusy}
+        />
+      ) : null}
+      {ruleDeleting ? (
+        <WpfRuleDeleteSheet
+          key={ruleDeleting.id}
+          channel={query.channel}
+          rule={ruleDeleting}
+          onDismiss={() => setRuleDeleting(null)}
+          onDeleted={() => afterRuleChanged(t("ruleEditor.deleted"))}
+          onRulesStale={reloadRules}
+          onBusyChange={setRuleBusy}
+        />
+      ) : null}
 
       <BusinessSheet
         visible={policySheetOpen}

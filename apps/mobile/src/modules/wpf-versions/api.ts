@@ -10,8 +10,15 @@ import type {
   WpfStoreOption,
   WpfTargetScope,
   WpfUpdateRule,
+  WpfUpdateRuleImpact,
+  WpfUpdateRuleImpactChange,
+  WpfUpdateRuleImpactItem,
+  WpfUpdateRuleImpactSource,
   WpfUpdateRuleList,
+  WpfUpdateRuleRequest,
+  WpfUpdateRuleScope,
   WpfUpdateRuleStats,
+  WpfUpdateRuleTargetConflict,
 } from "./types";
 
 const BASE_PATH = "/wpf-app-releases";
@@ -404,8 +411,26 @@ export function normalizeWpfUpdateRuleStats(
   };
 }
 
+function normalizeRuleScope(value: unknown): WpfUpdateRuleScope {
+  // 额外规则只有「指定分店」和「指定机器」两种；认不出的值按分店规则处理，和后台默认值一致。
+  return normalizeScope(value) === "devices" ? "devices" : "stores";
+}
+
 export function normalizeWpfUpdateRule(value: unknown): WpfUpdateRule {
   const raw = asRecord(value);
+  const targetStoreSummaries = normalizeStoreSummaries(
+    read(raw, "targetStoreSummaries", "TargetStoreSummaries"),
+  );
+  const targetDeviceSummaries = normalizeDeviceSummaries(
+    read(raw, "targetDeviceSummaries", "TargetDeviceSummaries"),
+  );
+  // 修改规则时要把原来选中的目标带回表单；后台没单独给编号时从摘要里取，两者本来就是同一批。
+  const targetStoreGuids = stringArray(
+    read(raw, "targetStoreGuids", "TargetStoreGuids"),
+  );
+  const targetDeviceRegistrationIds = positiveIntegerArray(
+    read(raw, "targetDeviceRegistrationIds", "TargetDeviceRegistrationIds"),
+  );
   return {
     id: stringValue(raw, "id", "Id") ?? "",
     channel: stringValue(raw, "channel", "Channel") ?? "production",
@@ -415,17 +440,17 @@ export function normalizeWpfUpdateRule(value: unknown): WpfUpdateRule {
       stringValue(raw, "minimumSupportedVersion", "MinimumSupportedVersion") ||
       null,
     forceUpdate: booleanValue(raw, "forceUpdate", "ForceUpdate"),
-    // 额外规则只有「指定分店」和「指定机器」两种；认不出的值按分店规则处理，和后台默认值一致。
-    targetScope:
-      normalizeScope(read(raw, "targetScope", "TargetScope")) === "devices"
-        ? "devices"
-        : "stores",
-    targetStoreSummaries: normalizeStoreSummaries(
-      read(raw, "targetStoreSummaries", "TargetStoreSummaries"),
-    ),
-    targetDeviceSummaries: normalizeDeviceSummaries(
-      read(raw, "targetDeviceSummaries", "TargetDeviceSummaries"),
-    ),
+    targetScope: normalizeRuleScope(read(raw, "targetScope", "TargetScope")),
+    targetStoreGuids: targetStoreGuids.length
+      ? targetStoreGuids
+      : stringArray(targetStoreSummaries.map((store) => store.storeGuid)),
+    targetDeviceRegistrationIds: targetDeviceRegistrationIds.length
+      ? targetDeviceRegistrationIds
+      : positiveIntegerArray(
+          targetDeviceSummaries.map((device) => device.deviceRegistrationId),
+        ),
+    targetStoreSummaries,
+    targetDeviceSummaries,
     updatedAt: stringValue(raw, "updatedAt", "UpdatedAt"),
     updatedBy: stringValue(raw, "updatedBy", "UpdatedBy"),
     stats: normalizeWpfUpdateRuleStats(read(raw, "stats", "Stats")),
@@ -450,14 +475,295 @@ export function normalizeWpfUpdateRuleList(value: unknown): WpfUpdateRuleList {
   };
 }
 
-/** 只读：某个通道的推送规则、每条规则和默认策略的命中统计。手机端不提供增删改。 */
+function normalizeRuleChannel(channel: string) {
+  return channel.trim().toLowerCase() || "production";
+}
+
+/** 某个通道的推送规则、每条规则和默认策略的命中统计。 */
 export async function getWpfUpdateRules(
   channel: string,
 ): Promise<WpfUpdateRuleList> {
   const response = await (
     await getApiClient()
   ).get(`${BASE_PATH}/rules`, {
-    params: { channel: channel.trim().toLowerCase() || "production" },
+    params: { channel: normalizeRuleChannel(channel) },
   });
   return normalizeWpfUpdateRuleList(unwrapApiEnvelope<unknown>(response.data));
+}
+
+// ---------------------------------------------------------------------------
+// 推送规则的新增、修改、删除和影响预览（与 Web wpfVersionService 同口径）。
+// ---------------------------------------------------------------------------
+
+/**
+ * 规则接口的业务错误。除了错误码，还带上后台给的明细：
+ * 需要确认降级时是影响名单，范围冲突时是冲突的分店 / 机器和所在规则。
+ */
+export class WpfUpdateRuleError extends Error {
+  code: string | null;
+  impact: WpfUpdateRuleImpact | null;
+  conflicts: WpfUpdateRuleTargetConflict[];
+
+  constructor(input: {
+    code: string | null;
+    message: string;
+    impact?: WpfUpdateRuleImpact | null;
+    conflicts?: WpfUpdateRuleTargetConflict[];
+  }) {
+    super(input.message);
+    this.name = "WpfUpdateRuleError";
+    this.code = input.code;
+    this.impact = input.impact ?? null;
+    this.conflicts = input.conflicts ?? [];
+  }
+}
+
+function normalizeImpactSource(value: unknown): WpfUpdateRuleImpactSource {
+  return value === "rule" || value === "default" ? value : "none";
+}
+
+function normalizeImpactChange(value: unknown): WpfUpdateRuleImpactChange {
+  return value === "upgrade" || value === "downgrade" || value === "notTargeted"
+    ? value
+    : "unchanged";
+}
+
+function normalizeImpactItem(value: unknown): WpfUpdateRuleImpactItem | null {
+  const raw = asRecord(value);
+  const deviceRegistrationId = numberValue(
+    raw,
+    "deviceRegistrationId",
+    "DeviceRegistrationId",
+  );
+  if (
+    !deviceRegistrationId ||
+    !Number.isInteger(deviceRegistrationId) ||
+    deviceRegistrationId < 1
+  )
+    return null;
+  return {
+    deviceRegistrationId,
+    systemDeviceNumber:
+      stringValue(raw, "systemDeviceNumber", "SystemDeviceNumber") ?? "",
+    storeCode: stringValue(raw, "storeCode", "StoreCode") ?? "",
+    storeName: stringValue(raw, "storeName", "StoreName") ?? "",
+    currentVersion:
+      stringValue(raw, "currentVersion", "CurrentVersion") || null,
+    beforeSource: normalizeImpactSource(
+      read(raw, "beforeSource", "BeforeSource"),
+    ),
+    beforeRuleName:
+      stringValue(raw, "beforeRuleName", "BeforeRuleName") || null,
+    beforeTargetVersion:
+      stringValue(raw, "beforeTargetVersion", "BeforeTargetVersion") || null,
+    afterSource: normalizeImpactSource(read(raw, "afterSource", "AfterSource")),
+    afterRuleName: stringValue(raw, "afterRuleName", "AfterRuleName") || null,
+    afterTargetVersion:
+      stringValue(raw, "afterTargetVersion", "AfterTargetVersion") || null,
+    change: normalizeImpactChange(read(raw, "change", "Change")),
+  };
+}
+
+export function normalizeWpfUpdateRuleImpact(
+  value: unknown,
+): WpfUpdateRuleImpact {
+  const raw = asRecord(value);
+  const items = read(raw, "items", "Items");
+  return {
+    upgradeCount: nonNegativeInteger(raw, "upgradeCount", "UpgradeCount"),
+    downgradeCount: nonNegativeInteger(raw, "downgradeCount", "DowngradeCount"),
+    unchangedCount: nonNegativeInteger(raw, "unchangedCount", "UnchangedCount"),
+    notTargetedCount: nonNegativeInteger(
+      raw,
+      "notTargetedCount",
+      "NotTargetedCount",
+    ),
+    unreportedCount: nonNegativeInteger(
+      raw,
+      "unreportedCount",
+      "UnreportedCount",
+    ),
+    items: (Array.isArray(items) ? items : [])
+      .map(normalizeImpactItem)
+      .filter((item): item is WpfUpdateRuleImpactItem => item !== null),
+  };
+}
+
+function normalizeRuleConflicts(value: unknown): WpfUpdateRuleTargetConflict[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => {
+    const raw = asRecord(item);
+    return {
+      storeGuid: stringValue(raw, "storeGuid", "StoreGuid") || null,
+      deviceRegistrationId: numberValue(
+        raw,
+        "deviceRegistrationId",
+        "DeviceRegistrationId",
+      ),
+      ruleId: stringValue(raw, "ruleId", "RuleId") ?? "",
+      ruleName: stringValue(raw, "ruleName", "RuleName") || null,
+    };
+  });
+}
+
+/**
+ * 规则的写接口出错时是 HTTP 200 加 success=false，明细放在 details 里。
+ * 公共的 unwrapApiEnvelope 只留错误码和文案，这里要把明细一起带出来：
+ * 「要先确认降级」带的是后台这次算出的影响名单，「范围冲突」带的是冲突的目标和所在规则。
+ */
+export function unwrapWpfRuleEnvelope(payload: unknown): unknown {
+  const raw = asRecord(payload);
+  if (raw.success === false || raw.isSuccess === false) {
+    const code =
+      stringValue(raw, "errorCode", "ErrorCode", "code", "Code") || null;
+    const details = read(raw, "details", "Details");
+    throw new WpfUpdateRuleError({
+      code,
+      // 这里的 details 是名单或冲突项，不是报错文案，所以不走公共的「从 details 里拼报错」，只取 message。
+      message: stringValue(raw, "message", "Message") || "Request failed",
+      impact:
+        code === "WPF_RULE_DOWNGRADE_CONFIRMATION_REQUIRED" && details
+          ? normalizeWpfUpdateRuleImpact(details)
+          : null,
+      conflicts:
+        code === "WPF_RULE_TARGET_CONFLICT"
+          ? normalizeRuleConflicts(details)
+          : [],
+    });
+  }
+  return unwrapApiEnvelope<unknown>(payload);
+}
+
+/** 响应体还是字符串时按 JSON 解析（公共客户端默认也是这么做的）；解析不了就原样返回。 */
+export function parseWpfRuleResponseBody(data: unknown): unknown {
+  if (typeof data !== "string" || !data.trim()) return data;
+  try {
+    return JSON.parse(data);
+  } catch {
+    return data;
+  }
+}
+
+type WpfRuleRequestConfig = {
+  transformResponse: ((data: unknown) => unknown)[];
+};
+
+/**
+ * 发一次规则请求，并保证业务出错时拿得到明细。
+ *
+ * 公共客户端的响应拦截器会先把「HTTP 200 加 success=false」变成普通 Error：只留错误码，
+ * 文案还会被 details 里的字符串盖掉。而这里的 details 是影响名单或冲突项，页面要用。
+ * transformResponse 先于拦截器执行，所以在这里留一份原始响应体，出错时从它还原成 WpfUpdateRuleError。
+ */
+export async function requestWpfRule(
+  send: (config: WpfRuleRequestConfig) => Promise<{ data: unknown }>,
+): Promise<unknown> {
+  let rawBody: unknown;
+  try {
+    const response = await send({
+      transformResponse: [
+        (data) => {
+          rawBody = parseWpfRuleResponseBody(data);
+          return rawBody;
+        },
+      ],
+    });
+    return unwrapWpfRuleEnvelope(response.data);
+  } catch (error) {
+    // 只还原业务失败这一种（拦截器给它打了 apiBusinessError 标记）；登录失效、网络错误原样抛出。
+    if (asRecord(error).apiBusinessError === true)
+      unwrapWpfRuleEnvelope(rawBody);
+    throw error;
+  }
+}
+
+export function buildWpfUpdateRulePayload(
+  input: WpfUpdateRuleRequest,
+): WpfUpdateRuleRequest {
+  const targetScope = normalizeRuleScope(input.targetScope);
+  return {
+    name: input.name.trim(),
+    targetVersion: input.targetVersion.trim().replace(/^v/i, ""),
+    minimumSupportedVersion: input.minimumSupportedVersion
+      .trim()
+      .replace(/^v/i, ""),
+    forceUpdate: Boolean(input.forceUpdate),
+    targetScope,
+    // 只提交当前范围对应的那一类目标，切换范围后残留的另一类选择不会带上去。
+    targetStoreGuids:
+      targetScope === "stores" ? stringArray(input.targetStoreGuids) : [],
+    targetDeviceRegistrationIds:
+      targetScope === "devices"
+        ? positiveIntegerArray(input.targetDeviceRegistrationIds)
+        : [],
+    downgradeConfirmed: Boolean(input.downgradeConfirmed),
+  };
+}
+
+/** ruleId 为空是新增，否则是修改。 */
+export async function saveWpfUpdateRule(
+  channel: string,
+  ruleId: string | null,
+  input: WpfUpdateRuleRequest,
+): Promise<WpfUpdateRule> {
+  const base = `${BASE_PATH}/rules/${encodeURIComponent(normalizeRuleChannel(channel))}`;
+  const payload = buildWpfUpdateRulePayload(input);
+  const client = await getApiClient();
+  const id = ruleId?.trim();
+  return normalizeWpfUpdateRule(
+    await requestWpfRule((config) =>
+      id
+        ? client.put(`${base}/${encodeURIComponent(id)}`, payload, config)
+        : client.post(base, payload, config),
+    ),
+  );
+}
+
+export async function deleteWpfUpdateRule(
+  channel: string,
+  ruleId: string,
+  downgradeConfirmed: boolean,
+): Promise<void> {
+  const id = ruleId.trim();
+  if (!id) throw new Error("WPF_RULE_ID_REQUIRED");
+  const client = await getApiClient();
+  await requestWpfRule((config) =>
+    client.delete(
+      `${BASE_PATH}/rules/${encodeURIComponent(normalizeRuleChannel(channel))}/${encodeURIComponent(id)}`,
+      { ...config, params: { downgradeConfirmed: Boolean(downgradeConfirmed) } },
+    ),
+  );
+}
+
+export type WpfRuleImpactPreviewInput =
+  | { action: "save"; ruleId: string | null; rule: WpfUpdateRuleRequest }
+  | { action: "delete"; ruleId: string };
+
+export function buildWpfRuleImpactPreviewPayload(
+  input: WpfRuleImpactPreviewInput,
+) {
+  return input.action === "save"
+    ? {
+        action: "save" as const,
+        ruleId: input.ruleId?.trim() || null,
+        rule: buildWpfUpdateRulePayload(input.rule),
+      }
+    : { action: "delete" as const, ruleId: input.ruleId.trim() };
+}
+
+/** 只读预览：这次保存（或删除）之后哪些机器会升级 / 降级；不写任何数据。 */
+export async function previewWpfUpdateRuleImpact(
+  channel: string,
+  input: WpfRuleImpactPreviewInput,
+): Promise<WpfUpdateRuleImpact> {
+  const client = await getApiClient();
+  return normalizeWpfUpdateRuleImpact(
+    await requestWpfRule((config) =>
+      client.post(
+        `${BASE_PATH}/rules/${encodeURIComponent(normalizeRuleChannel(channel))}/preview`,
+        buildWpfRuleImpactPreviewPayload(input),
+        config,
+      ),
+    ),
+  );
 }
