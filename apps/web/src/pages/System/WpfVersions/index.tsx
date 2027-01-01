@@ -51,6 +51,7 @@ import type {
   WpfTargetDeviceSummary,
   WpfTargetStoreOption,
   WpfTargetStoreSummary,
+  WpfUpdateRule,
   WpfUpdateTargetScope,
 } from '../../../types/wpfVersion'
 import {
@@ -74,7 +75,15 @@ import {
   isWpfRollbackTarget,
   normalizeWpfReleaseChannel,
 } from './logic'
+import { registerPageMessages } from '../../../i18n/registerPageMessages'
+import { getWpfRuleErrorCopy, getWpfRulesUsingVersion } from './ruleLogic'
 import WpfDownloadQrCode from './WpfDownloadQrCode'
+import WpfUpdateRulesCard, { type WpfDefaultPolicyRow } from './WpfUpdateRulesCard'
+import wpfVersionsMessagesEn from './wpfVersionsMessages.en.json'
+import wpfVersionsMessagesZh from './wpfVersionsMessages.zh.json'
+
+// 推送规则相关的文案随本页代码块懒加载，不进首屏 i18n 包（首屏 gzip 预算很紧）。
+registerPageMessages({ zh: wpfVersionsMessagesZh, en: wpfVersionsMessagesEn })
 import { MeasuredTable } from '../../../components/MeasuredTable'
 
 const { Text, Paragraph } = Typography
@@ -206,6 +215,11 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [qrRelease, setQrRelease] = useState<WpfAppRelease | null>(null)
+  // 额外推送规则：列表由规则卡片自己加载，这里留一份给版本列表显示「正在使用它的规则」。
+  const [updateRules, setUpdateRules] = useState<WpfUpdateRule[]>([])
+  const [rulesReloadToken, setRulesReloadToken] = useState(0)
+  const [ruleCreateRequest, setRuleCreateRequest] = useState<{ version: string; nonce: number } | null>(null)
+  const [defaultPolicyOpen, setDefaultPolicyOpen] = useState(false)
   const [uploadFile, setUploadFile] = useState<File | null>(null)
   const [uploadFileList, setUploadFileList] = useState<UploadFile[]>([])
   const [calculatedSha256, setCalculatedSha256] = useState('')
@@ -609,6 +623,17 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
       .join('；')
   }, [policySummary, t])
 
+  const defaultPolicyRow = useMemo<WpfDefaultPolicyRow | null>(() => (policySummary
+    ? {
+      targetVersion: policySummary.targetVersion,
+      minimumSupportedVersion: policySummary.minimumSupportedVersion,
+      forceUpdate: policySummary.forceUpdate,
+      targetSummary: savedTargetSummary,
+      updatedAt: policySummary.policyUpdatedAt,
+      updatedBy: policySummary.policyUpdatedBy,
+    }
+    : null), [policySummary, savedTargetSummary])
+
   const editingTargetSummary = useMemo(() => {
     if (targetScope === 'stores') {
       return t('system.wpfVersions.targetStoresSummary', '指定 {{count}} 个分店', {
@@ -722,6 +747,8 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
           : t('system.wpfVersions.policySaved', '版本策略已保存'),
       )
       onChanged?.()
+      setDefaultPolicyOpen(false)
+      setRulesReloadToken((value) => value + 1)
       await refreshLatestReleaseQuery(payload.channel, refreshQuery)
     } catch (error) {
       console.error('Failed to save WPF release policy', error)
@@ -827,7 +854,13 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
       await refreshLatestReleaseQuery(undefined, refreshQuery)
     } catch (error) {
       console.error('Failed to update WPF release status', error)
-      message.error(getWpfVersionErrorMessage(error, t('system.wpfVersions.statusUpdateFailed', '更新 WPF 版本状态失败')))
+      // 被推送规则用着的版本后端会拒绝禁用，给出中文原因而不是错误码。
+      const ruleCopy = getWpfRuleErrorCopy(
+        error instanceof Error ? error.message.split(':')[0]?.trim() : null,
+      )
+      message.error(ruleCopy
+        ? t(ruleCopy.key, ruleCopy.text)
+        : getWpfVersionErrorMessage(error, t('system.wpfVersions.statusUpdateFailed', '更新 WPF 版本状态失败')))
     } finally {
       setStatusUpdatingId(null)
     }
@@ -949,6 +982,7 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
 
       message.success(t('system.wpfVersions.uploadSuccess', 'WPF 版本已上传并登记'))
       onChanged?.()
+      setRulesReloadToken((value) => value + 1)
       closeUploadDrawer()
       uploadForm.resetFields()
       const uploadedChannel = normalizeWpfReleaseChannel(values.channel)
@@ -972,6 +1006,25 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
           {record.isRollback ? <Tag color="orange">{t('system.wpfVersions.rollbackTag', '回退')}</Tag> : null}
         </Space>
       ),
+    },
+    {
+      title: t('system.wpfVersions.usedByRules', '正在使用它的规则'),
+      width: 200,
+      render: (_, record) => {
+        const usingRules = getWpfRulesUsingVersion(updateRules, record.version)
+        const usedByDefault = isPolicyReferencedRelease(record)
+        if (usingRules.length === 0 && !usedByDefault) {
+          return '-'
+        }
+        return (
+          <Space size={[4, 4]} wrap>
+            {usedByDefault ? <Tag>{t('system.wpfVersions.rules.defaultPolicy', '默认策略')}</Tag> : null}
+            {usingRules.map((rule) => (
+              <Tag key={rule.id} color={rule.targetScope === 'devices' ? 'purple' : 'blue'}>{rule.name}</Tag>
+            ))}
+          </Space>
+        )
+      },
     },
     {
       title: t('system.wpfVersions.channel', '通道'),
@@ -1041,9 +1094,11 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
     {
       title: t('common.actions', '操作'),
       fixed: 'right',
-      width: 360,
+      width: 440,
       render: (_, record) => {
+        // 默认策略或任何一条额外规则用着的版本都不能禁用（后端同样会拦）。
         const policyReferenced = isPolicyReferencedRelease(record)
+          || getWpfRulesUsingVersion(updateRules, record.version).length > 0
         const cannotMutate = !policyDataReady
         const cannotPromote = cannotMutate || !record.isActive || record.isCurrent
 
@@ -1060,14 +1115,24 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
               </>
             ) : null}
             <Popconfirm
-              title={t('system.wpfVersions.setCurrentConfirm', '将此版本设为发布目标？客户端将在下次检查更新时获取该版本。')}
+              title={t('system.wpfVersions.setDefaultConfirm', '将此版本设为默认版本？没有被额外规则命中的收银机将在下次检查更新时获取该版本。')}
               disabled={!canManageAppDownloads || cannotPromote}
               onConfirm={() => void handleSetCurrent(record)}
             >
               <Button size="small" disabled={!canManageAppDownloads || cannotPromote}>
-                {t('system.wpfVersions.setCurrent', '设为发布目标')}
+                {t('system.wpfVersions.setDefault', '设为默认版本')}
               </Button>
             </Popconfirm>
+            <Button
+              size="small"
+              disabled={!canManageAppDownloads || cannotMutate || !record.isActive}
+              onClick={() => setRuleCreateRequest((current) => ({
+                version: record.version,
+                nonce: (current?.nonce ?? 0) + 1,
+              }))}
+            >
+              {t('system.wpfVersions.rules.add', '新增规则')}
+            </Button>
             <Popconfirm
               title={t('system.wpfVersions.rollbackConfirm', '确认回退到该版本？')}
               disabled={!canManageAppDownloads || cannotPromote}
@@ -1156,8 +1221,11 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
           />
         ) : null}
         <Descriptions bordered size="small" column={{ xs: 1, md: 2, xl: 4 }}>
-          <Descriptions.Item label={t('system.wpfVersions.currentVersion', '当前版本')}>
+          <Descriptions.Item label={t('system.wpfVersions.defaultVersion', '默认版本')}>
             {currentVersionText ?? '-'}
+          </Descriptions.Item>
+          <Descriptions.Item label={t('system.wpfVersions.rules.title', '推送规则')}>
+            {t('system.wpfVersions.rulesSummary', '默认策略 + {{count}} 条额外规则', { count: updateRules.length })}
           </Descriptions.Item>
           <Descriptions.Item label={t('system.wpfVersions.minimumSupportedVersion', '最低支持版本')}>
             {policySummary?.minimumSupportedVersion ?? '-'}
@@ -1179,8 +1247,31 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
         </Descriptions>
       </Card>
 
-      <Card title={t('system.wpfVersions.policyTitle', '发布策略')}>
+      <WpfUpdateRulesCard
+        channel={channel}
+        canManage={canManageAppDownloads}
+        versionOptions={activeVersionOptions}
+        defaultPolicy={defaultPolicyRow}
+        reloadToken={rulesReloadToken}
+        createRequest={ruleCreateRequest}
+        onEditDefault={() => setDefaultPolicyOpen(true)}
+        onRulesChange={setUpdateRules}
+        onChanged={onChanged}
+      />
+
+      {/* 默认策略仍用原来的表单和接口，只是从列表最后一行的「编辑」打开；forceRender 让表单在弹窗关着时也保持挂载。 */}
+      <Modal
+        open={defaultPolicyOpen}
+        title={t('system.wpfVersions.defaultPolicyTitle', '默认策略')}
+        width={920}
+        footer={null}
+        forceRender
+        onCancel={() => setDefaultPolicyOpen(false)}
+      >
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Text type="secondary">
+            {t('system.wpfVersions.defaultPolicyHint', '没有被任何额外规则命中的收银机按默认策略更新。')}
+          </Text>
           {releaseLoadError ? (
             <Alert type="error" showIcon message={releaseLoadError} />
           ) : null}
@@ -1300,7 +1391,7 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
           </Form>
           <Text type="secondary">{editingTargetSummary}</Text>
         </Space>
-      </Card>
+      </Modal>
 
       <Card title={t('system.wpfVersions.listTitle', '版本列表')}>
         <MeasuredTable<WpfAppRelease> metricId="system.wpf-versions.table-1"
@@ -1308,7 +1399,7 @@ export default function WpfVersionsPage({ onChanged }: WpfVersionsPageProps = {}
           loading={loading}
           columns={columns}
           dataSource={releases}
-          scroll={{ x: 1700 }}
+          scroll={{ x: 2000 }}
           locale={{
             emptyText: loading ? undefined : <Empty description={t('system.wpfVersions.empty', '暂无 WPF 版本')} />,
           }}

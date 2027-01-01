@@ -510,6 +510,7 @@
     <Compile Include="WpfAppReleaseServiceTests.cs" />
     <Compile Include="WpfAppReleaseTargetingServiceTests.cs" />
     <Compile Include="WpfAppReleasesControllerTests.cs" />
+    <Compile Include="WpfUpdateRuleTests.cs" />
     <Compile Include="StartupSchemaMigratorStartupContractTests.cs" />
     <Compile Include="PreorderRulesTests.cs" />
     <Compile Include="PreorderPersistenceTests.cs" />

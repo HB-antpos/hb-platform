@@ -161,6 +161,63 @@ public sealed class WpfAppReleasesControllerTests
         Assert.Equal("WPF_POLICY_CHANNEL_INVALID", payload.Code);
     }
 
+    [Fact]
+    public async Task 推送规则接口_渠道只认路由里的生产或预览_查看和修改分别要对应权限()
+    {
+        var targetingService = new CapturingTargetingService();
+        var controller = CreateController(new CapturingWpfAppReleaseService(), targetingService: targetingService);
+        var request = new WpfUpdateRuleRequest { Name = "试点" };
+        var ruleId = Guid.NewGuid();
+
+        Assert.IsType<OkObjectResult>(await controller.GetRules(" Production "));
+        Assert.IsType<OkObjectResult>(await controller.CreateRule("preview", request));
+        Assert.IsType<OkObjectResult>(await controller.UpdateRule("production", ruleId, request));
+        Assert.IsType<OkObjectResult>(await controller.DeleteRule("production", ruleId, downgradeConfirmed: true));
+        Assert.IsType<OkObjectResult>(
+            await controller.PreviewRuleImpact("production", new WpfUpdateRuleImpactRequest()));
+        Assert.Equal(
+            new[]
+            {
+                "list:production",
+                "save:preview:create",
+                "save:production:update",
+                "delete:production:True",
+                "preview:production",
+            },
+            targetingService.RuleCalls.ToArray());
+
+        targetingService.RuleCalls.Clear();
+        var rejected = new[]
+        {
+            await controller.GetRules("staging"),
+            await controller.CreateRule("staging", request),
+            await controller.UpdateRule("staging", ruleId, request),
+            await controller.DeleteRule("staging", ruleId),
+            await controller.PreviewRuleImpact("staging", new WpfUpdateRuleImpactRequest()),
+        };
+        Assert.All(rejected, result => Assert.IsType<BadRequestObjectResult>(result));
+        Assert.Empty(targetingService.RuleCalls);
+
+        // 只读列表用查看权限，其余（含会带出各机器版本的预览）都要管理权限。
+        static string? PolicyOf(string method) => typeof(WpfAppReleasesController)
+            .GetMethod(method)!
+            .GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), false)
+            .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>()
+            .Single()
+            .Policy;
+        Assert.Equal(BlazorApp.Shared.Constants.Permissions.System.ViewAppDownloads, PolicyOf(nameof(WpfAppReleasesController.GetRules)));
+        foreach (var method in new[]
+        {
+            nameof(WpfAppReleasesController.CreateRule),
+            nameof(WpfAppReleasesController.UpdateRule),
+            nameof(WpfAppReleasesController.DeleteRule),
+            nameof(WpfAppReleasesController.PreviewRuleImpact),
+        })
+        {
+            Assert.Equal(BlazorApp.Shared.Constants.Permissions.System.ManageAppDownloads, PolicyOf(method));
+        }
+    }
+
     [Theory]
     [InlineData("https://cos.example.com/wpf-releases/production/1.0.116/setup.exe")]
     [InlineData("  https://cos.example.com/wpf-releases/production/1.0.116/setup.exe  ")]
@@ -362,6 +419,42 @@ public sealed class WpfAppReleasesControllerTests
             int pageSize,
             string? keyword) =>
             throw new NotImplementedException();
+
+        public List<string> RuleCalls { get; } = new();
+
+        public Task<ApiResponse<WpfUpdateRuleListResponse>> GetRulesAsync(string? channel)
+        {
+            RuleCalls.Add($"list:{channel}");
+            return Task.FromResult(ApiResponse<WpfUpdateRuleListResponse>.OK(new WpfUpdateRuleListResponse()));
+        }
+
+        public Task<ApiResponse<WpfUpdateRuleDto>> SaveRuleAsync(
+            string? channel,
+            Guid? ruleId,
+            WpfUpdateRuleRequest request,
+            string currentUser)
+        {
+            RuleCalls.Add($"save:{channel}:{(ruleId.HasValue ? "update" : "create")}");
+            return Task.FromResult(ApiResponse<WpfUpdateRuleDto>.OK(new WpfUpdateRuleDto()));
+        }
+
+        public Task<ApiResponse<bool>> DeleteRuleAsync(
+            string? channel,
+            Guid ruleId,
+            bool downgradeConfirmed,
+            string currentUser)
+        {
+            RuleCalls.Add($"delete:{channel}:{downgradeConfirmed}");
+            return Task.FromResult(ApiResponse<bool>.OK(true));
+        }
+
+        public Task<ApiResponse<WpfUpdateRuleImpactDto>> PreviewRuleImpactAsync(
+            string? channel,
+            WpfUpdateRuleImpactRequest request)
+        {
+            RuleCalls.Add($"preview:{channel}");
+            return Task.FromResult(ApiResponse<WpfUpdateRuleImpactDto>.OK(new WpfUpdateRuleImpactDto()));
+        }
     }
 
     private sealed class DelegatingTargetingService(IWpfAppReleaseService service)
@@ -386,6 +479,28 @@ public sealed class WpfAppReleasesControllerTests
             int page,
             int pageSize,
             string? keyword) =>
+            throw new NotImplementedException();
+
+        public Task<ApiResponse<WpfUpdateRuleListResponse>> GetRulesAsync(string? channel) =>
+            throw new NotImplementedException();
+
+        public Task<ApiResponse<WpfUpdateRuleDto>> SaveRuleAsync(
+            string? channel,
+            Guid? ruleId,
+            WpfUpdateRuleRequest request,
+            string currentUser) =>
+            throw new NotImplementedException();
+
+        public Task<ApiResponse<bool>> DeleteRuleAsync(
+            string? channel,
+            Guid ruleId,
+            bool downgradeConfirmed,
+            string currentUser) =>
+            throw new NotImplementedException();
+
+        public Task<ApiResponse<WpfUpdateRuleImpactDto>> PreviewRuleImpactAsync(
+            string? channel,
+            WpfUpdateRuleImpactRequest request) =>
             throw new NotImplementedException();
     }
 }

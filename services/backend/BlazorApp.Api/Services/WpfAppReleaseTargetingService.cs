@@ -24,69 +24,28 @@ public sealed class WpfAppReleaseTargetingService(
         var targetScope = NormalizeOptional(request.TargetScope)?.ToLowerInvariant() ?? "all";
         if (targetScope == "stores")
         {
-            var requestedStoreGuids = request.TargetStoreGuids
-                .Select(NormalizeOptional)
-                .Where(value => value is not null)
-                .Select(value => value!)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            if (requestedStoreGuids.Count > 0)
+            var canonicalStoreGuids = await ResolveCanonicalStoreGuidsAsync(request.TargetStoreGuids);
+            if (canonicalStoreGuids == null)
             {
-                var activeStores = await mainContext.Db.Queryable<Store>()
-                    .Where(store => store.IsActive && !store.IsDeleted)
-                    .ToListAsync();
-                var storesByGuid = activeStores.ToDictionary(
-                    store => store.StoreGUID,
-                    StringComparer.OrdinalIgnoreCase
+                return ApiResponse<WpfUpdatePolicyDto>.Error(
+                    "Every target store must be active and available.",
+                    "TARGET_STORES_INVALID"
                 );
-                if (requestedStoreGuids.Any(guid => !storesByGuid.ContainsKey(guid)))
-                {
-                    return ApiResponse<WpfUpdatePolicyDto>.Error(
-                        "Every target store must be active and available.",
-                        "TARGET_STORES_INVALID"
-                    );
-                }
+            }
 
-                // 使用数据库的 canonical StoreGUID，保证大小写变体不会保存成不可匹配的旧值。
-                request.TargetStoreGuids = requestedStoreGuids
-                    .Select(guid => storesByGuid[guid].StoreGUID)
-                    .ToList();
+            if (canonicalStoreGuids.Count > 0)
+            {
+                request.TargetStoreGuids = canonicalStoreGuids;
             }
         }
         else if (targetScope == "devices")
         {
-            var requestedDeviceIds = request.TargetDeviceRegistrationIds
-                .Where(id => id > 0)
-                .Distinct()
-                .ToList();
-            if (requestedDeviceIds.Count > 0)
+            if (!await AreTargetDevicesValidAsync(request.TargetDeviceRegistrationIds))
             {
-                var devices = await posmContext.Db.Queryable<POSM_设备注册信息表>()
-                    .Where(device => requestedDeviceIds.Contains(device.ID))
-                    .ToListAsync();
-                var hardwareIds = devices
-                    .Select(device => device.设备硬件识别码)
-                    .Where(hardwareId => !string.IsNullOrWhiteSpace(hardwareId))
-                    .Distinct(StringComparer.Ordinal)
-                    .ToList();
-                var latestDeviceIds = await GetLatestDeviceRegistrationIdsAsync(hardwareIds);
-                var validDeviceIds = devices
-                    .Where(device =>
-                        !string.IsNullOrWhiteSpace(device.设备硬件识别码)
-                        && latestDeviceIds.Contains(device.ID)
-                        && device.设备状态 == (int)DeviceStatus.启用
-                        && string.Equals(device.设备类型, "POS", StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(device.设备系统, "Windows", StringComparison.OrdinalIgnoreCase)
-                    )
-                    .Select(device => device.ID)
-                    .ToHashSet();
-                if (requestedDeviceIds.Any(id => !validDeviceIds.Contains(id)))
-                {
-                    return ApiResponse<WpfUpdatePolicyDto>.Error(
-                        "Every target device must be an enabled Windows POS device.",
-                        "TARGET_DEVICES_INVALID"
-                    );
-                }
+                return ApiResponse<WpfUpdatePolicyDto>.Error(
+                    "Every target device must be an enabled Windows POS device.",
+                    "TARGET_DEVICES_INVALID"
+                );
             }
         }
 
@@ -102,6 +61,189 @@ public sealed class WpfAppReleaseTargetingService(
     {
         var identity = await ResolveStrictDeviceIdentityAsync(deviceId, authCode);
         return await releaseService.CheckTargetedUpdateAsync(channel, currentVersion, identity);
+    }
+
+    public async Task<ApiResponse<WpfUpdateRuleListResponse>> GetRulesAsync(string? channel)
+    {
+        IReadOnlyList<WpfUpdateRosterDevice>? roster;
+        try
+        {
+            roster = await LoadRosterAsync();
+        }
+        catch (Exception)
+        {
+            // 机器名单只用于「命中机器」统计；POSM 读不到时规则本身仍然要能看、能改。
+            roster = null;
+        }
+
+        return await releaseService.GetRulesAsync(channel, roster);
+    }
+
+    public async Task<ApiResponse<WpfUpdateRuleDto>> SaveRuleAsync(
+        string? channel,
+        Guid? ruleId,
+        WpfUpdateRuleRequest request,
+        string currentUser
+    )
+    {
+        var targetError = await NormalizeRuleTargetsAsync(request);
+        if (targetError is { } error)
+        {
+            return ApiResponse<WpfUpdateRuleDto>.Error(error.Message, error.Code);
+        }
+
+        // 保存要算「会不会有机器被降级」，机器名单读不到就直接失败，不能在看不到影响的情况下放行。
+        return await releaseService.SaveRuleAsync(channel, ruleId, request, currentUser, await LoadRosterAsync());
+    }
+
+    public async Task<ApiResponse<bool>> DeleteRuleAsync(
+        string? channel,
+        Guid ruleId,
+        bool downgradeConfirmed,
+        string currentUser
+    )
+    {
+        return await releaseService.DeleteRuleAsync(
+            channel, ruleId, downgradeConfirmed, currentUser, await LoadRosterAsync());
+    }
+
+    public async Task<ApiResponse<WpfUpdateRuleImpactDto>> PreviewRuleImpactAsync(
+        string? channel,
+        WpfUpdateRuleImpactRequest request
+    )
+    {
+        if (request.Rule is not null && !string.Equals(request.Action?.Trim(), "delete", StringComparison.OrdinalIgnoreCase))
+        {
+            var targetError = await NormalizeRuleTargetsAsync(request.Rule);
+            if (targetError is { } error)
+            {
+                return ApiResponse<WpfUpdateRuleImpactDto>.Error(error.Message, error.Code);
+            }
+        }
+
+        return await releaseService.PreviewRuleImpactAsync(channel, request, await LoadRosterAsync());
+    }
+
+    /// <summary>
+    /// 规则请求里的分店 / 机器目标校验，口径与默认策略完全一致：分店必须有效（并换成库里的 canonical StoreGUID），
+    /// 机器必须是同一硬件最新一条登记、启用中的 Windows POS。
+    /// </summary>
+    private async Task<(string Message, string Code)?> NormalizeRuleTargetsAsync(WpfUpdateRuleRequest request)
+    {
+        var scope = NormalizeOptional(request.TargetScope)?.ToLowerInvariant();
+        if (scope == "stores")
+        {
+            var canonicalStoreGuids = await ResolveCanonicalStoreGuidsAsync(request.TargetStoreGuids);
+            if (canonicalStoreGuids == null)
+            {
+                return ("Every target store must be active and available.", "TARGET_STORES_INVALID");
+            }
+
+            request.TargetStoreGuids = canonicalStoreGuids;
+        }
+        else if (scope == "devices" && !await AreTargetDevicesValidAsync(request.TargetDeviceRegistrationIds))
+        {
+            return ("Every target device must be an enabled Windows POS device.", "TARGET_DEVICES_INVALID");
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 全部可被推送的 Windows 收银机（同一硬件只取最新一条登记、且启用中），带当前分店和最近一次上报的版本。
+    /// 口径与更新检查的严格设备认证、目标机器选项一致。
+    /// </summary>
+    private async Task<IReadOnlyList<WpfUpdateRosterDevice>> LoadRosterAsync()
+    {
+        var devices = await posmContext.Db.Queryable<POSM_设备注册信息表>()
+            .Where(device =>
+                device.设备硬件识别码.Trim() != string.Empty
+                && !SqlFunc.Subqueryable<POSM_设备注册信息表>()
+                    .Where(newerDevice =>
+                        newerDevice.设备硬件识别码 == device.设备硬件识别码
+                        && newerDevice.ID > device.ID)
+                    .Any()
+                && device.设备状态 == (int)DeviceStatus.启用
+                && device.设备类型 == "POS"
+                && device.设备系统 == "Windows"
+            )
+            .ToListAsync();
+        // 只带出注册主键、机器编号、分店和版本，不把硬件识别码和授权码带出这个服务。
+        return devices
+            .Select(device => new WpfUpdateRosterDevice
+            {
+                DeviceRegistrationId = device.ID,
+                SystemDeviceNumber = device.系统设备编号,
+                StoreCode = NormalizeOptional(device.分店代码),
+                AppVersion = NormalizeOptional(device.应用版本),
+            })
+            .ToList();
+    }
+
+    /// <summary>
+    /// 把请求里的分店 GUID 换成库里有效分店的 canonical StoreGUID（保证大小写变体不会保存成不可匹配的旧值）；
+    /// 有任何一家不是有效分店时返回 null。
+    /// </summary>
+    private async Task<List<string>?> ResolveCanonicalStoreGuidsAsync(IEnumerable<string>? storeGuids)
+    {
+        var requestedStoreGuids = (storeGuids ?? Array.Empty<string>())
+            .Select(NormalizeOptional)
+            .Where(value => value is not null)
+            .Select(value => value!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (requestedStoreGuids.Count == 0)
+        {
+            return requestedStoreGuids;
+        }
+
+        var activeStores = await mainContext.Db.Queryable<Store>()
+            .Where(store => store.IsActive && !store.IsDeleted)
+            .ToListAsync();
+        var storesByGuid = activeStores.ToDictionary(
+            store => store.StoreGUID,
+            StringComparer.OrdinalIgnoreCase
+        );
+        if (requestedStoreGuids.Any(guid => !storesByGuid.ContainsKey(guid)))
+        {
+            return null;
+        }
+
+        return requestedStoreGuids.Select(guid => storesByGuid[guid].StoreGUID).ToList();
+    }
+
+    /// <summary>目标机器是否都是「同一硬件最新一条登记、启用中的 Windows POS」。</summary>
+    private async Task<bool> AreTargetDevicesValidAsync(IEnumerable<int>? deviceRegistrationIds)
+    {
+        var requestedDeviceIds = (deviceRegistrationIds ?? Array.Empty<int>())
+            .Where(id => id > 0)
+            .Distinct()
+            .ToList();
+        if (requestedDeviceIds.Count == 0)
+        {
+            return true;
+        }
+
+        var devices = await posmContext.Db.Queryable<POSM_设备注册信息表>()
+            .Where(device => requestedDeviceIds.Contains(device.ID))
+            .ToListAsync();
+        var hardwareIds = devices
+            .Select(device => device.设备硬件识别码)
+            .Where(hardwareId => !string.IsNullOrWhiteSpace(hardwareId))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var latestDeviceIds = await GetLatestDeviceRegistrationIdsAsync(hardwareIds);
+        var validDeviceIds = devices
+            .Where(device =>
+                !string.IsNullOrWhiteSpace(device.设备硬件识别码)
+                && latestDeviceIds.Contains(device.ID)
+                && device.设备状态 == (int)DeviceStatus.启用
+                && string.Equals(device.设备类型, "POS", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(device.设备系统, "Windows", StringComparison.OrdinalIgnoreCase)
+            )
+            .Select(device => device.ID)
+            .ToHashSet();
+        return requestedDeviceIds.All(validDeviceIds.Contains);
     }
 
     public async Task<ApiResponse<WpfUpdateTargetStoreOptionsResponse>> GetStoreOptionsAsync()

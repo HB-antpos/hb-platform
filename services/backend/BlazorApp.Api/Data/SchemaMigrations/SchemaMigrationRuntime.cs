@@ -488,6 +488,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyPosBalloonInflationItemAsync(CancellationToken cancellationToken);
 
+    Task ApplyWpfUpdateRuleAsync(CancellationToken cancellationToken);
+
+    Task VerifyWpfUpdateRuleAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -3036,6 +3040,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             PosBalloonInflationItemSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyWpfUpdateRuleAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            WpfUpdateRuleSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 两张新表和唯一索引通过校验后协调器才登记账本。
+        await VerifyWpfUpdateRuleAsync(cancellationToken);
+    }
+
+    public async Task VerifyWpfUpdateRuleAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            WpfUpdateRuleSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

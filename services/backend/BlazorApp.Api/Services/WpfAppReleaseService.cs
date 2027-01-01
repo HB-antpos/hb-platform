@@ -8,7 +8,7 @@ using SqlSugar;
 
 namespace BlazorApp.Api.Services
 {
-    public class WpfAppReleaseService : IWpfAppReleaseService
+    public partial class WpfAppReleaseService : IWpfAppReleaseService
     {
         private const long MaxInstallerFileBytes = 512L * 1024 * 1024;
 
@@ -330,6 +330,26 @@ namespace BlazorApp.Api.Services
                             "WPF_RELEASE_REFERENCED_BY_POLICY"
                         );
                     }
+
+                    // 额外规则的目标版本 / 最低支持版本同样不能被禁用，否则命中那条规则的收银机检查更新会一直报错。
+                    var referencingRules = (await _db
+                            .Queryable<WpfUpdateRule>()
+                            .Where(x => x.Channel == entity.Channel)
+                            .ToListAsync())
+                        .Where(rule =>
+                            VersionsEqual(rule.TargetVersion, entity.Version)
+                            || VersionsEqual(rule.MinimumSupportedVersion, entity.Version)
+                        )
+                        .Select(rule => rule.Name)
+                        .ToList();
+                    if (referencingRules.Count > 0)
+                    {
+                        return ApiResponse<WpfAppReleaseDto>.Error(
+                            "The current release is still referenced by update rules.",
+                            "WPF_RELEASE_REFERENCED_BY_RULE",
+                            referencingRules
+                        );
+                    }
                 }
                 else if (!entity.IsActive && request.IsActive.Value)
                 {
@@ -625,10 +645,24 @@ namespace BlazorApp.Api.Services
         /// 读取指定渠道当前更新策略的目标版本与放量范围，用于设备列表判断「待升级 / 未放量」。
         /// 只读；渠道没有策略时返回 null。分店范围按当前有效分店的 StoreGUID 解析成分店代码，
         /// 与 <see cref="DoesPolicyTargetMatchAsync"/> 的口径一致。
+        /// 快照同时带上该渠道的额外规则：每台设备先看机器规则、再看分店规则，最后才是默认策略。
+        /// 默认策略和额外规则都没有时返回 null；只有额外规则时默认目标版本为空字符串。
         /// </summary>
         public async Task<WpfPolicyTargetSnapshot?> GetPolicyTargetSnapshotAsync(string? channel = null)
         {
             var normalizedChannel = NormalizeChannel(channel);
+            var defaultSnapshot = await LoadDefaultPolicySnapshotAsync(normalizedChannel);
+            var rules = await LoadRuleSnapshotsAsync(normalizedChannel);
+            if (rules.Count == 0)
+            {
+                return defaultSnapshot;
+            }
+
+            return (defaultSnapshot ?? new WpfPolicyTargetSnapshot(string.Empty, "all")).WithRules(rules);
+        }
+
+        private async Task<WpfPolicyTargetSnapshot?> LoadDefaultPolicySnapshotAsync(string normalizedChannel)
+        {
             var policy = await _db
                 .Queryable<WpfUpdatePolicy>()
                 .FirstAsync(x => x.Channel == normalizedChannel && !x.IsDeleted);
@@ -689,10 +723,28 @@ namespace BlazorApp.Api.Services
             var normalizedChannel = NormalizeChannel(channel);
             if (
                 !TryNormalizeVersion(currentVersion, out var normalizedCurrent)
-                || !TryParseVersion(normalizedCurrent, out _)
+                || !TryParseVersion(normalizedCurrent, out var currentParsed)
             )
             {
                 return await CheckUpdateAsync(channel, currentVersion);
+            }
+
+            // 额外规则优先于默认策略：指定机器的规则 → 指定分店的规则。
+            // 只有通过严格认证的设备才可能命中；身份缺失或无效的请求照旧只看默认策略。
+            if (deviceIdentity != null)
+            {
+                var rule = await FindMatchingRuleAsync(normalizedChannel, deviceIdentity);
+                if (rule != null)
+                {
+                    return await BuildUpdateCheckResponseAsync(
+                        normalizedChannel,
+                        normalizedCurrent,
+                        currentParsed,
+                        rule.TargetVersion,
+                        rule.MinimumSupportedVersion,
+                        rule.ForceUpdate
+                    );
+                }
             }
 
             var policy = await _db
@@ -740,10 +792,30 @@ namespace BlazorApp.Api.Services
                 );
             }
 
-            var policyTargetVersion = NormalizeVersionOrOriginal(policy.TargetVersion);
-            var policyMinimumVersion = NormalizeOptionalVersionOrOriginal(
-                policy.MinimumSupportedVersion
+            return await BuildUpdateCheckResponseAsync(
+                normalizedChannel,
+                normalizedCurrent,
+                currentParsed,
+                policy.TargetVersion,
+                policy.MinimumSupportedVersion,
+                policy.ForceUpdate
             );
+        }
+
+        /// <summary>
+        /// 按一组「目标版本 / 最低支持版本 / 是否强制」生成更新检查结果；默认策略和额外规则共用同一套判断。
+        /// </summary>
+        private async Task<ApiResponse<WpfUpdateCheckResponse>> BuildUpdateCheckResponseAsync(
+            string normalizedChannel,
+            string normalizedCurrent,
+            WpfVersion currentParsed,
+            string? storedTargetVersion,
+            string? storedMinimumVersion,
+            bool storedForceUpdate
+        )
+        {
+            var policyTargetVersion = NormalizeVersionOrOriginal(storedTargetVersion);
+            var policyMinimumVersion = NormalizeOptionalVersionOrOriginal(storedMinimumVersion);
             if (
                 !TryParseVersion(policyTargetVersion, out var targetParsed)
                 || (
@@ -782,7 +854,7 @@ namespace BlazorApp.Api.Services
             var response = new WpfUpdateCheckResponse
             {
                 UpdateAvailable = updateAvailable,
-                ForceUpdate = updateAvailable && (policy.ForceUpdate || forceByMinimum),
+                ForceUpdate = updateAvailable && (storedForceUpdate || forceByMinimum),
                 IsRollback = comparison > 0,
                 CurrentVersion = normalizedCurrent,
                 TargetVersion = policyTargetVersion,

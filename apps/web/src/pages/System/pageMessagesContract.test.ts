@@ -401,6 +401,22 @@ const pages = [
     registerImport: "from './advertisementsMessages.zh.json'",
     registerSource: 'src/pages/PosAdmin/Advertisements/index.tsx',
   },
+  {
+    name: 'WPF 版本管理',
+    keyPattern: /['"`](system\.wpfVersions\.[A-Za-z0-9_.]+)['"`]/g,
+    // 推送规则卡片和规则逻辑（错误码对应的文案键）也用本页的页面级文案
+    sources: [
+      'src/pages/System/WpfVersions/index.tsx',
+      'src/pages/System/WpfVersions/WpfUpdateRulesCard.tsx',
+      'src/pages/System/WpfVersions/ruleLogic.ts',
+    ],
+    messages: {
+      zh: 'src/pages/System/WpfVersions/wpfVersionsMessages.zh.json',
+      en: 'src/pages/System/WpfVersions/wpfVersionsMessages.en.json',
+    },
+    registerImport: "from './wpfVersionsMessages.zh.json'",
+    registerSource: 'src/pages/System/WpfVersions/index.tsx',
+  },
 ]
 
 for (const page of pages) {

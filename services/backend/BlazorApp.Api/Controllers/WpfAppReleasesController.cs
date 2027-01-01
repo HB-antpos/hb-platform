@@ -100,6 +100,95 @@ namespace BlazorApp.Api.Controllers
             return Ok(result);
         }
 
+        // ---- 额外推送规则：默认策略之外，指定分店 / 指定机器各走各的版本 ----
+        // 渠道一律只由路由决定，和默认策略接口同一口径。
+
+        [HttpGet("rules")]
+        [Authorize(Policy = Permissions.System.ViewAppDownloads)]
+        public async Task<IActionResult> GetRules([FromQuery] string channel = "production")
+        {
+            if (!TryNormalizeManagedChannel(channel, out var managedChannel))
+            {
+                return BadRequest(InvalidRuleChannel<WpfUpdateRuleListResponse>());
+            }
+
+            return Ok(await _targetingService.GetRulesAsync(managedChannel));
+        }
+
+        [HttpPost("rules/{channel}")]
+        [Authorize(Policy = Permissions.System.ManageAppDownloads)]
+        public async Task<IActionResult> CreateRule(
+            [FromRoute] string channel,
+            [FromBody] WpfUpdateRuleRequest request
+        )
+        {
+            if (!TryNormalizeManagedChannel(channel, out var managedChannel))
+            {
+                return BadRequest(InvalidRuleChannel<WpfUpdateRuleDto>());
+            }
+
+            var currentUser = User.Identity?.Name ?? "System";
+            return Ok(await _targetingService.SaveRuleAsync(managedChannel, null, request, currentUser));
+        }
+
+        [HttpPut("rules/{channel}/{id:guid}")]
+        [Authorize(Policy = Permissions.System.ManageAppDownloads)]
+        public async Task<IActionResult> UpdateRule(
+            [FromRoute] string channel,
+            [FromRoute] Guid id,
+            [FromBody] WpfUpdateRuleRequest request
+        )
+        {
+            if (!TryNormalizeManagedChannel(channel, out var managedChannel))
+            {
+                return BadRequest(InvalidRuleChannel<WpfUpdateRuleDto>());
+            }
+
+            var currentUser = User.Identity?.Name ?? "System";
+            return Ok(await _targetingService.SaveRuleAsync(managedChannel, id, request, currentUser));
+        }
+
+        [HttpDelete("rules/{channel}/{id:guid}")]
+        [Authorize(Policy = Permissions.System.ManageAppDownloads)]
+        public async Task<IActionResult> DeleteRule(
+            [FromRoute] string channel,
+            [FromRoute] Guid id,
+            [FromQuery] bool downgradeConfirmed = false
+        )
+        {
+            if (!TryNormalizeManagedChannel(channel, out var managedChannel))
+            {
+                return BadRequest(InvalidRuleChannel<bool>());
+            }
+
+            var currentUser = User.Identity?.Name ?? "System";
+            return Ok(await _targetingService.DeleteRuleAsync(managedChannel, id, downgradeConfirmed, currentUser));
+        }
+
+        // 只读预览，但会带出各机器的版本和分店，按管理权限放行。
+        [HttpPost("rules/{channel}/preview")]
+        [Authorize(Policy = Permissions.System.ManageAppDownloads)]
+        public async Task<IActionResult> PreviewRuleImpact(
+            [FromRoute] string channel,
+            [FromBody] WpfUpdateRuleImpactRequest request
+        )
+        {
+            if (!TryNormalizeManagedChannel(channel, out var managedChannel))
+            {
+                return BadRequest(InvalidRuleChannel<WpfUpdateRuleImpactDto>());
+            }
+
+            return Ok(await _targetingService.PreviewRuleImpactAsync(managedChannel, request));
+        }
+
+        private static ApiResponse<T> InvalidRuleChannel<T>()
+        {
+            return ApiResponse<T>.Error(
+                "Only production and preview policy channels are supported.",
+                "WPF_POLICY_CHANNEL_INVALID"
+            );
+        }
+
         [HttpGet("target-options/stores")]
         [Authorize(Policy = Permissions.System.ManageAppDownloads)]
         public async Task<IActionResult> GetTargetStoreOptions()

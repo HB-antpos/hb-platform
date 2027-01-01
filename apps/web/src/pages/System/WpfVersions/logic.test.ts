@@ -665,47 +665,57 @@ assertEqual(
   'WPF 下载二维码必须在真实渲染结果中保留四模块静区',
 )
 
+function loadPageMessages(localeName: 'en' | 'zh') {
+  // 推送规则相关的文案在页面目录里懒注册（不进首屏包），和全局语言文件合起来才是页面用到的全部文案。
+  return JSON.parse(readFileSync(
+    resolve(process.cwd(), `src/pages/System/WpfVersions/wpfVersionsMessages.${localeName}.json`),
+    'utf8',
+  )) as Record<string, unknown>
+}
+
 const localeKeys = collectWpfVersionLocaleKeys()
 const enLocale = loadLocale('en')
 const zhLocale = loadLocale('zh')
+const enPageMessages = loadPageMessages('en')
+const zhPageMessages = loadPageMessages('zh')
 
 assertTruthy(localeKeys.length > 0, 'WPF Versions page should reference at least one locale key')
 
 for (const localeKey of localeKeys) {
   assertTruthy(
-    typeof getNestedValue(enLocale, localeKey) === 'string',
+    typeof (getNestedValue(enLocale, localeKey) ?? getNestedValue(enPageMessages, localeKey)) === 'string',
     `English locale should define ${localeKey}`,
   )
   assertTruthy(
-    typeof getNestedValue(zhLocale, localeKey) === 'string',
+    typeof (getNestedValue(zhLocale, localeKey) ?? getNestedValue(zhPageMessages, localeKey)) === 'string',
     `Chinese locale should define ${localeKey}`,
   )
 }
 
 assertEqual(
-  getNestedValue(zhLocale, 'system.wpfVersions.setCurrent'),
-  '设为发布目标',
-  'WPF 中文操作文案应明确表示修改发布目标',
+  getNestedValue(zhPageMessages, 'system.wpfVersions.setDefault'),
+  '设为默认版本',
+  'WPF 中文操作文案应明确表示改的是默认版本（额外规则命中的机器不受影响）',
 )
 assertEqual(
-  getNestedValue(enLocale, 'system.wpfVersions.setCurrent'),
-  'Set as Release Target',
-  'WPF English action copy should identify the release target',
+  getNestedValue(enPageMessages, 'system.wpfVersions.setDefault'),
+  'Set as Default Version',
+  'WPF English action copy should identify the default version',
 )
 assertEqual(
-  getNestedValue(zhLocale, 'system.wpfVersions.setCurrentConfirm'),
-  '将此版本设为发布目标？客户端将在下次检查更新时获取该版本。',
-  'WPF 中文确认文案应说明客户端获取版本的时机',
+  getNestedValue(zhPageMessages, 'system.wpfVersions.setDefaultConfirm'),
+  '将此版本设为默认版本？没有被额外规则命中的收银机将在下次检查更新时获取该版本。',
+  'WPF 中文确认文案应说明哪些收银机、什么时候获取该版本',
 )
 assertEqual(
-  getNestedValue(enLocale, 'system.wpfVersions.setCurrentConfirm'),
-  'Set this version as the release target? Clients will receive it the next time they check for updates.',
+  getNestedValue(enPageMessages, 'system.wpfVersions.setDefaultConfirm'),
+  'Set this version as the default? Registers not matched by an extra rule will receive it the next time they check for updates.',
   'WPF English confirmation copy should explain when clients receive the target',
 )
 assertTruthy(
-  wpfVersionsPageSource.includes("t('system.wpfVersions.setCurrent', '设为发布目标')")
-    && wpfVersionsPageSource.includes("t('system.wpfVersions.setCurrentConfirm', '将此版本设为发布目标？客户端将在下次检查更新时获取该版本。')"),
-  'WPF 发布目标按钮的页面 fallback 文案必须与 locale 语义一致',
+  wpfVersionsPageSource.includes("t('system.wpfVersions.setDefault', '设为默认版本')")
+    && wpfVersionsPageSource.includes("t('system.wpfVersions.setDefaultConfirm', '将此版本设为默认版本？没有被额外规则命中的收银机将在下次检查更新时获取该版本。')"),
+  'WPF 默认版本按钮的页面 fallback 文案必须与 locale 语义一致',
 )
 assertTruthy(
   wpfVersionsPageSource.includes('name="targetScope"')

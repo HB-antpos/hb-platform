@@ -187,4 +187,130 @@ namespace BlazorApp.Shared.DTOs
         public DirectUploadSignature? DirectUpload { get; set; }
         public MultipartUploadInit? MultipartUpload { get; set; }
     }
+
+    // ---- 额外推送规则（默认策略之外，指定分店 / 指定机器各走各的版本） ----
+
+    /// <summary>
+    /// 一条额外推送规则。匹配顺序：指定机器的规则 → 指定分店的规则 → 默认策略。
+    /// </summary>
+    public class WpfUpdateRuleDto
+    {
+        public Guid Id { get; set; }
+        public string Channel { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string TargetVersion { get; set; } = string.Empty;
+        public string? MinimumSupportedVersion { get; set; }
+        public bool ForceUpdate { get; set; }
+        /// <summary>stores 或 devices。</summary>
+        public string TargetScope { get; set; } = "stores";
+        public List<string> TargetStoreGuids { get; set; } = new();
+        public List<int> TargetDeviceRegistrationIds { get; set; } = new();
+        public List<WpfUpdateTargetStoreSummaryDto> TargetStoreSummaries { get; set; } = new();
+        public List<WpfUpdateTargetDeviceSummaryDto> TargetDeviceSummaries { get; set; } = new();
+        public DateTime UpdatedAt { get; set; }
+        public string? UpdatedBy { get; set; }
+        /// <summary>命中这条规则的机器统计；没有机器名单（POSM 不可用）时为 null。</summary>
+        public WpfUpdateRuleStatsDto? Stats { get; set; }
+    }
+
+    /// <summary>
+    /// 命中某条规则（或默认策略）的机器数，按机器最近一次上报的版本和目标版本比较。
+    /// </summary>
+    public class WpfUpdateRuleStatsDto
+    {
+        public int Total { get; set; }
+        /// <summary>已是目标版本。</summary>
+        public int Latest { get; set; }
+        /// <summary>低于目标版本，待升级。</summary>
+        public int Behind { get; set; }
+        /// <summary>高于目标版本，下次检查更新会降级。</summary>
+        public int Ahead { get; set; }
+        /// <summary>没上报过版本。</summary>
+        public int Unreported { get; set; }
+    }
+
+    public class WpfUpdateRuleListResponse
+    {
+        public List<WpfUpdateRuleDto> Rules { get; set; } = new();
+        /// <summary>没被任何规则命中、走默认策略的机器统计；没有默认策略或没有机器名单时为 null。</summary>
+        public WpfUpdateRuleStatsDto? DefaultPolicyStats { get; set; }
+        /// <summary>规则和默认策略都没覆盖到的机器数（默认策略只放量到部分分店 / 机器时出现）。</summary>
+        public int NotTargetedCount { get; set; }
+    }
+
+    public class WpfUpdateRuleRequest
+    {
+        public string Name { get; set; } = string.Empty;
+        public string TargetVersion { get; set; } = string.Empty;
+        public string MinimumSupportedVersion { get; set; } = string.Empty;
+        public bool ForceUpdate { get; set; }
+        public string? TargetScope { get; set; } = "stores";
+        public List<string> TargetStoreGuids { get; set; } = new();
+        public List<int> TargetDeviceRegistrationIds { get; set; } = new();
+        /// <summary>保存后有机器会被降级时，必须显式确认才能保存。</summary>
+        public bool DowngradeConfirmed { get; set; }
+    }
+
+    /// <summary>
+    /// 预览一次规则改动的影响。Action = save 时带 Rule（RuleId 为空是新增），Action = delete 时只带 RuleId。
+    /// </summary>
+    public class WpfUpdateRuleImpactRequest
+    {
+        public string Action { get; set; } = "save";
+        public Guid? RuleId { get; set; }
+        public WpfUpdateRuleRequest? Rule { get; set; }
+    }
+
+    public class WpfUpdateRuleImpactDto
+    {
+        public int UpgradeCount { get; set; }
+        public int DowngradeCount { get; set; }
+        /// <summary>换了规则但已经是新目标版本，不会更新。</summary>
+        public int UnchangedCount { get; set; }
+        /// <summary>改动后规则和默认策略都覆盖不到，停在当前版本不再推送。</summary>
+        public int NotTargetedCount { get; set; }
+        /// <summary>受影响但没上报过版本、判断不了升降级的机器数；这些机器不在 Items 里。</summary>
+        public int UnreportedCount { get; set; }
+        public List<WpfUpdateRuleImpactItemDto> Items { get; set; } = new();
+    }
+
+    public class WpfUpdateRuleImpactItemDto
+    {
+        public int DeviceRegistrationId { get; set; }
+        public string? SystemDeviceNumber { get; set; }
+        public string? StoreCode { get; set; }
+        public string? StoreName { get; set; }
+        public string? CurrentVersion { get; set; }
+        /// <summary>rule / default / none。</summary>
+        public string BeforeSource { get; set; } = "none";
+        public string? BeforeRuleName { get; set; }
+        public string? BeforeTargetVersion { get; set; }
+        public string AfterSource { get; set; } = "none";
+        public string? AfterRuleName { get; set; }
+        public string? AfterTargetVersion { get; set; }
+        /// <summary>upgrade / downgrade / unchanged / notTargeted。</summary>
+        public string Change { get; set; } = "unchanged";
+    }
+
+    /// <summary>
+    /// 范围冲突的一项：这家分店或这台机器已经在同一渠道的另一条规则里。
+    /// </summary>
+    public class WpfUpdateRuleTargetConflictDto
+    {
+        public string? StoreGuid { get; set; }
+        public int? DeviceRegistrationId { get; set; }
+        public Guid RuleId { get; set; }
+        public string? RuleName { get; set; }
+    }
+
+    /// <summary>
+    /// 一台 Windows 收银机的最小信息，用来算规则命中和改动影响；绝不包含硬件识别码或授权码。
+    /// </summary>
+    public class WpfUpdateRosterDevice
+    {
+        public int DeviceRegistrationId { get; set; }
+        public string? SystemDeviceNumber { get; set; }
+        public string? StoreCode { get; set; }
+        public string? AppVersion { get; set; }
+    }
 }
