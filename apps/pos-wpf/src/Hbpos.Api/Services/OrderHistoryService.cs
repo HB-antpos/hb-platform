@@ -1,3 +1,4 @@
+using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.POSM;
 using Hbpos.Api.Data;
@@ -55,7 +56,9 @@ public sealed class SqlSugarOrderHistoryRepository(
     HbposSqlSugarContext dbContext,
     IStoreTimeZoneResolver storeTimeZoneResolver,
     IOrderCashSettlementStore? cashSettlements = null,
-    ILogger<SqlSugarOrderHistoryRepository>? logger = null) : IOrderHistoryRepository
+    ILogger<SqlSugarOrderHistoryRepository>? logger = null,
+    IOrderSetSaleColumns? setSaleColumns = null,
+    IProductSetCatalog? productSetCatalog = null) : IOrderHistoryRepository
 {
     public async Task<OrderHistoryQueryResponse> QueryAsync(
         OrderHistoryQueryRequest request,
@@ -463,9 +466,14 @@ public sealed class SqlSugarOrderHistoryRepository(
             .Select(orderGuid => orderGuid!)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var lines = await dbContext.PosmDb.Queryable<SalesOrderDetail>()
-            .Where(line => foundOrderGuidTexts.Contains(line.OrderGuid))
-            .ToListAsync(cancellationToken);
+        // 收银库加好套装三列之后，连同「卖的是哪个子项」一起读；没加好就和以前一样。
+        var lines = setSaleColumns?.IsReady == true
+            ? (await dbContext.PosmDb.Queryable<SalesOrderDetailSetSale>()
+                .Where(line => foundOrderGuidTexts.Contains(line.OrderGuid))
+                .ToListAsync(cancellationToken)).ToList<SalesOrderDetail>()
+            : await dbContext.PosmDb.Queryable<SalesOrderDetail>()
+                .Where(line => foundOrderGuidTexts.Contains(line.OrderGuid))
+                .ToListAsync(cancellationToken);
         var payments = await dbContext.PosmDb.Queryable<PaymentDetail>()
             .Where(payment => payment.OrderGuid != null && foundOrderGuidTexts.Contains(payment.OrderGuid))
             .ToListAsync(cancellationToken);
@@ -503,6 +511,19 @@ public sealed class SqlSugarOrderHistoryRepository(
             storeTimeZones[branchCode] = await storeTimeZoneResolver.ResolveAsync(branchCode, cancellationToken);
         }
 
+        // 整套卖的行要显示一套有几个子项，数量看内存里的套装档案；一家店只取一次，几十张单不能各等一回。
+        var productSets = new Dictionary<string, IReadOnlyDictionary<string, ProductSetDefinition>?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var branchCode in orders
+            .Where(order => (linesByOrder.GetValueOrDefault(order.OrderGuid ?? string.Empty) ?? []).Any(IsWholeSet))
+            .Select(order => order.BranchCode?.Trim() ?? string.Empty)
+            .Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            productSets[branchCode] = await productSetCatalog.TryGetAsync(
+                branchCode,
+                exception => logger?.LogWarning(exception, "OrderHistory product sets unavailable storeCode={StoreCode}", branchCode),
+                cancellationToken);
+        }
+
         var result = new Dictionary<Guid, OrderHistoryDetailsDto>();
         foreach (var order in orders)
         {
@@ -512,17 +533,22 @@ public sealed class SqlSugarOrderHistoryRepository(
             }
 
             var orderGuidText = order.OrderGuid!;
+            var branchCode = order.BranchCode?.Trim() ?? string.Empty;
             result[orderGuid] = MapDetails(
                 orderGuid,
                 order,
                 linesByOrder.GetValueOrDefault(orderGuidText) ?? [],
                 paymentsByOrder.GetValueOrDefault(orderGuidText) ?? [],
                 bankTransactionsByOrder.GetValueOrDefault(orderGuidText) ?? [],
-                storeTimeZones[order.BranchCode?.Trim() ?? string.Empty]);
+                storeTimeZones[branchCode],
+                productSets.GetValueOrDefault(branchCode));
         }
 
         return result;
     }
+
+    private static bool IsWholeSet(SalesOrderDetail line) =>
+        line is SalesOrderDetailSetSale { SetSaleKind: ProductSetSaleKinds.WholeSet };
 
     private static OrderHistoryDetailsDto MapDetails(
         Guid orderGuid,
@@ -530,7 +556,8 @@ public sealed class SqlSugarOrderHistoryRepository(
         IReadOnlyList<SalesOrderDetail> lines,
         IReadOnlyList<PaymentDetail> payments,
         IReadOnlyList<BankTransaction> bankTransactions,
-        TimeZoneInfo storeTimeZone)
+        TimeZoneInfo storeTimeZone,
+        IReadOnlyDictionary<string, ProductSetDefinition>? productSets)
     {
         var bankTransactionsByPayment = bankTransactions
             .Where(transaction => !string.IsNullOrWhiteSpace(transaction.PaymentGuid))
@@ -563,7 +590,11 @@ public sealed class SqlSugarOrderHistoryRepository(
                 OrderLineKind.Sale,
                 null,
                 null,
-                null)).ToList(),
+                null,
+                (line as SalesOrderDetailSetSale)?.SetSaleKind,
+                (line as SalesOrderDetailSetSale)?.SetCodeId,
+                (line as SalesOrderDetailSetSale)?.SetItemNumber,
+                IsWholeSet(line) ? productSets?.GetValueOrDefault(line.ProductCode.Trim())?.Children.Count : null)).ToList(),
             payments.Select(payment => new OrderHistoryPaymentDto(
                 ParseGuid(payment.PaymentGuid),
                 (PaymentMethodKind)payment.PaymentMethod,

@@ -51,6 +51,7 @@
     <Compile Include="StoreInventoryReceiptTests.cs" />
     <Compile Include="StoreInventoryReceiptGuardTests.cs" />
     <Compile Include="StoreInventoryRecalculationTests.cs" />
+    <Compile Include="StoreInventoryRecordedSetSaleTests.cs" />
     <Compile Include="StoreInventoryStockServiceTests.cs" />
     <Compile Include="StoreInventoryReceiptQueryTests.cs" />
     <Compile Include="StoreInventoryAccessTests.cs" />
@@ -445,6 +446,7 @@
     <Compile Include="ProductSetCodeHqIncrementalSyncTests.cs" />
     <Compile Include="ProductSetCodeReactServiceTests.cs" />
     <Compile Include="PosmSalesOrderReactServiceTests.cs" />
+    <Compile Include="PosmSalesOrderSetSaleTests.cs" />
     <Compile Include="PosmSalesOrderListRulesTests.cs" />
     <Compile Include="PosmSalesOrderSqlServerListQueryTests.cs" />
     <Compile Include="PosmSalesOrderListSqlServerIntegrationTests.cs" />

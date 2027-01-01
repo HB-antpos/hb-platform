@@ -198,6 +198,13 @@ public static class ServiceRegistration
         services.AddScoped<IOrderCashSettlementSchemaInitializer, SqlSugarOrderCashSettlementSchemaInitializer>();
         services.AddScoped<IInstallmentPaymentCashSettlementStore, SqlSugarInstallmentPaymentCashSettlementStore>();
         services.AddScoped<IInstallmentPaymentCashSettlementService, InstallmentPaymentCashSettlementService>();
+        // 卖的是套装的哪个子项：订单同步只管排队，后台先给收银库加好列再逐单补记；订单历史按「列加好没有」决定带不带。
+        services.AddSingleton<OrderSetSaleQueue>();
+        services.AddSingleton<IOrderSetSaleQueue>(sp => sp.GetRequiredService<OrderSetSaleQueue>());
+        services.AddSingleton<IOrderSetSaleColumns, OrderSetSaleColumns>();
+        services.AddSingleton<OrderSetSaleRecorder>();
+        services.AddScoped<OrderSetSaleStore>();
+        services.AddHostedService<OrderSetSaleBackgroundService>();
         services.AddScoped<IOrderSyncService, OrderSyncService>();
         services.AddScoped<ISharedHeldOrderPayloadProtector, SharedHeldOrderPayloadProtector>();
         services.AddScoped<ISharedHeldOrderRepository, SqlSugarSharedHeldOrderRepository>();
@@ -359,6 +366,8 @@ public static class ServiceRegistration
         services.AddSingleton<ICatalogIndexCache, CatalogIndexCache>();
         services.AddSingleton<ICatalogBaseDataCache, CatalogBaseDataCache>();
         services.AddSingleton<IPriceIndexBuilder, PriceIndexBuilder>();
+        // 各店的套装和子项：目录标子项货号、收单后认子项、历史回填共用的一份内存数据。
+        services.AddSingleton<IProductSetCatalog, ProductSetCatalog>();
         services.AddSingleton<IOrderSyncPlanner, OrderSyncPlanner>();
         // 门店时区缓存跨请求复用，内部按需创建作用域查询 HBweb 的门店表。
         services.AddSingleton<IStoreTimeZoneResolver, StoreTimeZoneResolver>();

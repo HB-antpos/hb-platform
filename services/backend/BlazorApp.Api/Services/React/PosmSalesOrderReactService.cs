@@ -7,6 +7,7 @@ using BlazorApp.Api.Data;
 using BlazorApp.Api.Features.PosmSalesOrders;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Shared.DTOs;
+using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.POSM;
 using SqlSugar;
@@ -22,6 +23,10 @@ namespace BlazorApp.Api.Services.React
 
         /// <summary>列表总耗时达到该值时记 Warning，进入中心日志表，便于盯住 3 秒目标。</summary>
         private const long SlowListWarningMilliseconds = 2000;
+
+        /// <summary>导出一次要取几千单的明细，按这么多单、这么多个商品一批分开查。</summary>
+        private const int OrdersPerQuery = 500;
+        private const int CodesPerQuery = 1000;
 
         public PosmSalesOrderReactService(
             POSMSqlSugarContext posmContext,
@@ -48,51 +53,13 @@ namespace BlazorApp.Api.Services.React
             var requestedSkip = ((long)pageNumber - 1L) * pageSize;
             var safeSkip = (int)Math.Min(requestedSkip, int.MaxValue);
 
-            var keyword = queryParams.Keyword?.Trim();
-            if (string.IsNullOrEmpty(keyword))
-            {
-                keyword = null;
-            }
-            // 关键词先在商品主档解析成商品编码；过宽时抛出拒绝异常，由控制器提示用户收窄。
-            var keywordCodes = keyword == null ? null : await ResolveKeywordProductCodesAsync(keyword);
-
-            // POS 写入的 OrderTime 是门店本地墙钟时间（非 UTC），日期与时段边界一律按墙钟直接比较。
-            PosmSalesOrderListPage page;
-            string path;
-            if (_posmContext.Db.CurrentConnectionConfig.DbType == DbType.SqlServer)
-            {
-                var command = PosmSalesOrderSqlServerListQuery.Build(
-                    queryParams,
-                    keyword,
-                    keywordCodes,
-                    safeSkip,
-                    pageSize
-                );
-                page = await PosmSalesOrderSqlServerListQuery.ExecuteAsync(
-                    (DbConnection)_posmContext.Db.Ado.Connection,
-                    command
-                );
-                path = command.Path;
-            }
-            else
-            {
-                // 非 SQL Server（测试用 SQLite）走 SqlSugar 表达式，筛选与关键词口径与上面一致。
-                page = await QueryWithSugarAsync(queryParams, keyword, keywordCodes, safeSkip, pageSize);
-                path = "sugar";
-            }
+            var (page, match, path) = await QueryPageAsync(queryParams, safeSkip, pageSize);
             var queryMilliseconds = stopwatch.ElapsedMilliseconds;
 
             var items = page.Rows;
-            await EnrichPageAsync(items, keywordCodes);
+            await EnrichPageAsync(items, match);
             await FillStoreInfoAsync(items);
-
-            int? statusFilter = queryParams.OrderType.HasValue && queryParams.OrderType.Value != OrderType.All
-                ? (int)queryParams.OrderType.Value
-                : null;
-            // 汇总不受状态筛选影响；分页总数只算当前状态。
-            var total = page.Summary
-                .Where(row => statusFilter == null || row.Status == statusFilter)
-                .Sum(row => row.OrderCount);
+            var total = CountOrders(page, queryParams);
 
             stopwatch.Stop();
             if (stopwatch.ElapsedMilliseconds >= SlowListWarningMilliseconds)
@@ -104,8 +71,8 @@ namespace BlazorApp.Api.Services.React
                         ? PosmSalesOrderListRules.CountDays(queryParams.StartDate.Value, queryParams.EndDate.Value)
                         : 0,
                     PosmSalesOrderListRules.IsSingleBranch(queryParams),
-                    keyword != null,
-                    keywordCodes?.Count ?? 0,
+                    match != null,
+                    match?.ProductCodes.Count ?? 0,
                     total,
                     queryMilliseconds,
                     stopwatch.ElapsedMilliseconds
@@ -122,6 +89,97 @@ namespace BlazorApp.Api.Services.React
             };
         }
 
+        public async Task<List<PosmSalesOrderDetailResponse>> GetSalesOrderExportAsync(PosmSalesOrderQueryParams queryParams)
+        {
+            var (page, _, _) = await QueryPageAsync(queryParams, 0, PosmSalesOrderListRules.MaxExportOrders);
+            var total = CountOrders(page, queryParams);
+            if (total > PosmSalesOrderListRules.MaxExportOrders)
+            {
+                throw new PosmSalesOrderQueryRejectedException(
+                    PosmSalesOrderListRules.ErrorExportTooManyOrders,
+                    $"当前条件有 {total} 单，一次最多导出 {PosmSalesOrderListRules.MaxExportOrders} 单；请缩短日期或选择分店。"
+                );
+            }
+
+            var orders = page.Rows.Where(order => !string.IsNullOrWhiteSpace(order.OrderGuid)).ToList();
+            await FillStoreInfoAsync(orders);
+            var saleLines = await LoadSaleLinesAsync(orders.Select(order => order.OrderGuid!));
+            var salesByOrder = saleLines.ToLookup(line => line.OrderGuid, _mapper.Map<PosmSalesOrderDetailDto>, StringComparer.OrdinalIgnoreCase);
+            var returnsByOrder = await LoadReturnLinesAsync(orders, saleLines);
+            await FillProductInfoAsync(
+                salesByOrder.SelectMany(lines => lines).Concat(returnsByOrder.SelectMany(lines => lines)).ToList()
+            );
+            return orders
+                .Select(order =>
+                {
+                    var sales = salesByOrder[order.OrderGuid!].ToList();
+                    var returns = returnsByOrder[order.OrderGuid!].ToList();
+                    order.HasRefundItems = order.Status == PosmSalesOrderListRules.RefundOrderStatus
+                        || returns.Count > 0
+                        || sales.Any(line => line.Quantity < 0);
+                    return new PosmSalesOrderDetailResponse
+                    {
+                        Order = order,
+                        OrderDetails = sales,
+                        ReturnDetails = returns,
+                    };
+                })
+                .ToList();
+        }
+
+        /// <summary>按筛选条件取一页订单和按状态汇总，列表和导出共用。没有关键词时 Match 为空。</summary>
+        private async Task<(PosmSalesOrderListPage Page, KeywordMatch? Match, string Path)> QueryPageAsync(
+            PosmSalesOrderQueryParams queryParams,
+            int skip,
+            int take
+        )
+        {
+            var keyword = queryParams.Keyword?.Trim();
+            if (string.IsNullOrEmpty(keyword))
+            {
+                keyword = null;
+            }
+            // 关键词先在商品主档解析成商品编码；过宽时抛出拒绝异常，由控制器提示用户收窄。
+            var match = keyword == null ? null : await ResolveKeywordAsync(keyword);
+
+            // POS 写入的 OrderTime 是门店本地墙钟时间（非 UTC），日期与时段边界一律按墙钟直接比较。
+            if (_posmContext.Db.CurrentConnectionConfig.DbType == DbType.SqlServer)
+            {
+                var command = PosmSalesOrderSqlServerListQuery.Build(
+                    queryParams,
+                    keyword,
+                    match?.ProductCodes,
+                    skip,
+                    take,
+                    match?.SetChildren,
+                    HasSetMarks(match)
+                );
+                var page = await PosmSalesOrderSqlServerListQuery.ExecuteAsync(
+                    (DbConnection)_posmContext.Db.Ado.Connection,
+                    command
+                );
+                return (page, match, command.Path);
+            }
+
+            // 非 SQL Server（测试用 SQLite）走 SqlSugar 表达式，筛选与关键词口径与上面一致。
+            return (await QueryWithSugarAsync(queryParams, keyword, match, skip, take), match, "sugar");
+        }
+
+        /// <summary>关键词对上了套装子项、收银库又记着每行卖的是哪个子项时，才需要去读那几列。</summary>
+        private bool HasSetMarks(KeywordMatch? match) =>
+            match is { SetChildren.Count: > 0 } && PosmSetSaleColumns.Exist(_posmContext.Db);
+
+        /// <summary>汇总不受状态筛选影响；总数只算当前状态。</summary>
+        private static int CountOrders(PosmSalesOrderListPage page, PosmSalesOrderQueryParams queryParams)
+        {
+            int? statusFilter = queryParams.OrderType.HasValue && queryParams.OrderType.Value != OrderType.All
+                ? (int)queryParams.OrderType.Value
+                : null;
+            return page.Summary
+                .Where(row => statusFilter == null || row.Status == statusFilter)
+                .Sum(row => row.OrderCount);
+        }
+
         /// <summary>
         /// SqlSugar 表达式版本（测试用 SQLite）：订单级条件 → 关键词 → 明细聚合 → 汇总与分页。
         /// 状态筛选只作用于分页，汇总保留全部状态，与 SQL Server 批处理一致。
@@ -129,7 +187,7 @@ namespace BlazorApp.Api.Services.React
         private async Task<PosmSalesOrderListPage> QueryWithSugarAsync(
             PosmSalesOrderQueryParams queryParams,
             string? keyword,
-            List<string>? keywordCodes,
+            KeywordMatch? match,
             int skip,
             int pageSize
         )
@@ -251,11 +309,13 @@ namespace BlazorApp.Api.Services.React
             if (keyword != null)
             {
                 // 口径与 SQL Server 批处理一致：关键词像订单号片段时匹配订单号；商品按主档解析出的编码（含关键词本身）匹配明细。
-                var codes = keywordCodes ?? new List<string> { keyword };
+                var codes = match?.ProductCodes ?? new List<string> { keyword };
+                var setChildOrderGuids = await LoadSetChildOrderGuidsAsync(match);
                 if (PosmSalesOrderListRules.IsOrderNumberFragment(keyword))
                 {
                     baseQuery = baseQuery.Where((o, d) =>
                         (o.OrderGuid != null && o.OrderGuid.Contains(keyword))
+                        || (o.OrderGuid != null && setChildOrderGuids.Contains(o.OrderGuid))
                         || SqlFunc
                             .Subqueryable<SalesOrderDetail>()
                             .Where(detail => detail.OrderGuid == o.OrderGuid && codes.Contains(detail.ProductCode))
@@ -265,7 +325,8 @@ namespace BlazorApp.Api.Services.React
                 else
                 {
                     baseQuery = baseQuery.Where((o, d) =>
-                        SqlFunc
+                        (o.OrderGuid != null && setChildOrderGuids.Contains(o.OrderGuid))
+                        || SqlFunc
                             .Subqueryable<SalesOrderDetail>()
                             .Where(detail => detail.OrderGuid == o.OrderGuid && codes.Contains(detail.ProductCode))
                             .Any()
@@ -383,7 +444,7 @@ namespace BlazorApp.Api.Services.React
         /// 只为当前页补齐种数、件数、命中商品与支付方式：两次按订单号的小查询，
         /// 替代原先对整个日期范围 JOIN 明细后 GROUP BY。
         /// </summary>
-        private async Task EnrichPageAsync(List<PosmSalesOrderDto> items, List<string>? keywordCodes)
+        private async Task EnrichPageAsync(List<PosmSalesOrderDto> items, KeywordMatch? match)
         {
             var guids = items
                 .Select(item => item.OrderGuid)
@@ -402,9 +463,9 @@ namespace BlazorApp.Api.Services.React
                 .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
 
             Dictionary<string, List<PosmSalesOrderMatchedProductDto>>? matchedByOrder = null;
-            if (keywordCodes != null)
+            if (match != null)
             {
-                matchedByOrder = await BuildMatchedProductsAsync(detailRows, keywordCodes);
+                matchedByOrder = await BuildMatchedProductsAsync(detailRows, match);
             }
 
             foreach (var item in items)
@@ -502,8 +563,27 @@ namespace BlazorApp.Api.Services.React
         private sealed class DetailTextRow
         {
             public string? OrderDetailGuid { get; set; }
+            public string? OrderGuid { get; set; }
+            public string? ProductCode { get; set; }
             public string? ProductName { get; set; }
             public string? Barcode { get; set; }
+            public byte? SetSaleKind { get; set; }
+            public string? SetCodeId { get; set; }
+            public string? SetItemNumber { get; set; }
+        }
+
+        /// <summary>关键词对上的商品：ProductCodes 是整个商品都算命中的编码；SetChildren 是只有某个子项对上的套装。</summary>
+        private sealed record KeywordMatch(List<string> ProductCodes, List<PosmSalesOrderSetChild> SetChildren)
+        {
+            private readonly ILookup<string, PosmSalesOrderSetChild> _childrenByProduct =
+                SetChildren.ToLookup(child => child.ProductCode, StringComparer.OrdinalIgnoreCase);
+
+            public bool HasChildOf(string productCode) => _childrenByProduct.Contains(productCode);
+
+            /// <summary>这一行明细卖的是不是对上的那几个子项之一。</summary>
+            public bool IsChildSale(DetailTextRow? line) =>
+                line?.ProductCode != null
+                && _childrenByProduct[line.ProductCode].Any(child => child.IsSoldBy(line.SetSaleKind, line.SetCodeId, line.Barcode));
         }
 
         /// <summary>
@@ -523,15 +603,57 @@ namespace BlazorApp.Api.Services.React
                 })
                 .ToListAsync();
 
-        /// <summary>明细行中编码属于关键词解析结果的即为命中商品；同一订单同一商品多行（不同折扣）合并并累计数量。</summary>
+        /// <param name="withSetMarks">连收单时记的套装子项一起取；收银库还没加那几列时不能取。</param>
+        private static Task<List<DetailTextRow>> SelectTextRowsAsync(ISugarQueryable<SalesOrderDetail> lines, bool withSetMarks)
+        {
+            var (kind, setCodeId, setItemNumber) = PosmSetSaleColumns.Select(withSetMarks);
+            return lines
+                .Select(detail => new DetailTextRow
+                {
+                    OrderDetailGuid = detail.OrderDetailGuid,
+                    OrderGuid = detail.OrderGuid,
+                    ProductCode = detail.ProductCode,
+                    ProductName = detail.ProductName,
+                    Barcode = detail.Barcode,
+                    SetSaleKind = SqlFunc.MappingColumn<byte?>(kind),
+                    SetCodeId = SqlFunc.MappingColumn<string>(setCodeId),
+                    SetItemNumber = SqlFunc.MappingColumn<string>(setItemNumber),
+                })
+                .ToListAsync();
+        }
+
+        /// <summary>卖过命中子项的订单号。只有测试用的 SQLite 路径用它，生产在 SQL 批处理里按同一个判断算。</summary>
+        private async Task<List<string>> LoadSetChildOrderGuidsAsync(KeywordMatch? match)
+        {
+            if (match is not { SetChildren.Count: > 0 })
+            {
+                return [];
+            }
+            var productCodes = match.SetChildren.Select(child => child.ProductCode).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var lines = await SelectTextRowsAsync(
+                _posmContext.Db.Queryable<SalesOrderDetail>().Where(detail => productCodes.Contains(detail.ProductCode)),
+                HasSetMarks(match)
+            );
+            return lines
+                .Where(line => line.OrderGuid != null && match.IsChildSale(line))
+                .Select(line => line.OrderGuid!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        /// <summary>
+        /// 明细行中编码属于关键词解析结果的即为命中商品；同一订单同一商品多行（不同折扣）合并并累计数量。
+        /// 关键词只对上套装里某个子项的，只算卖的是这个子项的行，并带上小票行上记的子项货号。
+        /// </summary>
         private async Task<Dictionary<string, List<PosmSalesOrderMatchedProductDto>>> BuildMatchedProductsAsync(
             List<DetailRow> detailRows,
-            IReadOnlyCollection<string> keywordCodes
+            KeywordMatch match
         )
         {
-            var codeSet = new HashSet<string>(keywordCodes, StringComparer.OrdinalIgnoreCase);
+            var codeSet = new HashSet<string>(match.ProductCodes, StringComparer.OrdinalIgnoreCase);
             var hits = detailRows
-                .Where(row => row.OrderGuid != null && row.ProductCode != null && codeSet.Contains(row.ProductCode))
+                .Where(row => row.OrderGuid != null && row.ProductCode != null
+                    && (codeSet.Contains(row.ProductCode) || match.HasChildOf(row.ProductCode)))
                 .ToList();
             var result = new Dictionary<string, List<PosmSalesOrderMatchedProductDto>>(StringComparer.OrdinalIgnoreCase);
             if (hits.Count == 0)
@@ -549,38 +671,39 @@ namespace BlazorApp.Api.Services.React
                 .ToList();
             var texts = hitIds.Count == 0
                 ? new Dictionary<string, DetailTextRow>(StringComparer.OrdinalIgnoreCase)
-                : (await _posmContext
-                    .Db.Queryable<SalesOrderDetail>()
-                    .Where(detail => hitIds.Contains(detail.OrderDetailGuid))
-                    .Select(detail => new DetailTextRow
-                    {
-                        OrderDetailGuid = detail.OrderDetailGuid,
-                        ProductName = detail.ProductName,
-                        Barcode = detail.Barcode,
-                    })
-                    .ToListAsync())
+                : (await SelectTextRowsAsync(
+                    _posmContext.Db.Queryable<SalesOrderDetail>().Where(detail => hitIds.Contains(detail.OrderDetailGuid)),
+                    HasSetMarks(match)
+                ))
                     .Where(row => row.OrderDetailGuid != null)
                     .GroupBy(row => row.OrderDetailGuid!, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
             DetailTextRow? TextOf(DetailRow row) =>
                 row.OrderDetailGuid != null && texts.TryGetValue(row.OrderDetailGuid, out var text) ? text : null;
+            if (match.SetChildren.Count > 0)
+            {
+                hits = hits.Where(row => codeSet.Contains(row.ProductCode!) || match.IsChildSale(TextOf(row))).ToList();
+            }
 
             foreach (var orderGroup in hits.GroupBy(row => row.OrderGuid!, StringComparer.OrdinalIgnoreCase))
             {
                 result[orderGroup.Key] = orderGroup
                     .GroupBy(row => row.ProductCode!, StringComparer.OrdinalIgnoreCase)
-                    .Select(productGroup => new PosmSalesOrderMatchedProductDto
-                    {
-                        ProductCode = productGroup.Key,
-                        ItemNumber = masters.TryGetValue(productGroup.Key, out var master) ? master.ItemNumber : null,
-                        ProductName = productGroup
-                            .Select(row => TextOf(row)?.ProductName)
-                            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)),
-                        Barcode = productGroup
-                            .Select(row => TextOf(row)?.Barcode)
-                            .FirstOrDefault(barcode => !string.IsNullOrWhiteSpace(barcode)),
-                        Quantity = productGroup.Sum(row => row.Quantity ?? 0),
-                    })
+                    .SelectMany(productGroup => productGroup
+                        .GroupBy(row => match.HasChildOf(productGroup.Key) ? TextOf(row)?.SetItemNumber ?? string.Empty : string.Empty)
+                        .Select(rows => new PosmSalesOrderMatchedProductDto
+                        {
+                            ProductCode = productGroup.Key,
+                            ItemNumber = masters.TryGetValue(productGroup.Key, out var master) ? master.ItemNumber : null,
+                            SetItemNumber = rows.Key.Length == 0 ? null : rows.Key,
+                            ProductName = rows
+                                .Select(row => TextOf(row)?.ProductName)
+                                .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)),
+                            Barcode = rows
+                                .Select(row => TextOf(row)?.Barcode)
+                                .FirstOrDefault(barcode => !string.IsNullOrWhiteSpace(barcode)),
+                            Quantity = rows.Sum(row => row.Quantity ?? 0),
+                        }))
                     .ToList();
             }
             return result;
@@ -648,10 +771,10 @@ namespace BlazorApp.Api.Services.React
             }
 
             // 命中条件必须与列表关键词过滤保持一致（同一套编码解析），否则会出现"被搜出来却没有命中商品"的订单。
-            List<string> codes;
+            KeywordMatch match;
             try
             {
-                codes = await ResolveKeywordProductCodesAsync(normalizedKeyword);
+                match = await ResolveKeywordAsync(normalizedKeyword);
             }
             catch (PosmSalesOrderQueryRejectedException)
             {
@@ -659,7 +782,7 @@ namespace BlazorApp.Api.Services.React
             }
 
             var detailRows = await LoadDetailRowsAsync(guids);
-            var matched = await BuildMatchedProductsAsync(detailRows, codes);
+            var matched = await BuildMatchedProductsAsync(detailRows, match);
             return new Dictionary<string, List<PosmSalesOrderMatchedProductDto>>(matched, StringComparer.Ordinal);
         }
 
@@ -669,11 +792,13 @@ namespace BlazorApp.Api.Services.React
         /// POSM 明细不做名称/条码模糊匹配：那需要逐条回表读取，全部分店长区间无法在 3 秒内完成；
         /// 2026-09-19 核对近两周 30,765 个明细商品编码，主档覆盖 99.96%。
         /// 主档不可用时退回只按关键词本身匹配，列表不能整体失败。
+        /// 套装子项的货号、条码不在主档里，另外从多码表找。
         /// </summary>
-        private async Task<List<string>> ResolveKeywordProductCodesAsync(string keyword)
+        private async Task<KeywordMatch> ResolveKeywordAsync(string keyword)
         {
             var limit = PosmSalesOrderListRules.MaxKeywordProductCodes + 1;
             List<string?> codes;
+            var setChildren = new List<PosmSalesOrderSetChild>();
             try
             {
                 if (_context.Db.CurrentConnectionConfig.DbType == DbType.SqlServer)
@@ -715,7 +840,8 @@ namespace BlazorApp.Api.Services.React
                         .ToListAsync();
                 }
 
-                if (codes.Count == 0)
+                setChildren = await FindSetChildrenAsync(keyword, exactBarcode: false);
+                if (codes.Count == 0 && setChildren.Count == 0)
                 {
                     // 都没有才换写法再找：iOS 相机去掉的前导 0，或外箱箱码换算出的单件条码。
                     foreach (var barcode in BarcodeVariants.GetLookupFallbacks(keyword))
@@ -726,7 +852,11 @@ namespace BlazorApp.Api.Services.React
                             .Select(p => p.ProductCode)
                             .Take(limit)
                             .ToListAsync();
-                        if (codes.Count > 0)
+                        if (codes.Count == 0)
+                        {
+                            setChildren = await FindSetChildrenAsync(barcode, exactBarcode: true);
+                        }
+                        if (codes.Count > 0 || setChildren.Count > 0)
                         {
                             break;
                         }
@@ -747,16 +877,60 @@ namespace BlazorApp.Api.Services.React
                 );
             }
 
-            return codes
+            var productCodes = codes
                 .Where(code => !string.IsNullOrWhiteSpace(code))
                 .Select(code => code!.Trim())
                 .Append(keyword)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+            // 整个商品都对上了的套装，不用再分子项。
+            var wholeProducts = new HashSet<string>(productCodes, StringComparer.OrdinalIgnoreCase);
+            return new KeywordMatch(productCodes, setChildren.Where(child => !wholeProducts.Contains(child.ProductCode)).ToList());
         }
 
-        /// <summary>按商品编码回查主档货号与图片，供命中提示与明细行展示。</summary>
-        private async Task<Dictionary<string, (string? ItemNumber, string? Image)>> LookupProductMastersAsync(
+        /// <summary>
+        /// 货号或条码里有这个关键词的套装子项。含停用、已删除的：以前的小票里还有。一品多码的副码不算子项，照旧只能按主商品搜。
+        /// 查不到只影响按子项搜索，不能连累列表。
+        /// </summary>
+        /// <param name="exactBarcode">只认条码完全相同的，给换了写法的条码用。</param>
+        private async Task<List<PosmSalesOrderSetChild>> FindSetChildrenAsync(string keyword, bool exactBarcode)
+        {
+            try
+            {
+                var upper = keyword.ToUpperInvariant();
+                var query = _context
+                    .Db.Queryable<ProductSetCode>()
+                    .InnerJoin<Product>((code, product) => code.ProductCode == product.ProductCode)
+                    .Where((code, product) =>
+                        product.ProductType == ProductSetStructure.SetProductType
+                        || (code.SetType == ProductSetStructure.ChildSetType
+                            && (product.ProductType == null || product.ProductType != ProductSetStructure.MultiCodeProductType))
+                    );
+                query = exactBarcode
+                    ? query.Where((code, product) => code.SetBarcode == keyword)
+                    : query.Where((code, product) =>
+                        SqlFunc.CharIndexNew(SqlFunc.ToUpper(code.SetItemNumber), upper) > 0
+                        || SqlFunc.CharIndexNew(SqlFunc.ToUpper(code.SetBarcode), upper) > 0
+                    );
+                var rows = await query
+                    .Select((code, product) => new { code.ProductCode, code.SetCodeId, code.SetBarcode })
+                    .ToListAsync();
+                return rows
+                    .Select(row => new PosmSalesOrderSetChild(row.ProductCode.Trim(), row.SetCodeId, NullIfBlank(row.SetBarcode)))
+                    .Distinct()
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "按套装子项解析关键词失败，关键词将只按主商品匹配");
+                return [];
+            }
+        }
+
+        private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+        /// <summary>按商品编码回查主档货号、图片和名称，供命中提示与明细行展示。</summary>
+        private async Task<Dictionary<string, (string? ItemNumber, string? Image, string? Name)>> LookupProductMastersAsync(
             IEnumerable<string> productCodes
         )
         {
@@ -765,7 +939,7 @@ namespace BlazorApp.Api.Services.React
                 .Where(code => code.Length > 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            var result = new Dictionary<string, (string? ItemNumber, string? Image)>(StringComparer.OrdinalIgnoreCase);
+            var result = new Dictionary<string, (string? ItemNumber, string? Image, string? Name)>(StringComparer.OrdinalIgnoreCase);
             if (codes.Count == 0)
             {
                 return result;
@@ -773,21 +947,26 @@ namespace BlazorApp.Api.Services.React
 
             try
             {
-                var products = await _context
-                    .Db.Queryable<Product>()
-                    .Where(p => p.ProductCode != null && codes.Contains(p.ProductCode))
-                    .Select(p => new { p.ProductCode, p.ItemNumber, p.ProductImage })
-                    .ToListAsync();
-                foreach (var product in products)
+                foreach (var chunk in codes.Chunk(CodesPerQuery))
                 {
-                    if (string.IsNullOrWhiteSpace(product.ProductCode))
+                    var chunkCodes = chunk.ToList();
+                    var products = await _context
+                        .Db.Queryable<Product>()
+                        .Where(p => p.ProductCode != null && chunkCodes.Contains(p.ProductCode))
+                        .Select(p => new { p.ProductCode, p.ItemNumber, p.ProductImage, p.ProductName })
+                        .ToListAsync();
+                    foreach (var product in products)
                     {
-                        continue;
+                        if (string.IsNullOrWhiteSpace(product.ProductCode))
+                        {
+                            continue;
+                        }
+                        result[product.ProductCode] = (
+                            NullIfBlank(product.ItemNumber),
+                            NullIfBlank(product.ProductImage),
+                            NullIfBlank(product.ProductName)
+                        );
                     }
-                    result[product.ProductCode] = (
-                        string.IsNullOrWhiteSpace(product.ItemNumber) ? null : product.ItemNumber.Trim(),
-                        string.IsNullOrWhiteSpace(product.ProductImage) ? null : product.ProductImage.Trim()
-                    );
                 }
             }
             catch (Exception ex)
@@ -817,9 +996,7 @@ namespace BlazorApp.Api.Services.React
                     };
                 }
 
-                var orderDetails = await _posmContext.SalesOrderDetailDb.GetListAsync(d =>
-                    d.OrderGuid == orderGuid
-                );
+                var orderDetails = await LoadSaleLinesAsync(new[] { orderGuid });
 
                 var paymentDetails = await _posmContext.PaymentDetailDb.GetListAsync(p =>
                     p.OrderGuid == orderGuid
@@ -861,23 +1038,23 @@ namespace BlazorApp.Api.Services.React
                 }
 
                 var detailDtos = _mapper.Map<List<PosmSalesOrderDetailDto>>(orderDetails);
-                // 货号与商品图来自主档，POSM 明细本身不存；主档没有的商品只显示编码。
-                var masters = await LookupProductMastersAsync(
-                    detailDtos.Select(d => d.ProductCode).Where(code => !string.IsNullOrWhiteSpace(code))!
-                );
-                foreach (var detail in detailDtos)
+                List<PosmSalesOrderReturnDetailDto>? returnDtos = null;
+                try
                 {
-                    if (detail.ProductCode != null && masters.TryGetValue(detail.ProductCode, out var master))
-                    {
-                        detail.ItemNumber = master.ItemNumber;
-                        detail.ProductImage = master.Image;
-                    }
+                    returnDtos = (await LoadReturnLinesAsync(new[] { orderDto }, orderDetails))[orderGuid].ToList();
                 }
+                catch (Exception ex)
+                {
+                    // 退货行查不到时销售行照常显示。
+                    _logger.LogError(ex, "查询订单里的退货行失败，详情将不显示退货行");
+                }
+                await FillProductInfoAsync(detailDtos.Concat(returnDtos ?? []).ToList());
 
                 var response = new PosmSalesOrderDetailResponse
                 {
                     Order = orderDto,
                     OrderDetails = detailDtos,
+                    ReturnDetails = returnDtos,
                     PaymentDetails = _mapper.Map<List<PosmPaymentDetailDto>>(paymentDetails),
                 };
 
@@ -896,6 +1073,174 @@ namespace BlazorApp.Api.Services.React
                     Message = ex.Message,
                 };
             }
+        }
+
+        /// <summary>一批订单的销售明细；收银库记着每行卖的是哪个子项时，连那几列一起取（<see cref="SalesOrderDetailSetSale"/>）。</summary>
+        private async Task<List<SalesOrderDetail>> LoadSaleLinesAsync(IEnumerable<string> orderGuids)
+        {
+            var recorded = PosmSetSaleColumns.Exist(_posmContext.Db);
+            var lines = new List<SalesOrderDetail>();
+            foreach (var chunk in orderGuids.Chunk(OrdersPerQuery))
+            {
+                var guids = chunk.ToList();
+                lines.AddRange(recorded
+                    ? await _posmContext.Db.Queryable<SalesOrderDetailSetSale>().Where(line => guids.Contains(line.OrderGuid)).ToListAsync()
+                    : await _posmContext.Db.Queryable<SalesOrderDetail>().Where(line => guids.Contains(line.OrderGuid)).ToListAsync());
+            }
+            return lines;
+        }
+
+        /// <summary>
+        /// 一批订单里夹带的退货行，按订单号分组。
+        /// 旧 POS 会把同一件退货记两遍：销售明细里一行负数，退货表里又一行，行号还不一样。都列出来就重复了，
+        /// 所以退款单（Status=3）不看；又卖又退的单，同一个商品在销售明细里已经有负数行的也不列。
+        /// </summary>
+        /// <param name="saleLines">这批订单的销售明细。</param>
+        private async Task<ILookup<string, PosmSalesOrderReturnDetailDto>> LoadReturnLinesAsync(
+            IEnumerable<PosmSalesOrderDto> orders,
+            IEnumerable<SalesOrderDetail> saleLines
+        )
+        {
+            var db = _posmContext.Db;
+            var recorded = PosmSetSaleColumns.Exist(db);
+            var records = new List<SalesReturnRecord>();
+            foreach (var chunk in orders
+                .Where(order => order.OrderGuid != null && order.Status != PosmSalesOrderListRules.RefundOrderStatus)
+                .Select(order => order.OrderGuid!)
+                .Chunk(OrdersPerQuery))
+            {
+                var guids = chunk.ToList();
+                records.AddRange(recorded
+                    ? await db.Queryable<SalesReturnRecordSetSale>().Where(record => guids.Contains(record.ReturnOrderGuid)).ToListAsync()
+                    : await db.Queryable<SalesReturnRecord>().Where(record => guids.Contains(record.ReturnOrderGuid)).ToListAsync());
+            }
+            var negativeSales = saleLines
+                .Where(line => line.Quantity < 0)
+                .Select(line => OrderProductKey(line.OrderGuid, line.ProductCode))
+                .ToHashSet();
+            records.RemoveAll(record => negativeSales.Contains(OrderProductKey(record.ReturnOrderGuid, record.ProductCode)));
+
+            // 退货表里只有商品和金额，卖的时候扫的码、单价、商品名在原小票那一行。
+            var originals = new Dictionary<string, SalesOrderDetail>(StringComparer.OrdinalIgnoreCase);
+            var soldAt = new Dictionary<string, DateTime?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var chunk in records.Chunk(OrdersPerQuery))
+            {
+                var lineGuids = chunk.Select(record => record.OriginalOrderDetailGuid).Where(guid => !string.IsNullOrWhiteSpace(guid)).Distinct().ToList();
+                var lines = lineGuids.Count == 0
+                    ? []
+                    : recorded
+                        ? (await db.Queryable<SalesOrderDetailSetSale>().Where(line => lineGuids.Contains(line.OrderDetailGuid)).ToListAsync()).ToList<SalesOrderDetail>()
+                        : await db.Queryable<SalesOrderDetail>().Where(line => lineGuids.Contains(line.OrderDetailGuid)).ToListAsync();
+                foreach (var line in lines)
+                {
+                    originals[line.OrderDetailGuid] = line;
+                }
+                var orderGuids = chunk.Select(record => record.OriginalOrderGuid).Where(guid => !string.IsNullOrWhiteSpace(guid)).Distinct().ToList();
+                foreach (var order in orderGuids.Count == 0
+                    ? []
+                    : await db.Queryable<SalesOrder>()
+                        .Where(order => orderGuids.Contains(order.OrderGuid))
+                        .Select(order => new PosmSalesOrderDto { OrderGuid = order.OrderGuid, OrderTime = order.OrderTime })
+                        .ToListAsync())
+                {
+                    soldAt[order.OrderGuid!] = order.OrderTime;
+                }
+            }
+            return records.ToLookup(
+                record => record.ReturnOrderGuid,
+                record => ToReturnLine(
+                    record,
+                    originals.GetValueOrDefault(record.OriginalOrderDetailGuid ?? string.Empty),
+                    soldAt.GetValueOrDefault(record.OriginalOrderGuid ?? string.Empty)),
+                StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static (string, string) OrderProductKey(string? orderGuid, string? productCode) =>
+            ((orderGuid ?? string.Empty).ToUpperInvariant(), (productCode ?? string.Empty).Trim().ToUpperInvariant());
+
+        private static PosmSalesOrderReturnDetailDto ToReturnLine(SalesReturnRecord record, SalesOrderDetail? original, DateTime? soldAt)
+        {
+            var productCode = NullIfBlank(record.ProductCode) ?? NullIfBlank(original?.ProductCode);
+            if (!string.Equals(original?.ProductCode?.Trim(), productCode, StringComparison.OrdinalIgnoreCase))
+            {
+                original = null;
+            }
+            // 退货行自己没记过子项的，跟着原小票那一行。
+            var mark = record as SalesReturnRecordSetSale;
+            var originalMark = original as SalesOrderDetailSetSale;
+            var useOriginal = mark?.SetSaleKind == null;
+            var quantity = Math.Abs(record.ReturnQuantity ?? 0m);
+            var amount = Math.Abs(record.ReturnAmount ?? 0m);
+            return new PosmSalesOrderReturnDetailDto
+            {
+                ProductCode = productCode,
+                ProductName = NullIfBlank(original?.ProductName),
+                Barcode = NullIfBlank(original?.Barcode),
+                SetSaleKind = useOriginal ? originalMark?.SetSaleKind : mark?.SetSaleKind,
+                SetItemNumber = useOriginal ? originalMark?.SetItemNumber : mark?.SetItemNumber,
+                Quantity = -(int)quantity,
+                UnitPrice = original?.Price ?? (quantity == 0m ? amount : Math.Round(amount / quantity, 2)),
+                ActualAmount = -amount,
+                OriginalOrderGuid = NullIfBlank(record.OriginalOrderGuid),
+                OriginalOrderTime = soldAt,
+            };
+        }
+
+        /// <summary>
+        /// 明细行上补主档的货号、图片（主档没有的商品只显示编码），没有名称的补名称；整套卖的、没分出子项的补上这个套装有几个子项。
+        /// </summary>
+        private async Task FillProductInfoAsync(IReadOnlyCollection<PosmSalesOrderDetailDto> lines)
+        {
+            var masters = await LookupProductMastersAsync(lines.Select(line => line.ProductCode).Where(code => !string.IsNullOrWhiteSpace(code))!);
+            var setLines = lines.Where(line =>
+                line.ProductCode != null && line.SetSaleKind is ProductSetSaleKinds.WholeSet or ProductSetSaleKinds.Unresolved).ToList();
+            var childCounts = await CountSetChildrenAsync(setLines.Select(line => line.ProductCode!.Trim()));
+            foreach (var line in lines)
+            {
+                if (line.ProductCode != null && masters.TryGetValue(line.ProductCode, out var master))
+                {
+                    line.ItemNumber = master.ItemNumber;
+                    line.ProductImage = master.Image;
+                    line.ProductName ??= master.Name;
+                }
+            }
+            foreach (var line in setLines)
+            {
+                line.SetChildCount = childCounts.TryGetValue(line.ProductCode!.Trim(), out var count) ? count : null;
+            }
+        }
+
+        /// <summary>套装现在有几个子项；已经不是套装的不在结果里。只是展示用，查不到就不显示。</summary>
+        private async Task<Dictionary<string, int>> CountSetChildrenAsync(IEnumerable<string> productCodes)
+        {
+            var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (var chunk in productCodes.Distinct(StringComparer.OrdinalIgnoreCase).Chunk(CodesPerQuery))
+                {
+                    var codes = chunk.ToList();
+                    var rows = await _context
+                        .Db.Queryable<ProductSetCode>()
+                        .InnerJoin<Product>((code, product) => code.ProductCode == product.ProductCode)
+                        .Where((code, product) => codes.Contains(code.ProductCode) && code.IsActive && !code.IsDeleted)
+                        .Select((code, product) => new { code.ProductCode, code.SetCodeId, code.SetItemNumber, code.SetType, product.ProductType })
+                        .ToListAsync();
+                    foreach (var product in rows.GroupBy(row => row.ProductCode.Trim(), StringComparer.OrdinalIgnoreCase))
+                    {
+                        var children = ProductSetStructure.ResolveChildren(
+                            product.First().ProductType, product, row => row.SetType, row => row.SetItemNumber, row => row.SetCodeId);
+                        if (children.Count > 0)
+                        {
+                            result[product.Key] = children.Count;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "查询套装子项数失败，明细行将不显示子项数");
+            }
+            return result;
         }
     }
 }

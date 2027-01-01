@@ -88,7 +88,9 @@ public sealed record OrderLineSyncDto(
     OrderLineKind Kind = OrderLineKind.Sale,
     string? ReturnSourceKey = null,
     Guid? OriginalOrderGuid = null,
-    Guid? OriginalOrderDetailGuid = null);
+    Guid? OriginalOrderDetailGuid = null,
+    // 卖的是套装里的哪个子项：目录行上的 SetCodeId 原样带回。可选且只在末尾追加：旧收银端不带，服务端就按扫的码去认。
+    string? SetCodeId = null);
 
 public sealed record PaymentSyncDto(
     Guid PaymentGuid,
@@ -254,7 +256,14 @@ public sealed record OrderHistoryLineDto(
     OrderLineKind Kind = OrderLineKind.Sale,
     string? ReturnSourceKey = null,
     Guid? OriginalOrderGuid = null,
-    Guid? OriginalOrderDetailGuid = null);
+    Guid? OriginalOrderDetailGuid = null,
+    // 套装的销售行才有。可选且只在末尾追加，旧收银端忽略。
+    // SetSaleKind：1 卖的是一个子项（带子项编号和货号），2 整套（带一套几个子项，按现在的档案），3 没分出是哪个子项。
+    // 服务端在订单入库后才认，没认出来、还没回填的旧订单都为 null。
+    int? SetSaleKind = null,
+    string? SetCodeId = null,
+    string? SetItemNumber = null,
+    int? SetChildCount = null);
 
 public sealed record OrderHistoryPaymentDto(
     Guid PaymentGuid,

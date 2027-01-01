@@ -110,6 +110,28 @@ public sealed class PosmSalesOrderSqlServerListQueryTests
     }
 
     [Fact]
+    public void 对上套装子项才多查一步_没对上时语句和原来一样()
+    {
+        var plain = PosmSalesOrderSqlServerListQuery.Build(Today(), "KI1-01", new[] { "KI1-01" }, 0, 50);
+        var none = PosmSalesOrderSqlServerListQuery.Build(Today(), "KI1-01", new[] { "KI1-01" }, 0, 50, [], setSaleRecorded: true);
+        Assert.Equal(plain.Sql, none.Sql);
+        Assert.Equal(plain.Parameters, none.Parameters);
+        Assert.DoesNotContain("SetCodeId", plain.Sql);
+
+        PosmSalesOrderSetChild[] children = [new("P-1", "set-1", "931")];
+        var recorded = PosmSalesOrderSqlServerListQuery.Build(Today(), "KI1-01", new[] { "KI1-01" }, 0, 50, children, setSaleRecorded: true);
+        Assert.Contains("d.[SetCodeId] = c.[SetCodeId]", recorded.Sql);
+        Assert.Equal(
+            """[{"p":"P-1","s":"set-1","b":"931"}]""",
+            recorded.Parameters.Single(parameter => parameter.Name == "@SetChildren").Value);
+        // 收银库还没加列时不能提到这几列，只按扫的码认。
+        var notRecorded = PosmSalesOrderSqlServerListQuery.Build(Today(), "KI1-01", new[] { "KI1-01" }, 0, 50, children);
+        Assert.DoesNotContain("d.[SetCodeId]", notRecorded.Sql);
+        Assert.DoesNotContain("SetSaleKind", notRecorded.Sql);
+        Assert.Contains("d.[Barcode] = c.[Barcode]", notRecorded.Sql);
+    }
+
+    [Fact]
     public void 订单号片段关键词同时按大小写两种写法匹配订单号()
     {
         var command = PosmSalesOrderSqlServerListQuery.Build(Today(), "1b4d21", new[] { "1b4d21" }, 0, 50);

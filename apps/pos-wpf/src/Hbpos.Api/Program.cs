@@ -12,6 +12,13 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Diagnostics;
 using System.Net;
 
+// 收银库套装三列的维护命令（加列、历史回填）：跑完就退出，不启动网站，也不执行下面的建表和后台任务。
+if (OrderSetSaleCommand.IsRequested(args))
+{
+    Environment.ExitCode = await OrderSetSaleCommand.ExecuteAsync(args);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // 中文注释：慢请求/5xx 结构化日志阈值（毫秒），目录热路径默认只记录慢与错，避免全量诊断日志。

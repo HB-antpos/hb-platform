@@ -27,6 +27,16 @@ namespace BlazorApp.Api.Mappings.Profiles.React
                 .ForMember(dest => dest.ProductImage, opt => opt.MapFrom(src => (string?)null))
                 .ForMember(dest => dest.ProductCode, opt => opt.MapFrom(src => src.ProductCode))
                 .ForMember(dest => dest.ProductName, opt => opt.MapFrom(src => src.ProductName))
+                .ForMember(dest => dest.Barcode, opt => opt.MapFrom(src => src.Barcode))
+                // 收银库加了「卖的是哪个子项」那几列时，取出来的明细是带着它们的子类；没加的就是空。
+                .ForMember(
+                    dest => dest.SetSaleKind,
+                    opt => opt.MapFrom((src, _) => (int?)(src as SalesOrderDetailSetSale)?.SetSaleKind)
+                )
+                .ForMember(
+                    dest => dest.SetItemNumber,
+                    opt => opt.MapFrom((src, _) => (src as SalesOrderDetailSetSale)?.SetItemNumber)
+                )
                 .ForMember(dest => dest.Quantity, opt => opt.MapFrom(src => src.Quantity))
                 .ForMember(dest => dest.UnitPrice, opt => opt.MapFrom(src => src.Price))
                 .ForMember(

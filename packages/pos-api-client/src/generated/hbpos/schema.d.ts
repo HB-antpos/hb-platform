@@ -7235,6 +7235,10 @@ export interface components {
             /** Format: double */
             discountRate?: number | null;
             isSpecialProduct?: boolean;
+            setCodeId?: string | null;
+            setItemNumber?: string | null;
+            /** Format: int32 */
+            setChildCount?: number | null;
         };
         CatalogLookupResponse: {
             storeCode?: string | null;
@@ -8787,6 +8791,12 @@ export interface components {
             originalOrderGuid?: string | null;
             /** Format: uuid */
             originalOrderDetailGuid?: string | null;
+            /** Format: int32 */
+            setSaleKind?: number | null;
+            setCodeId?: string | null;
+            setItemNumber?: string | null;
+            /** Format: int32 */
+            setChildCount?: number | null;
         };
         OrderHistoryPaymentDto: {
             /** Format: uuid */
@@ -8853,6 +8863,7 @@ export interface components {
             originalOrderGuid?: string | null;
             /** Format: uuid */
             originalOrderDetailGuid?: string | null;
+            setCodeId?: string | null;
         };
         OrderReturnContextDto: {
             order?: components["schemas"]["OrderHistoryDetailsDto"];
@@ -9300,6 +9311,10 @@ export interface components {
             /** Format: double */
             discountRate?: number | null;
             isSpecialProduct?: boolean;
+            setCodeId?: string | null;
+            setItemNumber?: string | null;
+            /** Format: int32 */
+            setChildCount?: number | null;
         };
         SellableItemsResponse: {
             storeCode?: string | null;
