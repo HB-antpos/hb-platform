@@ -482,6 +482,7 @@ export default function AppDownloadsScreen() {
         channel={wpfChannel}
         onBusyChange={setWpfBusy}
         onChanged={invalidateOverview}
+        webUrl={webReleaseCenterUrl}
       />
     );
   } else if (query.isLoading || !data) {

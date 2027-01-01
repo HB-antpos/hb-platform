@@ -1,9 +1,11 @@
 import type {
+  WpfDeviceSummary,
   WpfPolicySummary,
   WpfRelease,
   WpfReleasePolicyRequest,
   WpfStoreSummary,
   WpfTargetScope,
+  WpfUpdateRule,
 } from "./types";
 
 export const WPF_RELEASE_CHANNELS = ["production", "preview"] as const;
@@ -154,7 +156,7 @@ export function isPolicyReferencedRelease(
   );
 }
 
-/** 行内「设为发布目标 / 回退到该版本」是否可用（与 Web cannotPromote 同口径）：策略已读到、版本已启用且不是当前目标。 */
+/** 行内「设为默认版本 / 回退到该版本」是否可用（与 Web cannotPromote 同口径）：策略已读到、版本已启用且不是当前目标。 */
 export function canPromoteRelease(
   release: Pick<WpfRelease, "isActive" | "isCurrent">,
   policyReady: boolean,
@@ -179,7 +181,7 @@ export function getEffectiveMinimumSupportedVersion(
 }
 
 /**
- * 行内「设为发布目标 / 回退到该版本」要提交的策略（与 Web handleSetCurrent 同口径）：
+ * 行内「设为默认版本 / 回退到该版本」要提交的策略（与 Web handleSetCurrent 同口径）：
  * 只换目标版本，强制更新开关与投放范围沿用服务器当前策略；尚无策略时按「全部机器、不强制」创建首条。
  * 低于当前策略目标即回退，带上 rollbackConfirmed（后端只认这个字段，没带会拒绝）。
  */
@@ -384,4 +386,126 @@ export function buildWpfDecisionLadder(
   segments.push({ kind: "latest", bound: targetVersion });
   segments.push({ kind: "rollback", bound: targetVersion });
   return segments;
+}
+
+// ---------------------------------------------------------------------------
+// 推送规则（只读）：每台收银机只命中一条，顺序是 指定机器 → 指定分店 → 默认策略。
+// 下面都是纯计算，数据来自后台规则接口，手机端不自己推演哪台机器命中哪条。
+// ---------------------------------------------------------------------------
+
+/** 业务错误码（unwrapApiEnvelope 抛错时挂在 error.code 上）；没有时返回 null。 */
+export function getWpfErrorCode(error: unknown): string | null {
+  const code =
+    error && typeof error === "object"
+      ? (error as { code?: unknown }).code
+      : null;
+  return typeof code === "string" && code.trim() ? code.trim() : null;
+}
+
+/** 两个版本号是否相同：能解析就按数字比（1.0.5 = 1.0.5.0），解析不了退回去掉 v 前缀后的字面比较。 */
+function isSameVersion(
+  left: string | null | undefined,
+  right: string | null | undefined,
+) {
+  const a = normalizeVersion(left ?? "");
+  const b = normalizeVersion(right ?? "");
+  if (!a || !b) return false;
+  const compared = compareVersions(a, b);
+  return compared === null ? a === b : compared === 0;
+}
+
+/** 按匹配顺序排：指定机器在前、指定分店在后；同一类保持后台返回的先后。 */
+export function sortWpfRulesByPriority(
+  rules: readonly WpfUpdateRule[],
+): WpfUpdateRule[] {
+  return [
+    ...rules.filter((rule) => rule.targetScope === "devices"),
+    ...rules.filter((rule) => rule.targetScope !== "devices"),
+  ];
+}
+
+/**
+ * 把某个版本当作目标版本或最低支持版本的规则；被规则用着的版本不能禁用
+ * （与 Web getWpfRulesUsingVersion、后端禁用时的校验同口径）。
+ */
+export function getWpfRulesUsingVersion(
+  rules: readonly WpfUpdateRule[],
+  version: string,
+): WpfUpdateRule[] {
+  if (!normalizeVersion(version)) return [];
+  return rules.filter(
+    (rule) =>
+      isSameVersion(rule.targetVersion, version) ||
+      isSameVersion(rule.minimumSupportedVersion, version),
+  );
+}
+
+/**
+ * 走推送规则的机器总数（各条规则命中数之和，一台机器只命中一条，不会重复算）。
+ * 只要有一条规则没有统计（后台读不到机器名单），总数就不可信，返回 null，界面改说「几条规则」。
+ */
+export function getWpfRuleDeviceTotal(
+  rules: readonly WpfUpdateRule[],
+): number | null {
+  let total = 0;
+  for (const rule of rules) {
+    if (!rule.stats) return null;
+    total += rule.stats.total;
+  }
+  return total;
+}
+
+export interface WpfPreemptedDevice {
+  device: WpfDeviceSummary;
+  /** 先命中这台机器的机器规则名称。 */
+  ruleName: string;
+}
+
+/**
+ * 分店规则范围里、被机器规则先命中的机器：机器规则优先于分店规则，
+ * 这些机器不算在分店规则的命中数里，详情里要说明，免得看着像少算了。
+ */
+export function getWpfRulePreemptedDevices(
+  rule: WpfUpdateRule,
+  rules: readonly WpfUpdateRule[],
+): WpfPreemptedDevice[] {
+  if (rule.targetScope !== "stores") return [];
+  const storeCodes = new Set(
+    rule.targetStoreSummaries
+      .map((store) => store.storeCode.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  if (storeCodes.size === 0) return [];
+  return rules
+    .filter((other) => other.targetScope === "devices")
+    .flatMap((other) =>
+      other.targetDeviceSummaries
+        .filter((device) =>
+          storeCodes.has(device.storeCode.trim().toLowerCase()),
+        )
+        .map((device) => ({ device, ruleName: other.name })),
+    );
+}
+
+export interface WpfNewerVersionSplit {
+  /** 已经有规则把它当目标版本在推，只是还没进默认策略。 */
+  pushedByRules: { version: string; ruleNames: string[] }[];
+  /** 既没进默认策略、也没有规则在推。 */
+  notRolledOut: string[];
+}
+
+/** 比默认目标新的已启用版本，按「有没有规则在推」分开，两边都保持传入的先后（新到旧）。 */
+export function splitWpfNewerVersionsByRuleUse(
+  newerVersions: readonly string[],
+  rules: readonly WpfUpdateRule[],
+): WpfNewerVersionSplit {
+  const result: WpfNewerVersionSplit = { pushedByRules: [], notRolledOut: [] };
+  for (const version of newerVersions) {
+    const ruleNames = rules
+      .filter((rule) => isSameVersion(rule.targetVersion, version))
+      .map((rule) => rule.name);
+    if (ruleNames.length) result.pushedByRules.push({ version, ruleNames });
+    else result.notRolledOut.push(version);
+  }
+  return result;
 }
