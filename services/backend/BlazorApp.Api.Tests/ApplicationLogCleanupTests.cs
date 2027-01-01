@@ -289,13 +289,15 @@ public class ApplicationLogCleanupTests : IDisposable
 
         Assert.Equal(
             "WITH [expired] AS ("
-                + "SELECT TOP (@batchSize) [Id] FROM [dbo].[ApplicationLog] WITH (ROWLOCK) "
+                + "SELECT TOP (@batchSize) [Id], [TimestampUtc] FROM [dbo].[ApplicationLog] WITH (ROWLOCK) "
                 // 项目、级别等值 + 时间范围，三者缺一就没法在 (ProjectCode, Level, TimestampUtc) 索引上直接定位。
                 + "WHERE [ProjectCode] = @projectCode AND [Level] = @level "
-                + "AND [TimestampUtc] < @cutoff AND [CreatedAt] < @cutoff "
+                // 时间下界 = 同一次运行里上一批删到的时间点：后面的批次不用再把前面删不得的行翻一遍。
+                + "AND [TimestampUtc] >= @resumeFrom AND [TimestampUtc] < @cutoff AND [CreatedAt] < @cutoff "
                 // 按时间排序 = 顺着索引从最老的开始取；去掉它，数据库就可以改成扫整张表凑够行数。
                 + "ORDER BY [TimestampUtc]) "
-                + "DELETE FROM [expired]",
+                // 把删掉的行的时间返回来，调用方用其中最晚的一个当下一批的下界。
+                + "DELETE FROM [expired] OUTPUT deleted.[TimestampUtc]",
             sql
         );
     }
@@ -518,6 +520,90 @@ public class ApplicationLogCleanupTests : IDisposable
             .Select(x => x.TraceId)
             .OrderBy(x => x, StringComparer.Ordinal);
         Assert.Equal(["d8", "d9"], remaining);
+    }
+
+    [Fact]
+    public async Task 同一次运行里_后面的批次从上一批删到的时间点接着找_不再从最老的一行翻起()
+    {
+        // 复现 2027-01-01 生产上的局面：这一段最前面是一批补传的老日志（客户端时间很旧、服务端刚收到），
+        // 这次运行里删不得；以前每一批都要先把它们翻一遍才碰到第一条能删的。
+        await InsertAsync("hbpos_win", 3, Now.AddDays(-30), createdAt: Now.AddDays(-1), traceId: "late");
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-12), traceId: "d12");
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-11), traceId: "d11");
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-10), traceId: "d10");
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-9), traceId: "d9");
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-8), traceId: "d8");
+        var resumePoints = CaptureDeleteResumePoints();
+        var service = CreateService(Project("hbpos_win", 7));
+
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 2));
+
+        Assert.Empty(result.Failures);
+        Assert.Equal(5, result.Deleted);
+        Assert.Equal(3, result.BatchCount);
+        // 第一批没有续点（用数据库能表示的最早时间当下界，等于不设）；
+        // 第二批从第一批删到的 11 天前接着找，第三批从 9 天前接着找。
+        Assert.Equal(
+            [new DateTime(1753, 1, 1), Now.AddDays(-11), Now.AddDays(-9)],
+            resumePoints
+        );
+        var remaining = await _db.Queryable<ApplicationLog>().ToListAsync();
+        Assert.Equal(3, remaining.Count);
+        Assert.All(remaining, x => Assert.Equal("late", x.TraceId));
+    }
+
+    [Fact]
+    public async Task 同一个时间点的行跨两批_续点含这个时间点本身_不会漏删()
+    {
+        // 5 行时间完全相同、批量 2：第一批只删得掉其中 2 行，剩下 3 行的时间正好等于续点。
+        await InsertAsync("hbpos_win", 5, Now.AddDays(-9), traceId: "same");
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-8), traceId: "d8");
+        var service = CreateService(Project("hbpos_win", 7));
+
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 2));
+
+        Assert.Empty(result.Failures);
+        Assert.Equal(6, result.Deleted);
+        Assert.Equal(0, await _db.Queryable<ApplicationLog>().CountAsync());
+    }
+
+    [Fact]
+    public async Task 续点不跨运行_上次删不得的补传日志到期后_下一次运行照样清掉()
+    {
+        // 补传的老日志排在最前面：第一次运行时服务端收到还不满 7 天，删不得；一天后到期。
+        await InsertAsync("hbpos_win", 3, Now.AddDays(-30), createdAt: Now.AddDays(-6.5), traceId: "late");
+        await InsertAsync("hbpos_win", 4, Now.AddDays(-9), traceId: "d9");
+        var service = CreateService(Project("hbpos_win", 7));
+
+        var first = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 2));
+
+        Assert.Equal(4, first.Deleted);
+        Assert.Equal(3, await _db.Queryable<ApplicationLog>().CountAsync());
+
+        // 下一次运行截止时间往后移了一天：续点必须从头算起，否则这 3 行永远轮不到。
+        var resumePoints = CaptureDeleteResumePoints();
+        var second = await service.CleanupExpiredLogsAsync(Now.AddDays(1), Settings(batchSize: 2));
+
+        Assert.Equal(3, second.Deleted);
+        Assert.Equal(new DateTime(1753, 1, 1), resumePoints[0]);
+        Assert.Equal(0, await _db.Queryable<ApplicationLog>().CountAsync());
+    }
+
+    [Fact]
+    public async Task 多个条目轮流删_各自记各自的续点_互不串用()
+    {
+        await InsertAsync("hbpos_win", 4, Now.AddDays(-20), traceId: "win", level: "Information");
+        await InsertAsync("hbpos_win", 4, Now.AddDays(-9), traceId: "win", level: "Information");
+        // 这个级别的过期行比上面那个级别的续点还要老：串用了续点就会被跳过。
+        await InsertAsync("hbpos_win", 4, Now.AddDays(-25), traceId: "warn", level: "Warning");
+        await InsertAsync("hbpos_api", 4, Now.AddDays(-25), traceId: "api", level: "Error");
+        var service = CreateService(Project("hbpos_win", 7), Project("hbpos_api", 7));
+
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 2));
+
+        Assert.Empty(result.Failures);
+        Assert.Equal(16, result.Deleted);
+        Assert.Equal(0, await _db.Queryable<ApplicationLog>().CountAsync());
     }
 
     [Fact]
@@ -770,6 +856,18 @@ public class ApplicationLogCleanupTests : IDisposable
             if (shouldFail(sql, parameters))
                 throw new TimeoutException("模拟语句超时");
         };
+
+    /// <summary>记下每条删除语句带的续点（@resumeFrom），按执行顺序。</summary>
+    private List<DateTime> CaptureDeleteResumePoints()
+    {
+        var resumePoints = new List<DateTime>();
+        _db.Aop.OnLogExecuting = (sql, parameters) =>
+        {
+            if (IsDelete(sql))
+                resumePoints.Add((DateTime)parameters.Single(p => p.ParameterName == "@resumeFrom").Value);
+        };
+        return resumePoints;
+    }
 
     private static bool IsDelete(string sql) =>
         sql.TrimStart().StartsWith("DELETE", StringComparison.OrdinalIgnoreCase);

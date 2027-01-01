@@ -439,7 +439,12 @@ namespace BlazorApp.Api.Services.Logging
         /// 5) 一个条目失败只跳过它自己（本次不再重试），其他条目照常清理，每个条目每次运行至少被尝试一次
         ///    （旧写法任何一批失败整轮就结束，排在第一的小项目一超时，所有项目都不再清理）。
         ///    这里故意不设「失败几次就整轮收手」：那样排在前面的几个条目一失败，后面的大项目又轮不到了；
-        /// 6) 有总时长上限，超时即停，剩余过期日志留给下一次运行继续。
+        /// 6) 有总时长上限，超时即停，剩余过期日志留给下一次运行继续；
+        /// 7) 同一次运行里，每个条目的下一批从上一批删到的时间点接着找，不再从最老的一行重新翻起。
+        ///    离线后补传的老日志（客户端时间很旧、服务端收到还没满保留期）会堆在每段索引的最前面，
+        ///    它们这次运行里删不得，而「服务端接收时间」不在索引里，每翻一行都要回主表看一眼。
+        ///    2027-01-01 生产上 hbpos_win / Information 最前面有 8.7 万行这样的日志，每一批都要先翻过它们，
+        ///    缓存是冷的时候光这一段就超过 60 秒超时。现在只有每次运行的第一批需要翻这一段。
         /// </summary>
         public async Task<ApplicationLogCleanupResult> CleanupExpiredLogsAsync(
             DateTime nowUtc,
@@ -465,7 +470,8 @@ namespace BlazorApp.Api.Services.Logging
 
             // 每个「项目 + 级别」一个「待清理」条目：截止时间运行开始时固定。
             // 注意：Enabled=false 的项目也要清理（停用后历史日志同样占磁盘），与旧行为一致。
-            var pending = new List<(string ProjectCode, string Level, DateTime Cutoff)>();
+            // ResumeFrom = 这个条目上一批删到的时间点（还没删过就是 null），下一批从它开始找，见 DeleteExpiredBatchAsync。
+            var pending = new List<(string ProjectCode, string Level, DateTime Cutoff, DateTime? ResumeFrom)>();
             foreach (var project in projects)
             {
                 var projectCode = NormalizeProjectCode(project.ProjectCode);
@@ -490,7 +496,7 @@ namespace BlazorApp.Api.Services.Logging
                 }
 
                 foreach (var level in levels)
-                    pending.Add((projectCode, level, cutoff));
+                    pending.Add((projectCode, level, cutoff, null));
             }
 
             var deleted = 0;
@@ -503,12 +509,19 @@ namespace BlazorApp.Api.Services.Logging
                 for (var i = 0; i < pending.Count;)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var (projectCode, level, cutoff) = pending[i];
+                    var (projectCode, level, cutoff, resumeFrom) = pending[i];
 
                     int affected;
+                    DateTime? lastDeletedTimestampUtc;
                     try
                     {
-                        affected = await DeleteExpiredBatchAsync(projectCode, level, cutoff, batchSize);
+                        (affected, lastDeletedTimestampUtc) = await DeleteExpiredBatchAsync(
+                            projectCode,
+                            level,
+                            cutoff,
+                            resumeFrom,
+                            batchSize
+                        );
                     }
                     catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
                     {
@@ -527,6 +540,8 @@ namespace BlazorApp.Api.Services.Logging
                         continue;
                     }
 
+                    // 删满一批：记下这一批删到的时间点，这个条目的下一批从这里接着找。
+                    pending[i] = (projectCode, level, cutoff, lastDeletedTimestampUtc ?? resumeFrom);
                     i++;
                     // 删满一批 = 很可能还有剩余：停顿一下让出 IO。
                     if (settings.BatchPause > TimeSpan.Zero)
@@ -600,15 +615,28 @@ namespace BlazorApp.Api.Services.Logging
         }
 
         /// <summary>
-        /// 删除一个项目某个级别里最老的一批过期日志，返回实际删除行数。
+        /// SQL Server 的 datetime 能表示的最早时间。还没有续点的批次用它当下界，等于不设下界；
+        /// 这样第一批和后面的批次是同一条语句，数据库里只有一份执行计划，排查时也只用认一条语句。
+        /// </summary>
+        private static readonly DateTime NoResumePoint = new(1753, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        /// <summary>
+        /// 删除一个项目某个级别里最老的一批过期日志，返回实际删除行数和这一批里最晚的 TimestampUtc。
         /// 同时要求 TimestampUtc 与服务端接收时间 CreatedAt 都早于截止时间：
         /// 项目、级别、TimestampUtc 三个条件由索引定位范围；CreatedAt 条件保留旧语义——
         /// 离线后补传的老日志（客户端时间很旧、服务端刚收到）不会一入库就被清掉。
+        /// <paramref name="resumeFromUtc"/> 是同一次运行里这个条目上一批返回的时间点，传进来就从它开始找（含它本身）。
+        /// 为什么可以跳过它之前的行：截止时间在一次运行里是固定的，每批又是按时间从最老的删起，
+        /// 所以上一批删完之后，时间比它早、还留在表里的行，CreatedAt 一定不早于截止时间（这次运行里删不得）；
+        /// 运行期间新写进来的行 CreatedAt 是当前时间，同样删不得。跨运行不能沿用：下一次运行截止时间往后移了，
+        /// 之前删不得的行可能已经到期，所以每次运行都从头开始。
+        /// 用「大于等于」而不是「大于」：同一个时间点可能有多行，其中一部分被批量上限截在了上一批之外。
         /// </summary>
-        private async Task<int> DeleteExpiredBatchAsync(
+        private async Task<(int Deleted, DateTime? LastTimestampUtc)> DeleteExpiredBatchAsync(
             string projectCode,
             string level,
             DateTime cutoff,
+            DateTime? resumeFromUtc,
             int batchSize
         )
         {
@@ -618,12 +646,18 @@ namespace BlazorApp.Api.Services.Logging
             {
                 new SugarParameter("@projectCode", projectCode),
                 new SugarParameter("@level", level),
+                new SugarParameter("@resumeFrom", resumeFromUtc ?? NoResumePoint, System.Data.DbType.DateTime),
                 new SugarParameter("@cutoff", cutoff, System.Data.DbType.DateTime),
                 new SugarParameter("@batchSize", batchSize),
             };
 
             var sql = BuildDeleteExpiredBatchSql(_db.CurrentConnectionConfig.DbType == DbType.SqlServer);
-            return await _db.Ado.ExecuteCommandAsync(sql, parameters);
+            // 语句把删掉的每一行的 TimestampUtc 返回来：行数就是删除行数，最大值就是下一批的续点。
+            // 一批最多 4000 个时间值，比再发一条查询去找续点（又要把前面删不得的行翻一遍）便宜得多。
+            var deletedTimestamps = await _db.Ado.SqlQueryAsync<DateTime>(sql, parameters);
+            return deletedTimestamps.Count == 0
+                ? (0, null)
+                : (deletedTimestamps.Count, deletedTimestamps.Max());
         }
 
         /// <summary>
@@ -639,9 +673,11 @@ namespace BlazorApp.Api.Services.Logging
                     + " ORDER BY Level LIMIT 1";
 
         /// <summary>
-        /// 分批删除语句：每次删掉这个项目、这个级别里最老的一批过期行。
-        /// SQL Server：先在公共表表达式里按时间取前 n 行（带 ROWLOCK），再删掉取到的这些行；
-        /// 其他库（测试用 SQLite）不支持 TOP / 表提示，改用子查询 LIMIT。
+        /// 分批删除语句：每次删掉这个项目、这个级别里从 @resumeFrom 起最老的一批过期行，
+        /// 并把删掉的每一行的 TimestampUtc 返回给调用方（用来算下一批的续点，见 DeleteExpiredBatchAsync）。
+        /// SQL Server：先在公共表表达式里按时间取前 n 行（带 ROWLOCK），再删掉取到的这些行，用 OUTPUT 返回时间；
+        /// 其他库（测试用 SQLite）不支持 TOP / 表提示，改用子查询 LIMIT，用 RETURNING 返回时间。
+        /// @resumeFrom 和 @cutoff 是同一列上的一下一上两个界，仍然是 IX_ApplicationLog_Project_Level_Time 上的一次范围定位。
         /// 两点缺一不可：
         /// 1) 条件同时带 ProjectCode、Level 的等值和 TimestampUtc 的范围，才能在
         ///    IX_ApplicationLog_Project_Level_Time 上直接定位；少了 Level 就退回按时间索引逐行回表的老问题；
@@ -653,16 +689,17 @@ namespace BlazorApp.Api.Services.Logging
         internal static string BuildDeleteExpiredBatchSql(bool isSqlServer) =>
             isSqlServer
                 ? "WITH [expired] AS ("
-                    + "SELECT TOP (@batchSize) [Id] FROM [dbo].[ApplicationLog] WITH (ROWLOCK) "
+                    + "SELECT TOP (@batchSize) [Id], [TimestampUtc] FROM [dbo].[ApplicationLog] WITH (ROWLOCK) "
                     + "WHERE [ProjectCode] = @projectCode AND [Level] = @level "
-                    + "AND [TimestampUtc] < @cutoff AND [CreatedAt] < @cutoff "
+                    + "AND [TimestampUtc] >= @resumeFrom AND [TimestampUtc] < @cutoff AND [CreatedAt] < @cutoff "
                     + "ORDER BY [TimestampUtc]) "
-                    + "DELETE FROM [expired]"
+                    + "DELETE FROM [expired] OUTPUT deleted.[TimestampUtc]"
                 : "DELETE FROM ApplicationLog WHERE Id IN ("
                     + "SELECT Id FROM ApplicationLog "
                     + "WHERE ProjectCode = @projectCode AND Level = @level "
-                    + "AND TimestampUtc < @cutoff AND CreatedAt < @cutoff "
-                    + "ORDER BY TimestampUtc LIMIT @batchSize)";
+                    + "AND TimestampUtc >= @resumeFrom AND TimestampUtc < @cutoff AND CreatedAt < @cutoff "
+                    + "ORDER BY TimestampUtc LIMIT @batchSize) "
+                    + "RETURNING TimestampUtc";
 
         public ApplicationLogIngestItemDto CreateBackendLogItem(
             string category,

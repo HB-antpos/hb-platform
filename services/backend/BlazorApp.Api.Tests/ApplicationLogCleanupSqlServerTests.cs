@@ -134,6 +134,51 @@ public sealed class ApplicationLogCleanupSqlServerTests
         Assert.Equal(0, await db.Queryable<ApplicationLog>().CountAsync());
     }
 
+    [ApplicationLogCleanupSqlServerFact]
+    public async Task SQLServer_最前面是删不得的补传日志_后面的批次从上一批删到的时间点接着找()
+    {
+        // 2027-01-01 生产上的局面：这一段最前面是一批补传的老日志，这次运行里删不得。
+        // 删除语句用 OUTPUT 把删掉的行的时间返回来当续点，这个写法只有在真库上才验得到。
+        await using var database = await IsolatedDatabase.CreateAsync();
+        using var db = database.CreateClient();
+        await InsertAsync(db, "hbpos_win", "Information", 3, Now.AddDays(-30), "late", createdAt: Now.AddDays(-1));
+        await InsertAsync(db, "hbpos_win", "Information", 1, Now.AddDays(-12), "d12");
+        await InsertAsync(db, "hbpos_win", "Information", 1, Now.AddDays(-11), "d11");
+        // 同一个时间点 3 行、批量 2：跨批时续点要含这个时间点本身。
+        await InsertAsync(db, "hbpos_win", "Information", 3, Now.AddDays(-10), "d10");
+        // datetime 列的精度是 1/300 秒：续点从库里读出来再传回去，不能因为取整对不上而漏行或重复翻。
+        await InsertAsync(db, "hbpos_win", "Information", 2, Now.AddDays(-9).AddMilliseconds(3), "d9");
+        await InsertAsync(db, "hbpos_win", "Information", 1, Now.AddDays(-8), "d8");
+        var resumePoints = new List<DateTime>();
+        db.Aop.OnLogExecuting = (sql, parameters) =>
+        {
+            if (sql.Contains("DELETE FROM [expired]", StringComparison.Ordinal))
+                resumePoints.Add((DateTime)parameters.Single(p => p.ParameterName == "@resumeFrom").Value);
+        };
+        var service = CreateService(db, Project("hbpos_win", 7));
+
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 2));
+
+        Assert.Empty(result.Failures);
+        Assert.Equal(8, result.Deleted);
+        Assert.Equal(5, result.BatchCount);
+        // 第一批没有续点；之后每一批都从上一批删到的时间点开始，不再回到最老的那 3 行。
+        Assert.Equal(new DateTime(1753, 1, 1), resumePoints[0]);
+        Assert.Equal(Now.AddDays(-11), resumePoints[1]);
+        Assert.Equal(Now.AddDays(-10), resumePoints[2]);
+        Assert.All(resumePoints.Skip(1), x => Assert.True(x >= Now.AddDays(-11)));
+        Assert.Equal(resumePoints.OrderBy(x => x), resumePoints);
+        var remaining = await db.Queryable<ApplicationLog>().ToListAsync();
+        Assert.Equal(3, remaining.Count);
+        Assert.All(remaining, x => Assert.Equal("late", x.TraceId));
+
+        // 七天后补传的日志也到期了：新的一次运行从头找，把它们清掉。
+        var next = await service.CleanupExpiredLogsAsync(Now.AddDays(7), Settings(batchSize: 2));
+        Assert.Empty(next.Failures);
+        Assert.Equal(3, next.Deleted);
+        Assert.Equal(0, await db.Queryable<ApplicationLog>().CountAsync());
+    }
+
     private static ApplicationLogService CreateService(SqlSugarClient db, params ApplicationLoggingProjectOptions[] projects) =>
         new(
             db,
