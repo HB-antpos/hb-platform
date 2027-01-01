@@ -1,12 +1,11 @@
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { ActivityIndicator, Icon, Text } from "react-native-paper";
+import { ActivityIndicator, Button, Icon, Text } from "react-native-paper";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { formatDateTime } from "@/modules/app-downloads/copy";
 import {
   Panel,
   PrimaryButton,
-  SecondaryButton,
   SectionHeader,
   TextLink,
   ui,
@@ -22,7 +21,7 @@ import type {
 } from "./types";
 
 /**
- * 推送规则（只读）：手机上只看不改，新增、修改、删除都在 Web 后台做。
+ * 推送规则：列表和详情。新增从列表右上角进，修改、删除从详情弹层底部进（表单在 rule-editor.tsx）。
  * 列表顺序就是匹配顺序：指定机器 → 指定分店，下面紧跟默认策略卡。
  */
 
@@ -31,7 +30,7 @@ const ICON_MUTED = "#667085";
 
 type RuleTagKind = "devices" | "stores" | "neutral";
 
-/** 规则类型 / 「默认」/「只读」用的描边小标签。 */
+/** 规则类型 /「默认」用的描边小标签。 */
 export function RuleTag({ kind, label }: { kind: RuleTagKind; label: string }) {
   return (
     <View style={[styles.tag, tagTone[kind].box]}>
@@ -183,7 +182,7 @@ export function WpfRulesSection({
   error,
   onRetry,
   onOpenRule,
-  onOpenWeb,
+  onCreate,
 }: {
   /** 已按匹配顺序排好：指定机器在前、指定分店在后。 */
   rules: readonly WpfUpdateRule[];
@@ -192,17 +191,15 @@ export function WpfRulesSection({
   error: string;
   onRetry: () => void;
   onOpenRule: (rule: WpfUpdateRule) => void;
-  /** 没有可用的 Web 地址时不显示入口。 */
-  onOpenWeb?: () => void;
+  /** 打开新增规则的表单。 */
+  onCreate: () => void;
 }) {
   const { t } = useAppTranslation("wpfVersions");
-  const webLink = onOpenWeb ? (
-    <TextLink
-      icon="open-in-new"
-      label={t("rules.openWeb")}
-      onPress={onOpenWeb}
-    />
-  ) : null;
+  // 规则没读到（还在读，或读失败）时不给新增：表单要靠规则列表标出哪些分店、机器已被占用。
+  const addLink =
+    loaded && !error ? (
+      <TextLink icon="plus" label={t("rules.add")} onPress={onCreate} />
+    ) : null;
   return (
     <View style={styles.section}>
       <SectionHeader
@@ -211,7 +208,7 @@ export function WpfRulesSection({
             ? t("rules.titleCount", { count: rules.length })
             : t("rules.title")
         }
-        action={<RuleTag kind="neutral" label={t("rules.readOnly")} />}
+        action={rules.length ? addLink : null}
       />
       {error ? (
         <Panel>
@@ -227,7 +224,7 @@ export function WpfRulesSection({
           <View style={styles.emptyBody}>
             <Text style={styles.emptyTitle}>{t("rules.emptyTitle")}</Text>
             <Text style={ui.muted}>{t("rules.emptyBody")}</Text>
-            {webLink ? <View style={styles.emptyLink}>{webLink}</View> : null}
+            <View style={styles.emptyLink}>{addLink}</View>
           </View>
         </Panel>
       ) : (
@@ -258,12 +255,7 @@ export function WpfRulesSection({
               onPress={() => onOpenRule(rule)}
             />
           ))}
-          <View style={styles.footer}>
-            <Text style={[ui.caption, ui.flexText]}>
-              {t("rules.readOnlyHint")}
-            </Text>
-            {webLink}
-          </View>
+          <Text style={ui.caption}>{t("rules.editHint")}</Text>
         </>
       )}
     </View>
@@ -290,7 +282,8 @@ export function WpfRuleDetailSheet({
   rules,
   channelLabel,
   onDismiss,
-  onOpenWeb,
+  onEdit,
+  onDelete,
 }: {
   /** null 时弹层关闭。 */
   rule: WpfUpdateRule | null;
@@ -298,7 +291,10 @@ export function WpfRuleDetailSheet({
   rules: readonly WpfUpdateRule[];
   channelLabel: string;
   onDismiss: () => void;
-  onOpenWeb?: () => void;
+  /** 打开修改表单（内容按这条规则填好）。 */
+  onEdit: (rule: WpfUpdateRule) => void;
+  /** 打开删除确认（先看影响）。 */
+  onDelete: (rule: WpfUpdateRule) => void;
 }) {
   const { t } = useAppTranslation("wpfVersions");
   const preempted = rule ? getWpfRulePreemptedDevices(rule, rules) : [];
@@ -325,17 +321,21 @@ export function WpfRuleDetailSheet({
       onDismiss={onDismiss}
       footer={
         <View style={styles.sheetButtons}>
-          {onOpenWeb ? (
-            <SecondaryButton
-              label={t("rules.openWeb")}
-              icon="open-in-new"
-              onPress={onOpenWeb}
-              style={ui.flexText}
-            />
-          ) : null}
+          <Button
+            mode="outlined"
+            icon="trash-can-outline"
+            onPress={() => rule && onDelete(rule)}
+            textColor={HB_COLORS.danger}
+            style={[styles.deleteButton, ui.flexText]}
+            contentStyle={styles.deleteButtonContent}
+            labelStyle={styles.deleteButtonLabel}
+          >
+            {t("rules.delete")}
+          </Button>
           <PrimaryButton
-            label={t("rules.gotIt")}
-            onPress={onDismiss}
+            label={t("rules.edit")}
+            icon="pencil"
+            onPress={() => rule && onEdit(rule)}
             style={ui.flexText}
           />
         </View>
@@ -396,9 +396,6 @@ export function WpfRuleDetailSheet({
                 .join(" · ") || "-"}
             </Text>
           </DetailRow>
-          <View style={styles.editNote}>
-            <Text style={styles.editNoteText}>{t("rules.editOnWeb")}</Text>
-          </View>
         </View>
       ) : null}
     </BusinessSheet>
@@ -519,11 +516,6 @@ const styles = StyleSheet.create({
     color: HB_COLORS.textPrimary,
     fontVariant: ["tabular-nums"],
   },
-  footer: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: HB_SPACING.xs,
-  },
   emptyBody: { padding: HB_SPACING.md, gap: 6 },
   emptyTitle: {
     fontSize: 14,
@@ -554,12 +546,8 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   detailNote: { marginTop: 4 },
-  editNote: {
-    marginTop: HB_SPACING.sm,
-    paddingHorizontal: HB_SPACING.sm,
-    paddingVertical: 10,
-    borderRadius: HB_RADIUS.control,
-    backgroundColor: BRAND_SOFT,
-  },
-  editNoteText: { fontSize: 13, lineHeight: 20, color: HB_COLORS.action },
+  // 红描边的「删除」：和右边的主按钮同高，尺寸跟公共按钮一致。
+  deleteButton: { borderRadius: HB_RADIUS.control, borderColor: "#FDA29B" },
+  deleteButtonContent: { minHeight: 48, paddingHorizontal: 6 },
+  deleteButtonLabel: { fontSize: 15, fontWeight: "600" },
 });

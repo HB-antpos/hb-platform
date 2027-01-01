@@ -104,7 +104,7 @@ export interface WpfPolicySummary {
   policyUpdatedBy: string | null;
 }
 
-// ---- 推送规则（只读）：后台「指定机器 → 指定分店 → 默认策略」里的前两层，手机端只看不改 ----
+// ---- 推送规则：后台「指定机器 → 指定分店 → 默认策略」里的前两层，手机端可以看，也可以新增、修改、删除 ----
 
 export type WpfUpdateRuleScope = "stores" | "devices";
 
@@ -129,6 +129,10 @@ export interface WpfUpdateRule {
   minimumSupportedVersion: string | null;
   forceUpdate: boolean;
   targetScope: WpfUpdateRuleScope;
+  /** 分店规则选中的分店；机器规则为空。 */
+  targetStoreGuids: string[];
+  /** 机器规则选中的机器登记号；分店规则为空。 */
+  targetDeviceRegistrationIds: number[];
   targetStoreSummaries: WpfStoreSummary[];
   targetDeviceSummaries: WpfDeviceSummary[];
   updatedAt: string | null;
@@ -143,4 +147,60 @@ export interface WpfUpdateRuleList {
   defaultPolicyStats: WpfUpdateRuleStats | null;
   /** 规则和默认策略都没覆盖到的机器数。 */
   notTargetedCount: number;
+}
+
+/** 新增 / 修改规则提交的内容。 */
+export interface WpfUpdateRuleRequest {
+  name: string;
+  targetVersion: string;
+  minimumSupportedVersion: string;
+  forceUpdate: boolean;
+  targetScope: WpfUpdateRuleScope;
+  targetStoreGuids: string[];
+  targetDeviceRegistrationIds: number[];
+  /** 有机器会被降级时必须为 true，否则后台拒绝保存。 */
+  downgradeConfirmed?: boolean;
+}
+
+export type WpfUpdateRuleImpactChange =
+  | "upgrade"
+  | "downgrade"
+  | "unchanged"
+  | "notTargeted";
+
+/** 机器的目标版本来自哪里：某条规则、默认策略，或者哪条都没覆盖到（不推送）。 */
+export type WpfUpdateRuleImpactSource = "rule" | "default" | "none";
+
+/** 影响名单里的一台机器：保存（或删除）前后各走哪条、目标版本怎么变。 */
+export interface WpfUpdateRuleImpactItem {
+  deviceRegistrationId: number;
+  systemDeviceNumber: string;
+  storeCode: string;
+  storeName: string;
+  /** 机器最近一次上报的版本。 */
+  currentVersion: string | null;
+  beforeSource: WpfUpdateRuleImpactSource;
+  beforeRuleName: string | null;
+  beforeTargetVersion: string | null;
+  afterSource: WpfUpdateRuleImpactSource;
+  afterRuleName: string | null;
+  afterTargetVersion: string | null;
+  change: WpfUpdateRuleImpactChange;
+}
+
+export interface WpfUpdateRuleImpact {
+  upgradeCount: number;
+  downgradeCount: number;
+  unchangedCount: number;
+  notTargetedCount: number;
+  unreportedCount: number;
+  items: WpfUpdateRuleImpactItem[];
+}
+
+/** 范围冲突的一项：这家分店或这台机器已经在另一条规则里。 */
+export interface WpfUpdateRuleTargetConflict {
+  storeGuid: string | null;
+  deviceRegistrationId: number | null;
+  ruleId: string;
+  ruleName: string | null;
 }
