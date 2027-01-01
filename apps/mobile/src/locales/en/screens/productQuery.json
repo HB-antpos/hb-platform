@@ -10,6 +10,7 @@
   "actions": {
     "returnToInvoiceDetails": "Back to invoice details",
     "returnToNewProducts": "Back to HB new arrivals",
+    "returnToPriceUpdates": "Back to Prices & labels",
     "saveAndReturnToInvoice": "Save and return to invoice",
     "invoiceStoreLocked": "Invoice store locked",
     "unsavedTitle": "Unsaved store price changes",
