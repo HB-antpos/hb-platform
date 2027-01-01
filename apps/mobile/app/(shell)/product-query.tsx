@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { AppState, Pressable, ScrollView, StyleSheet, TextInput, View, type ViewInstance, type ScrollViewInstance } from "react-native";
+import { Alert, AppState, Pressable, ScrollView, StyleSheet, TextInput, View, type ViewInstance, type ScrollViewInstance } from "react-native";
 import { CameraView } from "expo-camera";
 import {
   useLocalSearchParams,
@@ -42,6 +42,7 @@ import { ScannedCodeBanner } from "@/components/product-maintenance/ScannedCodeB
 import { ProductPromotionSection } from "@/components/product-maintenance/ProductPromotionSection";
 import { SearchPanel } from "@/components/product-maintenance/SearchPanel";
 import { SetCodeCompactSection } from "@/components/product-maintenance/SetCodeCompactSection";
+import { CONTAINER_NEW_PRODUCTS_PATH, isOpenedFromContainerNewProducts } from "@/modules/container-new-products/product-query-link";
 import { buildPriceUpdatesRoute } from "@/modules/price-updates/navigation";
 import { ProductPriceTaskCard } from "@/modules/product-price-task/ProductPriceTaskCard";
 import { useProductPriceTask } from "@/modules/product-price-task/use-product-price-task";
@@ -4978,6 +4979,29 @@ function ProductQueryContent() {
     }
   }, [allowInvoiceExit, detail, handleSaveAll, initialDetail, invoiceReturnState, isInvoiceExitBusy, performReturnToInvoices]);
 
+  // 从 HB新品 点进来的：顶部给一个返回入口。HB新品 还留在返回栈里，返回后筛选、页码和滚动位置都不变。
+  const openedFromNewProducts = isOpenedFromContainerNewProducts(queryParams.source);
+  const leaveToNewProducts = useCallback(() => {
+    // 连点时第二下已经不在本页，不能再退，否则会把 HB新品 也退掉。
+    if (!navigation.isFocused()) return;
+    if (router.canGoBack()) router.back();
+    else router.replace(CONTAINER_NEW_PRODUCTS_PATH as unknown as Parameters<typeof router.replace>[0]);
+  }, [navigation, router]);
+  const handleBackToNewProducts = useCallback(() => {
+    if (isInvoiceExitBusy()) {
+      setSnackbarMessage(t("messages.finishCurrentAction"));
+      return;
+    }
+    if (isStorePriceDirty(detail, initialDetail)) {
+      Alert.alert(t("actions.unsavedTitle"), t("actions.unsavedDescription"), [
+        { text: t("actions.continueEditing"), style: "cancel" },
+        { text: t("actions.discardAndReturn"), style: "destructive", onPress: leaveToNewProducts },
+      ]);
+      return;
+    }
+    leaveToNewProducts();
+  }, [detail, initialDetail, isInvoiceExitBusy, leaveToNewProducts, t]);
+
   const storePrice = detail?.storePrice;
   const clearancePrice = detail?.clearancePrice;
   const hqSyncDisplay = hqSyncOperation
@@ -5204,6 +5228,13 @@ function ProductQueryContent() {
             void triggerRecovery();
           }}
         />
+      ) : null}
+      {openedFromNewProducts ? (
+        <View style={styles.newProductsBackRow}>
+          <Button compact mode="text" icon="chevron-left" onPress={handleBackToNewProducts}>
+            {t("actions.returnToNewProducts")}
+          </Button>
+        </View>
       ) : null}
 
       <SearchPanel
@@ -6390,6 +6421,10 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: "#fff",
     gap: 8,
+  },
+  newProductsBackRow: {
+    flexDirection: "row",
+    paddingHorizontal: 4,
   },
   returnBar: {
     minHeight: 56,

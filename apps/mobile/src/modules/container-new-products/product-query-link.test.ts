@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findSameItem, isAwaitingWarehouseCreation, PRODUCT_QUERY_PATH, resolveProductTap, resolveRecheck } from "./product-query-link";
+import { buildProductQueryParams, findSameItem, isAwaitingWarehouseCreation, isOpenedFromContainerNewProducts, PRODUCT_QUERY_PATH, resolveProductTap, resolveRecheck } from "./product-query-link";
 import type { ContainerNewProductItem } from "./types";
 
 function item(overrides: Partial<ContainerNewProductItem> = {}): ContainerNewProductItem {
@@ -15,8 +15,13 @@ function item(overrides: Partial<ContainerNewProductItem> = {}): ContainerNewPro
 
 // 已建档：打开商品查询页，带商品编码与当前门店（本店没有分店价时由商品查询页补建，这里不拦）
 assert.deepEqual(resolveProductTap(item(), "1013"), {
-  type: "open", pathname: PRODUCT_QUERY_PATH, params: { productCode: "P-1", storeCode: "1013" },
+  type: "open", pathname: PRODUCT_QUERY_PATH, params: { productCode: "P-1", storeCode: "1013", source: "container-new-products" },
 });
+// 商品查询页靠来源标记决定要不要显示「返回 HB新品」；从底部「查询」或发票明细进来的不显示
+assert.equal(isOpenedFromContainerNewProducts(buildProductQueryParams("P-1", "1013").source), true);
+assert.equal(isOpenedFromContainerNewProducts(["container-new-products"]), true, "expo-router 可能把参数给成数组");
+assert.equal(isOpenedFromContainerNewProducts(undefined), false);
+assert.equal(isOpenedFromContainerNewProducts("local-supplier-invoices"), false);
 // 旧版后端没有该字段（null = 未知）：放行
 assert.equal(resolveProductTap(item({ isCreated: null }), "1013").type, "open");
 // 明确未建档：不跳转，提示等仓库创建
@@ -49,5 +54,22 @@ assert.match(screen, /query\.refetch\(\)/, "重新检查必须刷新列表");
 assert.doesNotMatch(screen, /getProductFastDetail/, "不能靠商品详情接口的报错文字判断是否已建档");
 assert.match(screen, /t\("pendingDialog\.title"\)/, "未建档必须弹出等待提示");
 assert.match(screen, /t\("labels\.notCreatedTag"\)/, "未建档卡片必须显示标签");
+
+assert.equal((screen.match(/PRODUCT_QUERY_PATH, params: buildProductQueryParams\(target\.productCode, storeCode\)/g) ?? []).length, 1, "「重新检查」后打开也要带来源标记，否则那条路径没有返回入口");
+
+// 商品图可点开看大图：内层 Pressable 接住点击（不触发整张卡片的跳转），没图或加载失败时不可点
+assert.match(screen, /accessibilityRole="imagebutton"/, "商品图必须可点");
+assert.match(screen, /<ImagePreviewModal uri=\{imageUrl\}/, "点图片打开全屏预览");
+assert.match(screen, /Keyboard\.dismiss\(\);\s*setPreviewing\(true\)/, "搜货号时先收键盘，免得盖住大图");
+
+// 商品查询页：返回入口只在来源是 HB新品 时出现；有没保存的改价先确认，正在保存 / 打印时不让走，连点不会多退一页
+const productQuery = readFileSync(resolve(currentDir, "../../../app/(shell)/product-query.tsx"), "utf8");
+assert.match(productQuery, /const openedFromNewProducts = isOpenedFromContainerNewProducts\(queryParams\.source\);/);
+assert.match(productQuery, /\{openedFromNewProducts \? \([\s\S]{0,400}?onPress=\{handleBackToNewProducts\}/, "来源是 HB新品 时显示返回按钮");
+const back = productQuery.slice(productQuery.indexOf("const leaveToNewProducts"), productQuery.indexOf("const storePrice = detail?.storePrice;", productQuery.indexOf("const leaveToNewProducts")));
+assert.match(back, /if \(!navigation\.isFocused\(\)\) return;/, "连点第二下不能把 HB新品 也退掉");
+assert.match(back, /router\.canGoBack\(\)\) router\.back\(\)/, "用返回而不是重新打开，保留 HB新品 的筛选、页码和滚动位置");
+assert.ok(back.indexOf("isInvoiceExitBusy()") < back.indexOf("isStorePriceDirty(detail, initialDetail)"), "先拦正在保存 / 打印，再问未保存的改价");
+assert.match(back, /Alert\.alert\([\s\S]*?onPress: leaveToNewProducts/, "有未保存的改价必须先确认");
 
 console.log("product-query-link.test.ts: ok");

@@ -9,6 +9,7 @@ import { ContainerNumberRevealButton, useContainerNumberDisplay } from "@/compon
 import { ProductBarcodeImage } from "@/components/product-maintenance/ProductBarcodeImage";
 import { normalizePageSize } from "@/components/ui/pagination/pagination-logic";
 import { PaginationBar } from "@/components/ui/pagination/PaginationBar";
+import { ImagePreviewModal } from "@/components/ui/ImagePreviewModal";
 import { StorePickerModal } from "@/components/ui/StorePickerModal";
 import { PromotionScanSheet } from "@/modules/promotions/promotion-ui";
 import { useStores } from "@/modules/shop/use-stores";
@@ -26,7 +27,7 @@ import { ItemNumberEmpty, ItemNumberSearchBar } from "./item-number-search";
 import { compareByArrivalThenProductNo } from "./ordering";
 import { CONTAINER_NEW_PRODUCTS_PAGE_SIZE, CONTAINER_NEW_PRODUCTS_PAGE_SIZE_OPTIONS, paginate, type ContainerNewProductsPageSize } from "./pagination";
 import { peekRememberedPageSize, readRememberedPageSize, rememberPageSize } from "./page-size-storage";
-import { isAwaitingWarehouseCreation, PRODUCT_QUERY_PATH, resolveProductTap, resolveRecheck } from "./product-query-link";
+import { buildProductQueryParams, isAwaitingWarehouseCreation, PRODUCT_QUERY_PATH, resolveProductTap, resolveRecheck } from "./product-query-link";
 import { countNewProductKinds } from "./summary";
 import type { ContainerNewProductItem } from "./types";
 import { getWarehouseDateColumn } from "./warehouse-date";
@@ -68,6 +69,14 @@ function ProductCard({ item, itemNumberKeyword, imageSize, dateWidth, onPress }:
   const { format: formatContainerNumber } = useContainerNumberDisplay();
   const containerNumber = item.containerNumber?.trim();
   const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  // 没有图片或加载失败时只显示「暂无图片」，不可点
+  const imageUrl = item.imageUrl && item.imageUrl !== failedImageUrl ? item.imageUrl : null;
+  const openPreview = () => {
+    // 大图是独立窗口，先收起搜货号的键盘，免得盖在大图上
+    Keyboard.dismiss();
+    setPreviewing(true);
+  };
   const arrived = item.basis === "actual";
   // 仓库还没建档：卡片置灰并加「未创建」标签，点击弹出等待提示而不是跳转（见 resolveProductTap）
   const pending = isAwaitingWarehouseCreation(item);
@@ -76,7 +85,7 @@ function ProductCard({ item, itemNumberKeyword, imageSize, dateWidth, onPress }:
   // 右列显示货柜到仓库日期：已到仓 = 「到仓库」+ 实际到货日期，在途 = 「预计到仓库」+ 预计到岸日期；
   // 旧版后端没有该字段时整列不渲染（左侧详情自然撑满），也不回退去显示到店日期
   const warehouseColumn = getWarehouseDateColumn(item.basis, item.warehouseArrivalDate);
-  return <Card
+  return <><Card
     style={[styles.card, pending && styles.cardPending]}
     contentStyle={styles.cardContent}
     mode="contained"
@@ -85,7 +94,16 @@ function ProductCard({ item, itemNumberKeyword, imageSize, dateWidth, onPress }:
     accessibilityLabel={pending ? `${displayCode}, ${t("labels.notCreatedTag")}` : t("actions.openProductQuery", { code: displayCode })}
   >
     <View style={styles.cardRow}>
-      <View style={[styles.imageFrame, { width: imageSize, height: imageSize }, pending && styles.dimmed]}>{item.imageUrl && item.imageUrl !== failedImageUrl ? <Image source={{ uri: item.imageUrl }} style={styles.image} resizeMode="contain" onError={() => setFailedImageUrl(item.imageUrl)} /> : <Text style={styles.imagePlaceholder}>{t("states.noImage")}</Text>}</View>
+      {/* 点图片看大图（不跳转），点卡片其余位置才去商品查询；未建档的商品也能看图 */}
+      {imageUrl ? <Pressable
+        accessibilityRole="imagebutton"
+        accessibilityLabel={t("common:imagePreview.open", { name: displayCode })}
+        onPress={openPreview}
+        style={[styles.imageFrame, { width: imageSize, height: imageSize }, pending && styles.dimmed]}
+      >
+        <Image source={{ uri: imageUrl }} style={styles.image} resizeMode="contain" onError={() => setFailedImageUrl(imageUrl)} />
+        <View style={styles.zoomBadge} pointerEvents="none"><MaterialCommunityIcons name="magnify-plus-outline" size={13} color={HB_COLORS.white} /></View>
+      </Pressable> : <View style={[styles.imageFrame, { width: imageSize, height: imageSize }, pending && styles.dimmed]}><Text style={styles.imagePlaceholder}>{t("states.noImage")}</Text></View>}
       <View style={styles.details}>
         <View style={styles.codeRow}>
           <Text variant="titleMedium" style={[styles.productCode, pending && styles.pendingText]} numberOfLines={codeMatch ? 2 : 1}>
@@ -117,7 +135,10 @@ function ProductCard({ item, itemNumberKeyword, imageSize, dateWidth, onPress }:
     </View>
     {/* 条码放在卡片底部整宽显示，门店可直接对着屏幕扫码；没有条码不占位 */}
     {item.barcode ? <View style={[styles.barcode, pending && styles.dimmed]}><ProductBarcodeImage value={item.barcode} compact /></View> : null}
-  </Card>;
+  </Card>
+    {/* 放在卡片外面：弹窗里的点击会沿组件树往上传，写在卡片里可能误触发跳转 */}
+    {previewing && imageUrl ? <ImagePreviewModal uri={imageUrl} title={displayCode} subtitle={item.barcode} onClose={() => setPreviewing(false)} /> : null}
+  </>;
 }
 
 export function ContainerNewProductsScreen() {
@@ -263,7 +284,7 @@ export function ContainerNewProductsScreen() {
     const outcome = resolveRecheck(result.isSuccess ? result.data.items : null, target);
     if (outcome === "open") {
       closePendingDialog();
-      if (storeCode) router.push({ pathname: PRODUCT_QUERY_PATH, params: { productCode: target.productCode, storeCode } });
+      if (storeCode) router.push({ pathname: PRODUCT_QUERY_PATH, params: buildProductQueryParams(target.productCode, storeCode) });
       return;
     }
     setPendingCheck(outcome);
@@ -446,6 +467,7 @@ const styles = StyleSheet.create({
   filterLabel: { fontSize: 13, marginHorizontal: 0 },
   imageFrame: { width: 88, height: 88, borderRadius: 14, backgroundColor: HB_COLORS.surfaceMuted, justifyContent: "center", alignItems: "center", overflow: "hidden" },
   image: { width: "100%", height: "100%" },
+  zoomBadge: { position: "absolute", right: 4, bottom: 4, width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(16,24,40,0.66)" },
   imagePlaceholder: { color: HB_COLORS.textSecondary, fontSize: 12 },
   details: { flex: 1, minWidth: 0, paddingHorizontal: HB_SPACING.sm, gap: 4 },
   codeRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 },
