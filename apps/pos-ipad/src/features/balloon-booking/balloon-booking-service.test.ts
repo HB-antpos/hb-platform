@@ -623,16 +623,18 @@ test("取货 90 天后本机也清掉", async () => {
   assert.equal(left?.total, 0);
 });
 
-test("充气商品清单：存本机、不分大小写、一小时核一次；损坏就重新拉", async () => {
+test("充气商品清单：存本机、不分大小写、5 分钟核一次；损坏就重新拉", async () => {
   const clock = { now: START };
   const server = new FakeServer(clock);
   const till = await register(server, clock, "POS_1");
   assert.equal(till.service.isInflationItem("P-BALLOON"), false);
   await till.service.refreshInflationItems();
   assert.equal(till.service.isInflationItem(" p-balloon "), true);
+  // 这里直接写 5 分钟，不用常量：后台页面上写的就是这个数，改间隔时要让这条测试提醒一声。
+  clock.now += 5 * MINUTE - 1_000;
   await till.service.refreshInflationItems();
   assert.equal(server.calls.filter((call) => call === "inflation-items").length, 1);
-  clock.now += BALLOON_INFLATION_ITEMS_INTERVAL_MS;
+  clock.now += 1_000;
   server.productCodes = ["P-OTHER"];
   await till.service.refreshInflationItems();
   assert.equal(till.service.isInflationItem("P-BALLOON"), false);

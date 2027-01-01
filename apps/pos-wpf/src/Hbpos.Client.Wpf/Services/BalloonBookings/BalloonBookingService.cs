@@ -136,8 +136,11 @@ public sealed class BalloonBookingService : IBalloonBookingService, IDisposable
     /// <summary>登记时最多等服务器这么久：等到了能当场发现「这张单已经登记过」，等不到就先打印，后台继续传。</summary>
     internal static readonly TimeSpan RegisterWait = TimeSpan.FromSeconds(6);
 
-    /// <summary>充气商品清单多久核一次：清单一年改不了几回，一小时一次足够。</summary>
-    internal static readonly TimeSpan InflationItemsInterval = TimeSpan.FromHours(1);
+    /// <summary>
+    /// 充气商品清单多久核一次。清单很少改，但后台加完货号常会马上到收银机上试，所以不能太久；
+    /// 没变化时服务器只回「没变」。改这个值要同步改大屏的 BALLOON_INFLATION_ITEMS_INTERVAL_MS 和后台「充气商品」页的说明文字。
+    /// </summary>
+    internal static readonly TimeSpan InflationItemsInterval = TimeSpan.FromMinutes(5);
 
     /// <summary>48 小时边界两边的时钟差：贴着边界的预定宁可多留一会儿，不能误删。</summary>
     private static readonly TimeSpan HorizonMargin = TimeSpan.FromMinutes(5);
