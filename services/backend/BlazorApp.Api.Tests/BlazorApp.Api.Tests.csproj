@@ -46,6 +46,17 @@
     <Compile Include="WarehouseMinOrderQuantitySyncGuardTests.cs" />
     <Compile Include="WarehousePickingServiceTests.cs" />
     <Compile Include="PackingServiceTests.cs" />
+    <Compile Include="StoreInventoryCalculatorTests.cs" />
+    <Compile Include="StoreInventoryTestDatabase.cs" />
+    <Compile Include="StoreInventoryReceiptTests.cs" />
+    <Compile Include="StoreInventoryReceiptGuardTests.cs" />
+    <Compile Include="StoreInventoryRecalculationTests.cs" />
+    <Compile Include="StoreInventoryStockServiceTests.cs" />
+    <Compile Include="StoreInventoryReceiptQueryTests.cs" />
+    <Compile Include="StoreInventoryAccessTests.cs" />
+    <Compile Include="StoreInventorySettingsTests.cs" />
+    <Compile Include="StoreInventorySqlServerTests.cs" />
+    <Compile Include="StoreInventoryWorkerTests.cs" />
     <Compile Include="PackBlankCartonTests.cs" />
     <Compile Include="PackingAccessServiceTests.cs" />
     <Compile Include="TemporaryAccessServiceTests.cs" />

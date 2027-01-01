@@ -129,9 +129,11 @@ internal sealed partial class PackingService
         PackingReceiveCartonRequestDto request
     )
     {
-        return await ExecuteInTransactionAsync(async () =>
+        string? orderGuid = null;
+        var result = await ExecuteInTransactionAsync(async () =>
         {
             var carton = await LockCartonAsync(cartonGuid);
+            orderGuid = carton?.OrderGUID;
             var access = await CheckReceivableAsync(op, carton);
             if (access != null)
             {
@@ -155,6 +157,8 @@ internal sealed partial class PackingService
 
             return PackingResult<PackingCartonDetailDto>.Ok(await BuildCartonDetailAsync(carton, null));
         });
+        await ReceiveOrdersIntoStockAsync(result, [orderGuid], op);
+        return result;
     }
 
     public async Task<PackingResult<PackingPalletDetailDto>> ReceivePalletAsync(
@@ -163,7 +167,8 @@ internal sealed partial class PackingService
         PackingReceivePalletRequestDto request
     )
     {
-        return await ExecuteInTransactionAsync(async () =>
+        List<PackCarton> received = [];
+        var result = await ExecuteInTransactionAsync(async () =>
         {
             var pallet = await LockPalletAsync(palletGuid);
             if (pallet == null || !CanViewPallet(op, pallet))
@@ -234,10 +239,32 @@ internal sealed partial class PackingService
                 await ReceiveCartonCoreAsync(carton, destinationCode, null, op, now, via);
             }
 
+            received = toReceive;
             await FinishPalletIfAllReceivedAsync(palletGuid, destinationCode, location.Code, op, now, toReceive.Count, via);
             var refreshed = await _db.Queryable<PackPallet>().Where(item => item.PalletGUID == palletGuid).FirstAsync();
             return PackingResult<PackingPalletDetailDto>.Ok(await BuildPalletDetailAsync(refreshed ?? pallet));
         });
+        await ReceiveOrdersIntoStockAsync(result, received.Select(carton => carton.OrderGUID), op);
+        return result;
+    }
+
+    /// <summary>
+    /// 签收之后，把这些箱对应的仓库订单自动入库（分店没启用库存的什么都不做）。
+    /// 等签收的事务提交完再做：入库要排队等这家店的库存锁，不能让装箱的事务陪着等；
+    /// 入库没成功也不影响签收，那边会记日志，每小时再补一次。
+    /// </summary>
+    private async Task ReceiveOrdersIntoStockAsync<T>(PackingResult<T> result, IEnumerable<string?> orderGuids, PackingOperator op)
+    {
+        if (inventoryReceipts == null || !result.Success || _db.Ado.IsAnyTran())
+        {
+            return;
+        }
+
+        var guids = orderGuids.Where(guid => !string.IsNullOrWhiteSpace(guid)).Select(guid => guid!).ToList();
+        if (guids.Count > 0)
+        {
+            await inventoryReceipts.ReceiveSignedAsync(guids, op.UserGuid, op.Name);
+        }
     }
 
     /// <summary>签收一只箱：所属地点换成接收方，状态回到已封箱（在接收方手里就是本地存放），去向重置为本地存放。</summary>

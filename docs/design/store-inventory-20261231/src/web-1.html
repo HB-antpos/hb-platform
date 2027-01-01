@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分店库存 · Web 后台 ① 分店库存</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css">
+<style>
+  .split{display:flex;height:8px;border-radius:4px;overflow:hidden;margin-top:7px;gap:2px}
+  .split i{display:block;background:#17B26A}
+  .split i.e{background:repeating-linear-gradient(135deg,#F79009 0 4px,#FEC84B 4px 8px)}
+  .low{color:var(--bad);font-weight:600}
+  .cmp{font-size:12.5px;color:var(--t2);white-space:nowrap}
+  .cmp b{font-weight:600;color:var(--t1)}
+  .cmp .hi{color:var(--warn);font-weight:600}
+  .sub2{display:grid;grid-template-columns:400px 1fr;gap:16px}
+  .sub2 h5{font-size:13px;font-weight:700;margin-bottom:6px}
+  .mini{width:100%;border-collapse:collapse;font-size:12.5px;background:#fff;border:1px solid var(--line2);border-radius:6px;overflow:hidden}
+  .mini td,.mini th{padding:6px 10px;border-bottom:1px solid var(--line2);text-align:left;background:#fff}
+  .mini th{color:var(--t2);font-weight:600;background:#FAFAFA}
+  .mini tr:last-child td{border-bottom:0}
+  .mini .r{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+  .pos{color:var(--ok)}
+  .calcbox{background:#fff;border:1px solid var(--line2);border-radius:6px;padding:8px 12px}
+  .calcbox .calc>div{padding:3px 0;font-size:13px}
+  /* 套装展开后的子项行 */
+  .tbl tr.ch td{background:#FAFBFC;padding-top:6px;padding-bottom:6px}
+  .chn{display:flex;align-items:center;gap:6px;padding-left:40px;font-weight:600;font-size:13px;white-space:nowrap}
+  .chn i{color:var(--t3);font-size:15px}
+  .chn small{font-weight:400;color:var(--t3);font-size:12px}
+</style>
+</head>
+<body>
+<div class="canvas" style="width:1552px">
+  <div class="head">
+    <h1>分店库存 · Web 后台 ① 分店库存</h1>
+    <p>放在 POS 后台。五个页签：库存、盘点、入库单据、自用和损耗、预测校验。这一张是「库存」页签。分店、商品和数字都是示例。</p>
+  </div>
+  <div id="s" style="margin-top:24px"></div>
+  <div class="notes" id="n" style="grid-template-columns:repeat(4,1fr)"></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const q = (n, cls = '') => `<span class="qty ${cls}">${n}</span>`;
+const row = (name, code, sup, qty, source, cnt, inb, s28, avg, days, cmp, op = '流水', cls = '') => `<tr class="${cls}">
+  <td>${prod(name, code)}</td><td class="nw">${sup}</td><td class="r">${qty}</td><td class="nw">${source}</td><td class="nw">${cnt}</td><td class="nw">${inb}</td>
+  <td class="r">${s28}</td><td class="r">${avg}</td><td class="r nw">${days}</td><td>${cmp}</td><td class="nw"><span class="lk">${op}</span></td></tr>`;
+const cmp = (est, real, word, hi = false) => `<span class="cmp">≈${est} 对 <b>${real}</b> · <span class="${hi ? 'hi' : ''}">${word}</span></span>`;
+const dash = '<span style="color:var(--t3)">—</span>';
+// 套装的一个子项：库存、盘点、预测对比都按子项各算
+const kid = (name, tail, qty, s28, avg, days, c) => `<tr class="ch"><td><span class="chn">${ic('corner-down-right')}${name}<small>条码尾号 ${tail}</small></span></td><td></td><td class="r">${qty}</td><td class="nw">${src('real', '实盘 12-28')}</td><td class="nw">12-28 · 过道 5</td><td class="nw">12-14 · +6</td><td class="r">${s28}</td><td class="r">${avg}</td><td class="r nw">${days}</td><td>${c}</td><td class="nw"><span class="lk">流水</span></td></tr>`;
+
+const main = `
+<div class="ph"><h2>分店库存</h2><span class="sel">1013 Orion ${ic('chevron-down')}</span><span class="k">截至 14:30 · 销量每半小时更新一次</span>
+  <div class="rt"><span class="btn sm">${ic('download')}导出</span><span class="btn sm">${ic('settings')}库存设置</span></div></div>
+${invTabs(0)}
+<div class="kpis">
+  <div class="kpi"><div class="l">有库存数据的商品</div><div class="v">6,812</div><div class="split"><i style="width:18%"></i><i class="e" style="width:82%"></i></div><div class="s" style="margin-top:5px">实盘 1,240 · 预测 5,572</div></div>
+  <div class="kpi"><div class="l">还能卖不到 7 天</div><div class="v">214</div><div class="s">其中实盘 61 · 预测 153</div></div>
+  <div class="kpi bad"><div class="l">卖超，待核对</div><div class="v">12</div><div class="s">库存小于 0，多半是有进货没录进系统</div></div>
+  <div class="kpi"><div class="l">在售但没有库存数据</div><div class="v">1,935</div><div class="s">半年内卖过，没有进货记录，也没盘过</div></div>
+</div>
+<div class="ph" style="gap:8px">
+  <span class="sel">供应商：全部 ${ic('chevron-down')}</span>
+  <span class="segc"><span class="on">全部</span><span>实盘</span><span>预测</span><span>无库存数据</span></span>
+  <span class="sel">状态：全部 ${ic('chevron-down')}</span>
+  <span class="sel inp">${ic('search')}货号、条码、名称</span>
+  <div class="rt"><span class="k">6,812 个商品 · 按「还能卖几天」从少到多</span></div>
+</div>
+<div class="panel">
+<table class="tbl">
+  <tr><th>商品</th><th>供应商</th><th class="r">当前库存</th><th>来源</th><th>上次盘点</th><th>最近入库</th><th class="r">近 28 天销量</th><th class="r">日均</th><th class="r">还能卖</th><th>预测对比（盘点那一刻）</th><th></th></tr>
+  ${row('GLASS CLEANER 500ML', 'KI090533', '仓库', q('−2', 'neg'), src('neg', '卖超') + ' ' + src('real', '实盘 12-15'), '12-15 · 过道 4', '12-05 · +12', 20, '0.7', '<span class="low">0 天</span>', cmp(12, 9, '多估 3', true))}
+  ${row('PARTY BALLOON 12IN 100PK', 'AC150442', 'Dats', q('3', 'est'), src('est', '预测 · 参考'), dash, '12-08 · +24', 25, '0.9', '<span class="low">3 天</span>', dash)}
+  ${row('SOLAR GARDEN LIGHT 4PK', 'MA204220', 'Brazco', q('4', 'est'), src('est', '预测 · 较可信'), dash, '12-11 · +24', 42, '1.5', '<span class="low">3 天</span>', dash)}
+  ${row('PHOTO FRAME 5X7 BLACK', 'MA205031', 'Brazco', q('6'), src('real', '实盘 12-28'), '12-28 · 过道 1', '12-02 · +12', 22, '0.8', '8 天', cmp(9, 8, '多估 1'))}
+  ${row('WATER BOTTLE 3 COLOURS', 'KI093120 · 套装 3 个子项', '仓库', q('9'), src('real', '实盘 12-28') + ' ' + src('neg', '1 个子项没货'), '12-28 · 过道 5', '12-14 · +6 套', 25, '0.9', '10 天', '<span class="cmp">按子项各算，见下面</span>', '收起子项')}
+  ${kid('KI093120-01', '4471', q('0', 'neg'), 11, '0.4', '<span class="low">没货</span>', cmp(3, 2, '多估 1'))}
+  ${kid('KI093120-02', '4488', q('5'), 8, '0.3', '17 天', cmp(5, 6, '少估 1'))}
+  ${kid('KI093120-03', '4495', q('4'), 6, '0.2', '20 天', cmp(6, 5, '多估 1'))}
+  ${row('KITCHEN SPONGE 6PK', 'KI088417 · 3 个码共用一个库存', '仓库', q('14'), src('real', '实盘 12-28'), '12-28 · 过道 2', '12-14 · +48', 34, '1.2', '12 天', cmp(20, 18, '多估 2'))}
+  ${row('A4 COPY PAPER 500 SHEETS', 'ST310226', 'Yatsal', q('48'), src('real', '实盘 12-30'), '12-30 · 排队区', '12-22 · +50', 95, '3.4', '14 天', cmp(47, 52, '少估 5'))}
+  ${row('LED STRING LIGHT 10M WARM', 'MA203118', 'Brazco', q('16', 'est'), src('est', '预测 · 较可信'), dash, '12-20 · +24', 30, '1.1', '15 天', dash, '收起', 'hl')}
+  <tr class="sub"><td colspan="11"><div class="sub2">
+    <div><h5>怎么算出来的</h5><div class="calcbox"><div class="calc">
+      <div><span>12-02 进货</span><b class="pos">+24</b></div>
+      <div><span>12-02 到 12-20 卖出<small>结余 4</small></span><b>−20</b></div>
+      <div><span>12-20 进货</span><b class="pos">+24</b></div>
+      <div><span>12-20 到今天卖出</span><b>−12</b></div>
+      <div class="tot" style="padding-top:6px"><span>预测库存<small style="font-weight:400">半年内有 2 次进货：较可信</small></span><b style="font-size:16px">≈16</b></div>
+    </div></div></div>
+    <div><h5>流水</h5><table class="mini">
+      <tr><th>时间</th><th>类型</th><th>单据</th><th>操作人</th><th class="r">数量</th></tr>
+      <tr><td>今天</td><td>销售</td><td>收银小票 1 笔</td><td>${dash}</td><td class="r">−1</td></tr>
+      <tr><td>12-30</td><td>销售</td><td>收银小票 2 笔</td><td>${dash}</td><td class="r">−2</td></tr>
+      <tr><td>12-20 10:15</td><td>进货入库</td><td><span class="lk">Brazco 进货单 B-270311</span></td><td>Emma Walsh</td><td class="r pos">+24</td></tr>
+      <tr><td>12-02</td><td>进货单 <span class="pill s-none" style="height:18px">启用前，只参与预测</span></td><td><span class="lk">Brazco 进货单 B-268840</span></td><td>${dash}</td><td class="r pos">+24</td></tr>
+    </table></div>
+  </div></td></tr>
+  ${row('STORAGE BOX CLEAR 20L', 'KI091207', '仓库', q('38', 'est'), src('est', '预测 · 较可信'), dash, '12-20 · +24', 59, '2.1', '18 天', dash)}
+</table>
+<div class="pgn"><span style="border:0;background:none">共 6,812 条</span><span class="on">1</span><span>2</span><span>3</span><span>…</span><span>341</span><span style="padding:0 10px">20 条/页</span></div>
+</div>`;
+
+document.getElementById('s').innerHTML = shell('POS 后台 / <b>分店库存</b>', main);
+document.getElementById('n').innerHTML =
+  note('来源一眼分得清', '<b>绿色实线</b> = 盘出来的实数；<b>琥珀色虚线、数字前带 ≈</b> = 按进货和销量估的。「预测对比」只有盘过的商品才有：盘点那一刻预测和实盘差多少，差得多的标出来。') +
+  note('展开一行看依据和流水', '每个数都能追到单据。启用日之前的进货单不补做入库，只按单据日期参与预测；撤销过的记录也留在流水里。') +
+  note('这里只有有库存数据的商品', '库存表和分店价表分开：这家店的价表有十几万行，这里只有几千行。在售但没数据的商品用「无库存数据」筛出来，优先安排盘点。') +
+  note('套装和多码', '<b>套装</b>的库存记在每个子项上：列表里合成一行（各子项合计），点开看每个子项（用子项货号区分），盘点和预测对比也按子项各算。<b>多码商品</b>只有一个库存，扫哪个码都记在主商品上。只有 1 个子项的套装按多码处理。');
+</script>
+</body>
+</html>

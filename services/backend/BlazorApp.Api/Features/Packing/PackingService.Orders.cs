@@ -323,7 +323,7 @@ internal sealed partial class PackingService
 
         var order = scope.Order!;
         var storeCode = scope.StoreCode!;
-        return await ExecuteInTransactionAsync(async () =>
+        var result = await ExecuteInTransactionAsync(async () =>
         {
             var candidates = await _db.Queryable<PackCarton>()
                 .Where(carton =>
@@ -389,6 +389,8 @@ internal sealed partial class PackingService
 
             return PackingResult<PackingOrderReceiveDto>.Ok(await BuildOrderReceiveAsync(order, storeCode));
         });
+        await ReceiveOrdersIntoStockAsync(result, [order.OrderGUID], op);
+        return result;
     }
 
     /// <summary>

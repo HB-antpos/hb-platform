@@ -43,7 +43,8 @@ internal sealed class BatchUpdateOrderStatusValidator
             var failure = StoreOrderLifecycleRules.ValidateStatusTransition(
                 order.FlowStatus,
                 targetStatus,
-                canBypassPreorderGate
+                canBypassPreorderGate,
+                order.IsReceived
             );
             if (failure != null)
             {

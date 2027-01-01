@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using BlazorApp.Api.Authentication;
+using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Services;
@@ -123,6 +124,19 @@ namespace BlazorApp.Api.Authorization
                     && await scope
                         .ServiceProvider.GetRequiredService<ITemporaryAccessService>()
                         .TryAuthorizeRequestAsync(userId, requirement.Permission)
+                )
+                {
+                    context.Succeed(requirement);
+                    return;
+                }
+
+                // 店员打卡上班后自动能看本店库存、能入库，不用店长授权；同样只对打卡的那家店，也不给浏览器扩展令牌。
+                if (
+                    StoreInventoryOnShiftAccess.IsOnShiftPermission(requirement.Permission)
+                    && !context.User.HasClaim("token_use", "browser_extension")
+                    && await scope
+                        .ServiceProvider.GetRequiredService<IStoreInventoryOnShiftAccess>()
+                        .TryAuthorizeAsync(userId, requirement.Permission)
                 )
                 {
                     context.Succeed(requirement);

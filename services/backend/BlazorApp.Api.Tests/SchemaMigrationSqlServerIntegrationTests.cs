@@ -2574,6 +2574,117 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 分店库存四张表_可重复执行不丢数据_重复入库和重复撤销写不进去_取消过的授权不加回_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> ErrorAsync(string sql) =>
+            (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, sql))).Number;
+        Assert.Equal(53360, await ErrorAsync(StoreInventorySchema.VerifySql));
+        // 权限表不存在时也能跑，补建以后门禁要拦住缺码。
+        await ExecuteNonQueryAsync(main, StoreInventorySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreInventorySchema.VerifySql);
+
+        var db = databases.CreateMainContext().Db;
+        db.CodeFirst.InitTables<SysPermission, SysRolePermission, Role>();
+        Assert.Equal(53366, await ErrorAsync(StoreInventorySchema.VerifySql));
+        foreach (var name in new[] { "StoreManager", "Order", "WarehouseManager", "StoreStaff", "Admin" })
+        {
+            await db.Insertable(new Role { RoleGUID = name, RoleName = name, IsActive = true }).ExecuteCommandAsync();
+        }
+        await ExecuteNonQueryAsync(main, StoreInventorySchema.ApplySql);
+        async Task<string[]> GrantsAsync() =>
+            (await db.Queryable<SysRolePermission>().Where(grant => grant.PermissionCode.StartsWith("Inventory.")).ToListAsync())
+                .Select(grant => $"{grant.RoleGuid}:{grant.PermissionCode}:{grant.IsDeleted}")
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+        // 店员不授：打卡上班后按角色自动可用，下班就收回。
+        Assert.Equal(
+            [
+                "Order:Inventory.Receive:False", "Order:Inventory.View:False",
+                "StoreManager:Inventory.Receive:False", "StoreManager:Inventory.View:False",
+                "WarehouseManager:Inventory.Manage:False",
+            ],
+            await GrantsAsync());
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HBwebSysRolePermissions SET IsDeleted = 1 WHERE RoleGuid = N'Order';");
+
+        // 四个实体都真写一行，再重复执行两遍迁移。
+        var at = new DateTime(2027, 1, 1, 3, 30, 0);
+        await db.Insertable(new StoreStock
+        {
+            StoreCode = "1013", ProductCode = "P1", SetCodeId = "", Source = StoreStockSources.Predicted, Quantity = 16m,
+            PredictedQuantity = 16m, PredictedConfidence = StoreStockConfidences.Credible, AverageDailySales = 1.1429m, DaysOfCover = 14m,
+            LastReceivedAt = at, LastReceivedQuantity = 24m, IsActive = true, CreatedAtUtc = at, UpdatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreStockSetting
+        {
+            StoreCode = "1013", IsEnabled = true, EnabledDate = new DateTime(2026, 12, 15), AutoReceiveOnSign = true,
+            AutoReceiveInvoiceDays = 7, CreatedAtUtc = at, UpdatedAtUtc = at, UpdatedByName = "Amy",
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreStockSetChildDailySales
+        {
+            StoreCode = "1013", SalesDate = new DateTime(2026, 12, 20), ProductCode = "SET", SetCodeId = "", Quantity = 2m,
+            CandidatesJson = "[{\"c\":[\"SET-01\",\"SET-02\"],\"q\":2}]",
+        }).ExecuteCommandAsync();
+        StoreStockMovement Movement(string guid, int type = StoreStockMovementTypes.SupplierInvoice, string line = "line-1", string? reverses = null) => new()
+        {
+            MovementGuid = guid, BatchGuid = "batch-1", StoreCode = "1013", ProductCode = "P1", SetCodeId = "", MovementType = type,
+            Quantity = reverses == null ? 24m : -24m, OccurredAtUtc = at, EffectiveAt = at, SourceGuid = "doc-1", SourceLineGuid = line,
+            Method = StoreStockReceiveMethods.Manual, OperatorName = "Amy", IsReversal = reverses != null, ReversesMovementGuid = reverses,
+        };
+        await db.Insertable(Movement("m-1")).ExecuteCommandAsync();
+        await ExecuteNonQueryAsync(main, StoreInventorySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreInventorySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreInventorySchema.VerifySql);
+
+        var stock = await db.Queryable<StoreStock>().SingleAsync();
+        Assert.Equal((16m, 1.1429m, 14m, at), (stock.Quantity, stock.AverageDailySales, stock.DaysOfCover, stock.LastReceivedAt!.Value));
+        Assert.Equal(new DateTime(2026, 12, 15), (await db.Queryable<StoreStockSetting>().SingleAsync()).EnabledDate);
+        Assert.Contains("SET-02", (await db.Queryable<StoreStockSetChildDailySales>().SingleAsync()).CandidatesJson);
+        // 管理员取消过的授权，重跑迁移不会加回来；权限码也只有一份。
+        Assert.Equal(
+            [
+                "Order:Inventory.Receive:True", "Order:Inventory.View:True",
+                "StoreManager:Inventory.Receive:False", "StoreManager:Inventory.View:False",
+                "WarehouseManager:Inventory.Manage:False",
+            ],
+            await GrantsAsync());
+        Assert.Equal(3, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.HbwebSysPermissions WHERE Code LIKE N'Inventory.%';"));
+
+        // 进货单同一行第二笔生效的入库写不进去；仓库订单可以分几次签收，不受限制。
+        async Task<int> DuplicateAsync(StoreStockMovement movement) =>
+            Assert.IsType<SqlException>((await Assert.ThrowsAnyAsync<Exception>(
+                () => db.Insertable(movement).ExecuteCommandAsync())).GetBaseException()).Number;
+        Assert.Equal(2601, await DuplicateAsync(Movement("m-2")));
+        await db.Insertable(Movement("m-3", StoreStockMovementTypes.WarehouseOrder, "line-9")).ExecuteCommandAsync();
+        await db.Insertable(Movement("m-4", StoreStockMovementTypes.WarehouseOrder, "line-9")).ExecuteCommandAsync();
+        // 撤销之后可以再入一次；同一笔第二条反向记录写不进去。
+        await db.Insertable(Movement("m-5", reverses: "m-1")).ExecuteCommandAsync();
+        Assert.Equal(2601, await DuplicateAsync(Movement("m-6", reverses: "m-1")));
+        await ExecuteNonQueryAsync(main, "SET QUOTED_IDENTIFIER ON; UPDATE dbo.StoreStockMovement SET IsReversed = 1 WHERE MovementGuid = N'm-1';");
+        await db.Insertable(Movement("m-7")).ExecuteCommandAsync();
+
+        foreach (var (drift, error) in new[]
+        {
+            ("DROP INDEX UX_StoreStockMovement_ActiveInvoiceLine ON dbo.StoreStockMovement;", 53364),
+            ("DROP INDEX UX_StoreStockMovement_Reverses ON dbo.StoreStockMovement;", 53365),
+            ("DROP INDEX CX_StoreStockMovement_Store_Product ON dbo.StoreStockMovement;", 53363),
+            ("DROP INDEX IX_StoreStockSetChildDailySales_Product ON dbo.StoreStockSetChildDailySales;", 53363),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            Assert.Equal(error, await ErrorAsync(StoreInventorySchema.VerifySql));
+            await ExecuteNonQueryAsync(main, StoreInventorySchema.ApplySql);
+            await ExecuteNonQueryAsync(main, StoreInventorySchema.VerifySql);
+        }
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreStockMovement ALTER COLUMN Note nvarchar(50) NULL;");
+        Assert.Equal(53361, await ErrorAsync(StoreInventorySchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreStockMovement ALTER COLUMN Note nvarchar(300) NULL;");
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreStockSetting DROP CONSTRAINT PK_StoreStockSetting;");
+        Assert.Equal(53362, await ErrorAsync(StoreInventorySchema.VerifySql));
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 收银屏消息五张表_可重复执行不丢数据_幂等键过滤唯一_权限码只入库一次_并识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

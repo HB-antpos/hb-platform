@@ -253,6 +253,10 @@ namespace BlazorApp.Shared.Constants
             "StorePacking.Use",
             // 分店打包里的「重新开箱 / 重新开托」，移动端与 Web 都有。
             "StorePacking.Reopen",
+            // 分店库存：Web「分店库存」与移动端「库存管理」共用；Manage 在移动端只用来看全部分店，设置只在 Web。
+            "Inventory.Manage",
+            "Inventory.Receive",
+            "Inventory.View",
         };
 
         private static readonly IReadOnlyDictionary<string, PermissionSurface> Registered = BuildRegistry();

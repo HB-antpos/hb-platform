@@ -1,5 +1,6 @@
 using BlazorApp.Api.Features.LocalSupplierInvoices.Details.BatchUpsert;
 using BlazorApp.Api.Features.LocalSupplierInvoices.Details.Infrastructure;
+using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Shared.Models;
 using SqlSugar;
 
@@ -55,7 +56,19 @@ internal sealed class LocalSupplierInvoiceBatchUpsertTransactionStore
             if (ownershipFailure != null)
                 return await RollbackFailureAsync(ownershipFailure);
 
+            var receipt = await InvoiceReceiptGuard.LoadAsync(_db, lockedHeader, existingRecords);
             var writeSet = plan.BuildWriteSet(existingRecords, lockedHeader);
+            // 启用了库存的分店：已入库的行要先撤销入库才能改商品和数量，加行和改价照常。
+            if (receipt.IsViolatedBy(existingRecords))
+            {
+                return await RollbackFailureAsync(
+                    new LocalSupplierInvoiceBatchUpsertFailure(
+                        InvoiceReceiptGuard.Message,
+                        InvoiceReceiptGuard.ErrorCode
+                    )
+                );
+            }
+
             var inserted = writeSet.Inserts.Count > 0
                 ? await _db.Insertable(writeSet.Inserts).ExecuteCommandAsync()
                 : 0;
@@ -78,6 +91,7 @@ internal sealed class LocalSupplierInvoiceBatchUpsertTransactionStore
                 throw new InvalidOperationException("批量明细更新失败");
 
             await _locks.UpdateHeaderTotalAsync(plan.InvoiceGuid, lockedHeader, plan.Now);
+            await receipt.ReopenForAsync(existingRecords.Concat(writeSet.Inserts));
 
             await _db.Ado.CommitTranAsync();
             return LocalSupplierInvoiceBatchUpsertTransactionResult.Success(inserted, updated);

@@ -3,6 +3,8 @@ using System.Linq;
 using System.Text.Json;
 using AutoMapper;
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.LocalSupplierInvoices.Details.Infrastructure;
+using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Shared.DTOs;
@@ -72,6 +74,20 @@ namespace BlazorApp.Api.Features.LocalSupplierInvoices
                             && !string.Equals(currentInvoice.SupplierCode, targetSupplierCode, StringComparison.Ordinal);
                         var invoiceNoChanged = targetInvoiceNo != null
                             && !string.Equals(currentInvoice.InvoiceNo, targetInvoiceNo, StringComparison.Ordinal);
+
+                        // 启用了库存的分店：已入库的单要先撤销入库，才能改分店和入库日期。
+                        var receiptViolation = await InvoiceReceiptGuard.ExplainHeaderViolationAsync(
+                            db,
+                            currentInvoice,
+                            storeChanged,
+                            dto.InboundStatus,
+                            dto.InboundDate
+                        );
+                        if (receiptViolation != null)
+                        {
+                            await db.Ado.RollbackTranAsync();
+                            return ApiResponse<bool>.Error(receiptViolation, InvoiceReceiptGuard.ErrorCode);
+                        }
 
                         // 编码实际变化时才校验目标，避免历史订单原编码已停用后无法修改其他字段。
                         if (storeChanged)
@@ -476,6 +492,14 @@ namespace BlazorApp.Api.Features.LocalSupplierInvoices
                 await db.Ado.BeginTranAsync();
                 try
                 {
+                    // 启用了库存的分店：已入库的单要先撤销入库才能删，不然库存里的数就没有单据可查了。
+                    var header = await new LocalSupplierInvoiceDetailsLockStore(db).LockHeaderAsync(invoiceGuid);
+                    if (header != null && (await InvoiceReceiptGuard.LoadAsync(db, header)).IsReceived)
+                    {
+                        await db.Ado.RollbackTranAsync();
+                        return ApiResponse<bool>.Error(InvoiceReceiptGuard.Message, InvoiceReceiptGuard.ErrorCode);
+                    }
+
                     var now = DateTime.UtcNow;
                     var affectedHeader = await db.Updateable<StoreLocalSupplierInvoice>()
                         .SetColumns(x => x.IsDeleted == true)

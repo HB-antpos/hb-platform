@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分店库存 · 库存怎么算</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css">
+<style>
+  .blk{background:#fff;border:1px solid var(--line2);border-radius:12px;padding:18px 20px 20px}
+  .blk>h2{font-size:17px;font-weight:700;display:flex;align-items:center;gap:10px;margin-bottom:4px}
+  .blk .tbl td:nth-child(2){white-space:nowrap}
+  .blk>h2 b{width:24px;height:24px;border-radius:12px;background:var(--t1);color:#fff;font-size:13px;display:grid;place-items:center;flex:none}
+  .blk>.lead{font-size:13.5px;color:var(--t2);line-height:20px;margin:0 0 14px 34px}
+  .g2{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:20px}
+  .g3{display:grid;grid-template-columns:600px 1fr;gap:20px;margin-top:20px}
+  /* ① 四种来源：按顺序判断，前一个不是才看下一个 */
+  .dcs{display:grid;grid-template-columns:1fr 40px 1fr 40px 1fr 40px 1fr;align-items:stretch}
+  .ar{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:22px;color:var(--t3);font-size:12px;gap:2px}
+  .ar i{font-size:22px}
+  .dc{border:1px solid var(--line2);border-radius:10px;padding:14px 16px 16px;border-top:4px solid var(--line);display:flex;flex-direction:column}
+  .dc.real{border-top-color:#17B26A}.dc.acc{border-top-color:#2E90FA}.dc.est{border-top:4px dashed var(--est)}.dc.none{border-top-color:#98A2B3}
+  .dc .q{font-size:15.5px;font-weight:700;line-height:22px}
+  .dc .q small{display:block;font-size:12.5px;font-weight:400;color:var(--t2);line-height:18px;margin-top:1px}
+  .dc .out{display:flex;align-items:flex-end;gap:8px;margin:14px 0 10px;padding-top:12px;border-top:1px solid var(--line2)}
+  .dc .out .qty{font-size:34px;line-height:36px}
+  .dc p{font-size:13px;line-height:20px;color:var(--t2)}
+  .dc p b{color:var(--t1);font-weight:600}
+  .dc p+p{margin-top:6px}
+  svg{display:block;width:100%;height:auto}
+  svg text{font-family:inherit}
+  .tb{font-size:13px;font-weight:600;fill:#175CD3}
+  .tl{font-size:12.5px;fill:#475467}
+  .ts{font-size:12px;fill:#98A2B3}
+  .tq{font-size:22px;font-weight:700;fill:#101828}
+  .tg{font-size:13px;font-weight:600;fill:#067647}
+  .tk{font-size:13px;font-weight:600;fill:#101828}
+  .br{fill:none;stroke:#98A2B3;stroke-width:1.2}
+  .fm{background:var(--muted);border-radius:10px;padding:12px 14px;font-size:14px;line-height:26px;font-variant-numeric:tabular-nums}
+  .fm span{color:var(--t2)}
+  .fm b{font-weight:700}
+  .fm small{font-size:12.5px;color:var(--t3);margin-left:8px}
+  .pts{margin:12px 0 0 0;padding-left:18px;font-size:13px;line-height:21px;color:var(--t2)}
+  .pts b{color:var(--t1);font-weight:600}
+  .chart{display:flex;gap:18px;align-items:flex-start}
+  .chart>div{flex:1;min-width:0}
+  .flow{display:flex;align-items:center;gap:10px;margin:4px 0 12px}
+  .flow>i{font-size:20px;color:var(--t3)}
+  .fb{flex:1;border:1px solid var(--okln);background:var(--okbg);border-radius:10px;padding:10px 12px;font-size:13px;color:var(--t2);line-height:19px}
+  .fb.mut{border-color:var(--line2);background:var(--muted)}
+  .fb b{display:block;color:var(--t1);font-size:13.5px}
+  .fb strong{font-size:20px;color:var(--t1);margin-left:5px;font-variant-numeric:tabular-nums}
+  .blk .tbl td,.blk .tbl th{padding:8px 10px}
+  .blk .tbl{border:1px solid var(--line2);border-radius:8px;overflow:hidden}
+  .sg{font-weight:700;font-variant-numeric:tabular-nums}
+  .sg.p{color:var(--ok)}.sg.m{color:var(--bad)}
+  /* ⑥ 套装和多码：两张小表并排，左边一行一个子项，右边一行一个动作 */
+  .duo{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:12px}
+  .duo h3{font-size:13.5px;font-weight:700;line-height:20px;margin-bottom:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .duo h3 small{font-size:12.5px;font-weight:400;color:var(--t2);flex-basis:100%}
+  .kd{font-size:11.5px;font-weight:600;border-radius:4px;padding:0 6px;line-height:18px;background:var(--muted);color:var(--t2);border:1px solid var(--line2);flex:none}
+  .z{color:var(--t3)}
+  /* ⑦ 筛选三步等高 */
+  .flow.f3{align-items:stretch}
+  .flow.f3>i{align-self:center}
+  .nw2{white-space:nowrap}
+  /* ⑧ 谁能用：三张卡片。实线 = 一直有，虚线 = 上班期间才有，灰线 = 总部 */
+  .who{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .dc.w1{border-top-color:var(--t1)}.dc.w2{border-top:4px dashed var(--t1)}.dc.w3{border-top-color:#98A2B3}
+  .who .pts{margin-top:10px}
+</style>
+</head>
+<body>
+<div class="canvas" style="width:1552px">
+  <div class="head">
+    <h1>分店库存 · 库存怎么算</h1>
+    <p>库存单独建表，和分店价表分开；不是每个商品都有库存。每个有库存的商品都标明这个数是<b style="color:var(--t1)">盘出来的</b>还是<b style="color:var(--t1)">估出来的</b>。套装按子项记库存，多码商品只有一个库存（见 6）；订货推荐里另外列出别的店好卖、本店没有的商品（见 7）；谁能用见 8。数字都是示例。</p>
+  </div>
+
+  <div class="blk" style="margin-top:24px">
+    <h2><b>1</b>一个商品的库存从哪来：按顺序判断，前一个不是才看下一个</h2>
+    <div class="lead">四种结果在所有页面上用同一套标记：绿色实线 = 实盘，蓝色 = 入库累计，琥珀色虚线加「≈」= 预测，灰色 = 无库存数据。</div>
+    <div class="dcs">
+      <div class="dc real">
+        <div class="q">这个商品盘点过吗？<small>在这家店至少盘过一次</small></div>
+        <div class="out"><span class="qty">34</span><span class="pill s-real">实盘 12-28</span></div>
+        <p><b>盘点数</b> ＋ 之后的入库 − 之后的销售、自用、损耗 ± 调货</p>
+        <p>盘过就一直以实数为准，预测不再覆盖它；预测另算一个数，只用来对比。</p>
+      </div>
+      <div class="ar"><i class="ti ti-arrow-right"></i>没盘过</div>
+      <div class="dc acc">
+        <div class="q">是新分店吗？<small>分店开了「新店模式」</small></div>
+        <div class="out"><span class="qty">48</span><span class="pill s-acc">入库累计</span></div>
+        <p><b>从 0 开始</b>：任何一张单据入库，里面的商品自动建库存，之后照常加减。</p>
+        <p>不用预测。第一次盘点后变成「实盘」。</p>
+      </div>
+      <div class="ar"><i class="ti ti-arrow-right"></i>老分店</div>
+      <div class="dc est">
+        <div class="q">半年内有进货吗？<small>进货单、仓库订单、调货、其它入库</small></div>
+        <div class="out"><span class="qty est">16</span><span class="pill s-est">预测</span></div>
+        <p><b>半年内每一次进货</b>滚着算，减去期间的销量（算法见 ②）。</p>
+        <p>2 次及以上进货标「较可信」，只有 1 次标「参考」。算出来小于 0 记 0，标「卖超」。</p>
+      </div>
+      <div class="ar"><i class="ti ti-arrow-right"></i>没有</div>
+      <div class="dc none">
+        <div class="q">都不是<small>在卖，但没进货记录、也没盘过</small></div>
+        <div class="out"><span class="qty none">—</span><span class="pill s-none">无库存数据</span></div>
+        <p><b>不建库存行</b>。订货推荐不给建议量，单列出来提示先盘点。</p>
+        <p>盘一次就有数了。无码商品（Open Item）和服务类商品不管库存。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="g2">
+    <div class="blk">
+      <h2><b>2</b>预测怎么算（老分店、没盘过的商品）</h2>
+      <div class="lead">取半年内的每一次进货，从最早的一次往后滚着算：上一段没卖完的结余，加上这一次进的，再减去之后卖的。</div>
+      <svg viewBox="0 0 680 246">
+        <line x1="50" y1="190" x2="650" y2="190" stroke="#D0D5DD"/>
+        <path d="M70,190 L70,70 L394,170 L394,50 L592,110 L592,190 Z" fill="#FFFAEB"/>
+        <path d="M70,190 L70,70 L394,170 L394,50 L592,110" fill="none" stroke="#F79009" stroke-width="2.5" stroke-dasharray="7 4" stroke-linejoin="round"/>
+        <circle cx="70" cy="70" r="5" fill="#175CD3"/><circle cx="394" cy="50" r="5" fill="#175CD3"/>
+        <circle cx="394" cy="170" r="4.5" fill="#fff" stroke="#F79009" stroke-width="2"/>
+        <circle cx="592" cy="110" r="6" fill="#F79009"/>
+        <text x="82" y="62" class="tb">12-02 进货 +24</text>
+        <text x="406" y="42" class="tb">12-20 进货 +24</text>
+        <text x="380" y="184" text-anchor="end" class="tk">结余 4</text>
+        <text x="606" y="108" class="tq">≈16</text><text x="606" y="126" class="ts">今天 12-31</text>
+        <path d="M70,204 v6 h324 v-6" class="br"/><text x="232" y="230" text-anchor="middle" class="tl">这 18 天卖了 20 件</text>
+        <path d="M394,204 v6 h198 v-6" class="br"/><text x="493" y="230" text-anchor="middle" class="tl">这 11 天卖了 12 件</text>
+        <text x="60" y="194" text-anchor="end" class="ts">0</text><text x="60" y="74" text-anchor="end" class="ts">24</text>
+      </svg>
+      <div class="fm">
+        <div><span>12-20 进货前的结余 ＝</span> 24 − 20 ＝ <b>4</b><small>不低于 0：卖超了从 0 接着往后算</small></div>
+        <div><span>预测库存 ＝</span> 4 ＋ 24 − 12 ＝ <b>≈16</b></div>
+      </div>
+      <ul class="pts">
+        <li><b>半年内进过几次就滚几次</b>。比如 10-10 还进过 24 件、到 12-02 卖了 14 件：进货前的结余依次是 10、14，预测 ≈26；只算最近 2 次会少估 10 件。</li>
+        <li>只有 1 次进货：进货数量 − 进货至今的销量。没有进货：不预测。</li>
+        <li>调货发出、自用、损耗和销量一样往下减；调货收到的和其它入库也算进货。</li>
+      </ul>
+    </div>
+
+    <div class="blk">
+      <h2><b>3</b>不停业盘点怎么算</h2>
+      <div class="lead">每个商品记下盘它的那一刻。之前卖掉的已经不在货架上，不用管；之后卖掉的按小票时间自动扣。</div>
+      <svg viewBox="0 0 680 246">
+        <rect x="60" y="30" width="288" height="160" fill="#F2F4F7"/>
+        <rect x="348" y="30" width="282" height="160" fill="#ECFDF3"/>
+        <text x="204" y="50" text-anchor="middle" class="tl">盘点之前卖的：不用管</text>
+        <text x="489" y="50" text-anchor="middle" class="tg">盘点之后卖的：自动扣</text>
+        <line x1="50" y1="190" x2="650" y2="190" stroke="#D0D5DD"/>
+        <path d="M60,95 H240 V105 H348" fill="none" stroke="#F79009" stroke-width="2.5" stroke-dasharray="7 4"/>
+        <path d="M348,105 V145" fill="none" stroke="#98A2B3" stroke-width="1.5" stroke-dasharray="3 3"/>
+        <path d="M348,145 H420 V165 H600" fill="none" stroke="#17B26A" stroke-width="3"/>
+        <line x1="348" y1="30" x2="348" y2="190" stroke="#17B26A" stroke-width="1.5"/>
+        <circle cx="348" cy="145" r="6" fill="#17B26A"/><circle cx="600" cy="165" r="6" fill="#17B26A"/>
+        <text x="66" y="86" class="tl">预测 ≈39</text>
+        <text x="240" y="126" text-anchor="middle" class="tl">14:20 卖 1 件</text>
+        <text x="300" y="97" text-anchor="middle" class="tl">≈38</text>
+        <text x="358" y="76" class="tg">货架 10 ＋ 存放的箱 24 ＝ 34</text>
+        <text x="358" y="136" class="tk">实盘 34</text>
+        <text x="432" y="157" class="tl">14:40 卖 2 件</text>
+        <text x="612" y="171" class="tq">32</text>
+        <text x="60" y="210" text-anchor="middle" class="ts">14:00</text>
+        <text x="240" y="210" text-anchor="middle" class="ts">14:20</text>
+        <text x="348" y="210" text-anchor="middle" class="tg">14:32 盘点</text>
+        <text x="420" y="210" text-anchor="middle" class="ts">14:40</text>
+        <text x="600" y="210" text-anchor="middle" class="ts">15:00</text>
+        <text x="600" y="230" text-anchor="middle" class="tl">销量刷新后显示 32</text>
+      </svg>
+      <div class="fm">
+        <div><span>实盘库存 ＝</span> 货架上盘的 10 ＋ 本店存放的箱 24 ＝ <b>34</b><small>盘点差异 34 − 38 ＝ −4</small></div>
+        <div><span>当前库存 ＝</span> 34 − 盘点之后卖的 2 ＝ <b>32</b></div>
+      </div>
+      <ul class="pts">
+        <li>盘到一半有人买走，或者盘完才收银，结果都对。盘点之后的入库、自用、损耗照常加减。</li>
+        <li>销量每半小时更新一次，所以库存最多比收银慢半小时，页面写明「截至 15:00」。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="g3">
+    <div class="blk">
+      <h2><b>4</b>同一个商品在几个区域都有</h2>
+      <div class="lead">分区域、分日期盘：这次盘的区域用新数，其他区域用上次盘的数。</div>
+      <div class="flow">
+        <div class="fb"><b>周一</b>过道 3 盘到<strong>5</strong></div><i class="ti ti-arrow-right"></i>
+        <div class="fb mut"><b>周一到周三</b>卖了<strong>2</strong></div><i class="ti ti-arrow-right"></i>
+        <div class="fb"><b>周三</b>过道 7 盘到<strong>8</strong></div>
+      </div>
+      <div class="fm"><div><span>库存 ＝</span> 过道 7 的 8 ＋ 过道 3 的 (5 − 2) ＝ <b>11</b></div></div>
+      <ul class="pts">
+        <li>没盘的那个区域，按这几天的销量往下减，<b>最少减到 0</b>。误差最多就是这几天的销量，所以同一个商品的几个区域建议同一天盘。</li>
+        <li>区域盘完提交时，上次在这里盘到、这次没盘到的商品，由盘点人选「没货了，记 0」或「没盘，保持不变」。<b>系统不自动清零</b>。</li>
+      </ul>
+      <h2 style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line2);font-size:15.5px">后仓的存货不用盘</h2>
+      <div class="lead" style="margin-left:0;margin-top:4px">用「分店打包」封箱、标成「本店存放」的货，箱里有什么系统已经知道。</div>
+      <div class="fm"><div><span>实盘库存 ＝</span> 货架上盘的数量 ＋ 本店存放的箱里的数量</div></div>
+      <ul class="pts">
+        <li>没装箱的后仓散货，建一个「后仓散货」区域照常盘。</li>
+      </ul>
+    </div>
+    <div class="blk">
+      <h2><b>5</b>什么会让库存变</h2>
+      <div class="lead">每一笔都记流水。撤销不删记录，流水里多一条反向的，谁、什么时候、为什么都留着。</div>
+      <table class="tbl">
+        <tr><th>动作</th><th>库存</th><th>什么时候生效</th><th>能撤销吗</th></tr>
+        <tr><td><b>供应商进货单</b>入库</td><td><span class="sg p">＋</span></td><td>分店点「入库」，可以逐行改实收</td><td>能</td></tr>
+        <tr><td><b>仓库订单</b>入库</td><td><span class="sg p">＋</span>　退货行 <span class="sg m">−</span></td><td>分店按订单签收时自动入库</td><td>能</td></tr>
+        <tr><td><b>调货</b>（分店之间、回总仓）</td><td>发出 <span class="sg m">−</span>　签收 <span class="sg p">＋</span></td><td>发出、签收的那一刻，按箱内数量</td><td>能（新增）</td></tr>
+        <tr><td><b>其它</b>入库、出库</td><td><span class="sg p">＋</span> ／ <span class="sg m">−</span></td><td>手工登记：赠品、无单据的到货、退给供应商</td><td>能</td></tr>
+        <tr><td><b>销售</b>、退货</td><td><span class="sg m">−</span> ／ <span class="sg p">＋</span></td><td>跟着销量统计，营业时间每半小时</td><td>不用撤销，跟收银走</td></tr>
+        <tr><td><b>自用</b>、<b>损耗</b></td><td><span class="sg m">−</span></td><td>登记时立刻减</td><td>能</td></tr>
+        <tr><td><b>盘点</b></td><td>改成实数</td><td>提交时，按盘每个商品的那一刻算</td><td>作废后重盘</td></tr>
+      </table>
+      <ul class="pts">
+        <li>一批货只入一次：有订单的箱按订单入库，签收只是触发；没有订单的箱（调货）才按箱入库。</li>
+        <li>已入库的单据要改数量、删行、删除，或把完成的订单退回，都要先撤销入库。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="g2">
+    <div class="blk">
+      <h2><b>6</b>套装和多码</h2>
+      <div class="lead">套装按子项记库存，卖哪个子项就扣哪个；多码商品不管扫哪个码，都是同一个库存。</div>
+      <div class="duo">
+        <div>
+          <h3><span class="kd">套装</span>WATER BOTTLE 3 COLOURS<small>每个子项一行，主商品自己不记库存</small></h3>
+          <table class="tbl">
+            <tr><th>子项货号</th><th class="r">入库 12 套</th><th class="r">卖出</th><th class="r">库存</th></tr>
+            <tr><td>KI093120-01</td><td class="r"><span class="sg p">＋12</span></td><td class="r"><span class="sg m">−2</span></td><td class="r"><b>10</b></td></tr>
+            <tr><td>KI093120-02</td><td class="r"><span class="sg p">＋12</span></td><td class="r z">0</td><td class="r"><b>12</b></td></tr>
+            <tr><td>KI093120-03</td><td class="r"><span class="sg p">＋12</span></td><td class="r z">0</td><td class="r"><b>12</b></td></tr>
+          </table>
+        </div>
+        <div>
+          <h3><span class="kd">多码</span>BIRTHDAY CANDLES 24PK<small>3 个码共用主商品的一行库存</small></h3>
+          <table class="tbl">
+            <tr><th>动作</th><th>扫的码</th><th class="r">库存</th></tr>
+            <tr><td>入库 24 件</td><td>哪个码都一样</td><td class="r"><b>24</b></td></tr>
+            <tr><td>卖出 1 件</td><td>码 B</td><td class="r"><b>23</b></td></tr>
+            <tr><td>盘点</td><td>码 A 录 10，码 C 录 8</td><td class="r"><b>18</b></td></tr>
+          </table>
+        </div>
+      </div>
+      <div class="fm"><div><span>套装折合套数 ＝</span> 各子项库存合计 34 ÷ 子项个数 3 ＝ <b>11.3 套</b></div></div>
+      <ul class="pts">
+        <li><b>一套 = 每个子项各 1 件</b>。单据上是主商品 12 套，每个子项各加 12；核对实收时可以逐个子项改。</li>
+        <li>子项的销量从收银小票里取：小票每一行记下卖的是哪个子项（见「收银记录里的套装子项」那张图）。按整套价卖的，每个子项各扣 1 件。盘点时扫哪个子项的码，就盘哪个子项。</li>
+        <li>子项没有名称，用<b>子项货号</b>区分。</li>
+        <li>订货的单位是整套，所以订货推荐和仓库配货按折合套数算，同时标出有几个子项已经没货。</li>
+        <li><b>只有 1 个子项的套装</b>其实是同一件商品的另一个码，和多码一样只有一行库存。</li>
+      </ul>
+    </div>
+
+    <div class="blk">
+      <h2><b>7</b>别的店好卖、本店没有的商品</h2>
+      <div class="lead">和订货推荐一起每天算一次，按供应商列在推荐表里单独一栏。</div>
+      <div class="flow f3">
+        <div class="fb mut"><b>别的店好卖</b>近 28 天至少 8 家店在卖，这些店平均每店卖 14 件以上</div><i class="ti ti-arrow-right"></i>
+        <div class="fb mut"><b>本店没有</b>没有库存数据，近半年没卖过、没进过货，也没有已订未到</div><i class="ti ti-arrow-right"></i>
+        <div class="fb mut"><b>去掉不该推的</b>停用和下架的、过了节的节日货、本店点过「不要」的</div>
+      </div>
+      <div class="fm">
+        <div><span>首批建议量 ＝</span> 店均日销 1.5 × 本店规模系数 1.2 × 覆盖 28 天 ＝ 50.4<span>，按最小订货量 12 向上取整 ＝</span> <b>60</b></div>
+        <div><span>本店规模系数 ＝</span> 本店近 28 天总销量 ÷ 在卖的那些店的平均总销量<small>限制在 0.5–1.5 之间</small></div>
+        <div><span>最小订货量（inner）＝</span> 澳洲进货单、仓库订单历史记录里的最小订货数量<small>全公司统一</small></div>
+      </div>
+      <table class="tbl" style="margin-top:12px">
+        <tr><th>例：Brazco 的商品，本店没有</th><th class="r">在卖的店</th><th class="r">店均近 28 天销量</th><th class="r">最小订货量</th><th class="r">首批建议</th></tr>
+        <tr><td>OUTDOOR CUSHION 45CM</td><td class="r">10 家</td><td class="r">42</td><td class="r">12</td><td class="r"><b>60</b></td></tr>
+        <tr><td>BAMBOO TRAY 40CM</td><td class="r">9 家</td><td class="r">31</td><td class="r">6</td><td class="r"><b>42</b></td></tr>
+        <tr><td>DOOR STOPPER OWL <span class="pill s-info" style="height:18px">新品</span></td><td class="r">12 家</td><td class="r">25</td><td class="r">12</td><td class="r"><b>36</b></td></tr>
+      </table>
+      <ul class="pts">
+        <li><b>节日货怎么认</b>：先看节日商品清单；清单没标到、建档满一年的，去年同期往后 28 天全公司卖得不到近 28 天三成的当季节货，不推荐。建档不满一年的判断不了，标「新品」照常推荐。</li>
+        <li>分店可以点「加入订货」或「不要」（90 天内不再推荐）。本店一旦入库或卖出，第二天转到普通的订货推荐里。</li>
+        <li>只推荐仓库商品和本店近一年进过货的供应商的商品。套装按整套算，多码按主商品算。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="blk" style="margin-top:20px">
+    <h2><b>8</b>谁能用</h2>
+    <div class="lead">店长和订货账号默认就有；店员打卡上班后可以用，下班或闭店后收回。看全部分店、改参数和仓库配货留在总部。</div>
+    <div class="who">
+      <div class="dc w1">
+        <div class="q">店长、订货账号<small>默认就有，不用另外授权</small></div>
+        <ul class="pts">
+          <li>看本店库存和流水</li><li>盘点</li><li>入库、撤销入库</li><li>自用、损耗、其它出入库</li><li>看订货推荐、标已下单</li>
+        </ul>
+        <p style="margin-top:10px">只对自己所属的分店有效。</p>
+      </div>
+      <div class="dc w2">
+        <div class="q">店员<small>打卡上班后可以用，下班或闭店后收回</small></div>
+        <ul class="pts">
+          <li>和左边一样的五项，<b>不用店长逐个授权</b></li><li>只对<b>打卡的那家店</b>有效</li><li><b>看不到进货价</b>和按进货价算的金额</li><li>不在班时 App 里没有入口，接口也不放行</li>
+        </ul>
+        <p style="margin-top:10px">没在打卡的分店，由店长或订货账号操作。</p>
+      </div>
+      <div class="dc w3">
+        <div class="q">总部<small>仓库经理；管理员自动拥有</small></div>
+        <ul class="pts">
+          <li>看全部分店的库存、预测校验</li><li>改盘点区域、订货参数、最小订货量</li><li>设「别店好卖」的门槛和不推荐的商品</li><li>仓库配货</li>
+        </ul>
+        <p style="margin-top:10px">这几项不下放到分店。</p>
+      </div>
+    </div>
+    <div class="flow f3" style="margin:14px 0 0">
+      <div class="fb mut"><b>没打卡</b>App 里没有库存管理、订货推荐入口</div><i class="ti ti-arrow-right"></i>
+      <div class="fb"><b>08:55 打上班卡</b>两个入口出现，可以用</div><i class="ti ti-arrow-right"></i>
+      <div class="fb mut"><b>12:30 打下班卡</b>入口收回</div><i class="ti ti-arrow-right"></i>
+      <div class="fb"><b>13:15 再打上班卡</b>自动恢复</div><i class="ti ti-arrow-right"></i>
+      <div class="fb mut"><b>17:30 打下班卡，或这家店闭店</b>入口收回；过了 24:00 也收回</div>
+    </div>
+  </div>
+</div>
+<script src="kit.js"></script>
+</body>
+</html>

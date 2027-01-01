@@ -23,7 +23,8 @@ internal sealed class UpdateOrderStatusValidator
         return StoreOrderLifecycleRules.ValidateStatusTransition(
             order.FlowStatus,
             command.NewStatus,
-            canBypassPreorderGate
+            canBypassPreorderGate,
+            order.IsReceived
         );
     }
 }

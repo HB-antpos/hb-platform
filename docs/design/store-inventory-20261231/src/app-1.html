@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分店库存 · 员工 App ① 库存首页和商品库存</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css">
+<style>
+  .big{font-size:34px;font-weight:700;line-height:40px;font-variant-numeric:tabular-nums}
+  /* 三段条：实盘 / 预测 / 在售没数据。预测那段用斜纹，和「虚线 = 估的」呼应 */
+  .split{display:flex;height:10px;border-radius:5px;overflow:hidden;margin:8px 0 8px;gap:2px}
+  .split i{display:block;background:#17B26A}
+  .split i.e{background:repeating-linear-gradient(135deg,#F79009 0 4px,#FEC84B 4px 8px)}
+  .split i.n{background:#D0D5DD}
+  .lg{display:flex;justify-content:space-between;font-size:12.5px;color:var(--t2)}
+  .lg b{color:var(--t1);font-variant-numeric:tabular-nums}
+  .d{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;text-decoration:none}
+  .d.ok{background:#17B26A}.d.est{background:#F79009}.d.no{background:#D0D5DD}
+  .acts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;flex:none}
+  .act{background:#fff;border:1px solid var(--line2);border-radius:12px;padding:11px 0 9px;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:13.5px;font-weight:600;position:relative}
+  .act i{font-size:26px;color:var(--action)}
+  .act .bdg{position:absolute;top:6px;right:10px}
+  .prog{height:4px;border-radius:2px;background:var(--line2);margin-top:5px;overflow:hidden}
+  .prog i{display:block;height:100%;background:var(--brand)}
+  /* 库存列表的一行 */
+  .srch{padding:10px 12px 0;background:var(--surface)}
+  .fl{display:flex;gap:8px;padding:10px 12px;background:var(--surface);border-bottom:1px solid var(--line2);flex:none}
+  .fl .chip{padding:0 11px}
+  .sort{display:flex;justify-content:space-between;padding:8px 14px;font-size:12.5px;color:var(--t2);flex:none}
+  .it{display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line2);background:#fff;align-items:center;flex:none}
+  .it .nm{font-size:14.5px;font-weight:600;line-height:20px}
+  .it .rt{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
+  .low{color:var(--bad)}
+  /* 商品库存页 */
+  .hero{display:flex;align-items:flex-end;gap:10px;margin:4px 0 10px}
+  .hero .qty{font-size:40px;line-height:42px}
+  .p3 .calc>div{padding:4px 0}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line2);padding-top:9px}
+  .stats div{font-size:12px;color:var(--t2)}
+  .stats b{display:block;font-size:16px;color:var(--t1);font-variant-numeric:tabular-nums;line-height:22px}
+  .ct{font-size:13.5px;font-weight:700;margin-bottom:2px;display:flex;justify-content:space-between;align-items:center}
+  .ct span{font-weight:400;font-size:12.5px;color:var(--action)}
+  .mv{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line2);font-size:13.5px}
+  .mv:last-child{border-bottom:0;padding-bottom:0}
+  .mv time{width:54px;color:var(--t2);font-size:12.5px;flex:none}
+  .mv b{font-variant-numeric:tabular-nums;font-weight:600}
+  .pos{color:var(--ok)}
+  .card.np .it:last-child{border-bottom:0}
+</style>
+</head>
+<body>
+<div class="canvas" style="width:1756px">
+  <div class="head">
+    <h1>分店库存 · 员工 App ① 库存首页和商品库存</h1>
+    <p>工作台「商品进货」组新增「库存管理」入口：店长和订货账号一直有，店员打卡上班后出现、下班或闭店后收回。界面示例用中文，英文按现有术语表（Stock、Stocktake、Receive、Store use、Write-off）。<br>分店、商品和数字都是示例；今天是 2026-12-31 周四。</p>
+  </div>
+  <div class="row" id="r"></div>
+</div>
+<script src="kit.js"></script>
+<script>
+const storeChip = `<span class="chip" style="height:30px;padding:0 10px">${ic('building-store','font-size:16px')}Orion${ic('chevron-down','font-size:14px')}</span>`;
+const act = (icon, label, n = 0) => `<div class="act">${ic(icon)}${label}${n ? `<span class="bdg">${n}</span>` : ''}</div>`;
+const todo = (cls, icon, title, desc, extra = '', tail = '') =>
+  `<div class="rowi"><div class="icb ${cls}">${ic(icon)}</div><div class="sp"><h4>${title}</h4><div class="k el">${desc}</div>${extra}</div>${tail}${ic('chevron-right')}</div>`;
+
+// ① 库存管理首页
+const p1 = phone({
+  time: '14:36',
+  bar: appbar('库存管理', '', storeChip),
+  body: `
+  <div class="card">
+    <div class="fx"><span class="k sp">有库存数据的商品</span><span class="k3">截至 14:30</span></div>
+    <div class="fx" style="align-items:baseline;gap:4px"><span class="big">6,812</span><span class="k">个</span></div>
+    <div class="split"><i style="width:14%"></i><i class="e" style="width:64%"></i><i class="n" style="width:22%"></i></div>
+    <div class="lg"><span><u class="d ok"></u>实盘 <b>1,240</b></span><span><u class="d est"></u>预测 <b>5,572</b></span><span><u class="d no"></u>在售没数据 <b>1,935</b></span></div>
+  </div>
+  <div class="acts">${act('clipboard-check','盘点')}${act('package-import','入库',3)}${act('building-store','自用')}${act('trash','损耗')}</div>
+  <div class="sec">待处理</div>
+  <div class="card np">
+    ${todo('', 'package-import', '待入库', '进货单、仓库订单、调货各 1 张', '', '<span class="bdg">3</span>')}
+    ${todo('', 'clipboard-check', '盘点进度', '本月已盘 5 / 12 个区域 · 过道 3 进行中', '<div class="prog"><i style="width:42%"></i></div>')}
+    ${todo('', 'truck-delivery', '订货推荐', '今天 05:00 更新 · 5 家供应商该订了')}
+  </div>
+  <div class="sec">要留意</div>
+  <div class="card np">
+    ${todo('bad', 'alert-triangle', '卖超，待核对', '12 个商品库存小于 0')}
+    ${todo('mut', 'help-circle', '在售但没有库存数据', '1,935 个 · 盘一次就有数了')}
+    ${todo('warn', 'scale', '预测和实盘差得多', '161 个 · 差 30% 以上')}
+  </div>`
+});
+
+// ② 库存列表
+const item = (name, code, sup, qty, pill, stat, low = false) => `<div class="it">${th()}
+  <div class="sp"><div class="nm el">${name}</div><div class="k3 el">${code} · ${sup}</div><div class="k${low ? ' low' : ''}">${stat}</div></div>
+  <div class="rt">${qty}${pill}</div></div>`;
+const q = (n, cls = '') => `<span class="qty ${cls}">${n}</span>`;
+const p2 = phone({
+  time: '14:36',
+  flush: true, clip: true,
+  bar: appbar('库存', 'Orion · 截至 14:30'),
+  body: `
+  <div class="srch"><div class="scan">${ic('search')}货号、条码、名称${ic('scan')}</div></div>
+  <div class="fl"><span class="chip on">全部</span><span class="chip">实盘</span><span class="chip">预测</span><span class="chip">低库存</span><span class="chip">卖超</span></div>
+  <div class="sort"><span>6,812 个商品</span><span>还能卖几天 ${ic('arrow-up','font-size:13px')}</span></div>
+  ${item('GLASS CLEANER 500ML', 'KI090533', '仓库', q('−2', 'neg'), src('neg', '卖超 · 待核对'), '实盘 12-15 · 日均 0.7', true)}
+  ${item('PARTY BALLOON 12IN 100PK', 'AC150442', 'Dats', q('3', 'est'), src('est', '预测 · 参考'), '日均 0.9 · 还能卖 3 天', true)}
+  ${item('SOLAR GARDEN LIGHT 4PK', 'MA204220', 'Brazco', q('4', 'est'), src('est', '预测'), '日均 1.5 · 还能卖 3 天', true)}
+  ${item('PHOTO FRAME 5X7 BLACK', 'MA205031', 'Brazco', q('6'), src('real', '实盘 12-28'), '日均 0.8 · 还能卖 8 天')}
+  ${item('WATER BOTTLE 3 COLOURS', 'KI093120', '仓库 · 套装 3 个子项', q('9'), src('real', '实盘 12-28'), '还能卖 10 天 · <span class="low">1 个子项没货</span>')}
+  ${item('KITCHEN SPONGE 6PK', 'KI088417', '仓库 · 3 个码共用', q('14'), src('real', '实盘 12-28'), '日均 1.2 · 还能卖 12 天')}
+  ${item('A4 COPY PAPER 500 SHEETS', 'ST310226', 'Yatsal', q('48'), src('real', '实盘 12-30'), '日均 3.4 · 还能卖 14 天')}
+  ${item('LED STRING LIGHT 10M WARM', 'MA203118', 'Brazco', q('16', 'est'), src('est', '预测'), '日均 1.1 · 还能卖 15 天')}
+  ${item('STORAGE BOX CLEAR 20L', 'KI091207', '仓库', q('38', 'est'), src('est', '预测'), '日均 2.1 · 还能卖 18 天')}`
+});
+
+// ③ 商品库存页（没盘过，预测）
+const mv = (t, what, n, cls = '') => `<div class="mv"><time>${t}</time><span class="sp el">${what}</span><b class="${cls}">${n}</b></div>`;
+const p3 = phone({
+  time: '14:37',
+  bar: appbar('商品库存'),
+  body: `
+  <div class="card fx" style="gap:12px">${th()}<div class="sp"><div style="font-size:15.5px;font-weight:700;line-height:21px">LED STRING LIGHT 10M WARM</div><div class="k">货号 MA203118 · Brazco</div></div></div>
+  <div class="card">
+    <div class="fx"><span class="k sp">当前库存</span><span class="k3">截至 14:30</span></div>
+    <div class="hero"><span class="qty est">16</span>${src('est', '预测 · 较可信')}</div>
+    <div class="stats"><div><b>1.1</b>日均销量</div><div><b>约 15 天</b>还能卖</div><div><b>1</b>今天已卖</div></div>
+  </div>
+  <div class="card p3">
+    <div class="ct">怎么算出来的</div>
+    <div class="calc">
+      <div><span>12-02 进货</span><b class="pos">+24</b></div>
+      <div><span>12-02 到 12-20 卖出<small>结余 4</small></span><b>−20</b></div>
+      <div><span>12-20 进货</span><b class="pos">+24</b></div>
+      <div><span>12-20 到今天卖出</span><b>−12</b></div>
+      <div class="tot"><span>预测库存</span><b><span class="qty est" style="font-size:18px">16</span></b></div>
+    </div>
+    <div class="k3" style="margin-top:6px">没盘过，是按进货和销量估的。盘一次就以实数为准。</div>
+  </div>
+  <div class="card">
+    <div class="ct">流水<span>查看全部</span></div>
+    ${mv('今天', '销售', '−1')}${mv('12-20', '进货入库 · Brazco', '+24', 'pos')}
+  </div>`,
+  foot: `<div class="bar"><span class="btn" style="flex:none;width:72px">自用</span><span class="btn" style="flex:none;width:72px">损耗</span><span class="btn pri">${ic('clipboard-check')}盘点这个商品</span></div>`
+});
+
+// ④ 套装的商品库存页：库存记在子项上，这一页是合计
+const kid = (name, tail, avg, qty, note, zero = false) => `<div class="it"><div class="sp"><div class="nm">${name}</div><div class="k3">条码尾号 ${tail} · 日均 ${avg}</div></div>
+  <div class="rt"><span class="qty${zero ? ' neg' : ''}" style="font-size:20px;line-height:24px">${qty}</span><span class="k${zero ? ' low' : ''}" style="font-size:12px;line-height:16px">${note}</span></div></div>`;
+const p4 = phone({
+  time: '14:38',
+  bar: appbar('商品库存'),
+  body: `
+  <div class="card fx" style="gap:12px">${th()}<div class="sp"><div style="font-size:15.5px;font-weight:700;line-height:21px">WATER BOTTLE 3 COLOURS</div><div class="k">货号 KI093120 · 仓库 · 套装 3 个子项</div></div></div>
+  <div class="card">
+    <div class="fx"><span class="k sp">当前库存（各子项合计）</span><span class="k3">截至 14:30</span></div>
+    <div class="hero"><span class="qty">9</span>${src('real', '实盘 12-28')}${src('neg', '1 个子项没货')}</div>
+    <div class="stats"><div><b>3 套</b>折合整套</div><div><b>0.9</b>日均销量</div><div><b>约 10 天</b>还能卖</div></div>
+  </div>
+  <div class="sec">各子项的库存</div>
+  <div class="card np">
+    ${kid('KI093120-01', '4471', '0.4', 0, '没货', true)}
+    ${kid('KI093120-02', '4488', '0.3', 5, '还能卖 17 天')}
+    ${kid('KI093120-03', '4495', '0.2', 4, '还能卖 20 天')}
+  </div>
+  <div class="tip grey">${ic('info-circle')}<span>入库按整套：到 1 套，每个子项各加 1 件。卖的时候扫哪个子项的码，就扣哪个子项。</span></div>`,
+  foot: `<div class="bar"><span class="btn" style="flex:none;width:72px">自用</span><span class="btn" style="flex:none;width:72px">损耗</span><span class="btn pri">${ic('clipboard-check')}盘点这个商品</span></div>`
+});
+
+document.getElementById('r').innerHTML =
+  col(1, '库存管理首页', '一眼看到多少商品有数、其中多少是<b>盘出来的</b>、多少是<b>估的</b>。四个常用动作放在最上面，下面是今天要处理的和要留意的。', p1) +
+  col(2, '库存列表', '只列有库存数据的商品。<b>绿色实线</b> = 盘出来的实数；<b>琥珀色虚线、数字前带 ≈</b> = 按进货和销量估的。默认按「还能卖几天」从少到多排。', p2) +
+  col(3, '商品库存页（没盘过的商品）', '把预测逐步列出来：<b>半年内每一次进货减去期间的销量，从最早一次往后滚着算</b>。销量跟着销量统计走，最多比收银慢半小时，所以写明「截至 14:30」。', p3) +
+  col(4, '套装按子项看库存', '套装的库存记在<b>每个子项</b>上，这一页是合计，下面逐个子项列出来（子项没有名称，用子项货号区分）。订货的单位是整套，所以同时给出「折合 3 套」和几个子项没货。<b>多码商品</b>反过来：不管扫哪个码都是同一个库存，列表里标「3 个码共用」。', p4);
+</script>
+</body>
+</html>

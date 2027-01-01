@@ -492,6 +492,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyWpfUpdateRuleAsync(CancellationToken cancellationToken);
 
+    Task ApplyStoreInventoryAsync(CancellationToken cancellationToken);
+
+    Task VerifyStoreInventoryAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -3062,6 +3066,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             WpfUpdateRuleSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyStoreInventoryAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreInventorySchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 四张新表、索引和权限码通过校验后协调器才登记账本。
+        await VerifyStoreInventoryAsync(cancellationToken);
+    }
+
+    public async Task VerifyStoreInventoryAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreInventorySchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

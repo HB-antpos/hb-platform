@@ -1,4 +1,5 @@
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Api.Features.StoreOrders.Common;
 using BlazorApp.Api.Features.StoreOrders.OrderManagement.Domain;
 using BlazorApp.Shared.Models;
@@ -111,10 +112,17 @@ internal sealed class SqlSugarStoreOrderHeaderCommandStore(
     {
         return transactionExecutor.ExecuteAsync(async () =>
         {
+            // 先锁住订单：分店可能正在按它入库，要等那边提交了再看。
+            await StoreInventoryLock.LockOrderAsync(_db, input.OrderGuid);
             var order = await persistence.GetOrderAsync(input.OrderGuid);
             if (order == null)
             {
                 return StoreOrderManagementResult<bool>.Fail("Order not found");
+            }
+
+            if (await OrderReceiptGuard.IsReceivedAsync(_db, order))
+            {
+                return StoreOrderManagementResult<bool>.Fail(OrderReceiptGuard.Message);
             }
 
             order.IsDeleted = true;

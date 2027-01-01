@@ -60,6 +60,7 @@ internal sealed class UpdateOrderStatusHandler(
             var affected = await commands.CompareExchangeStatusAsync(
                 command.OrderGuid,
                 order.FlowStatus,
+                order.InboundStatus,
                 command.NewStatus,
                 updatedAt,
                 updatedBy

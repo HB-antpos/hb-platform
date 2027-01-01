@@ -325,7 +325,13 @@ internal sealed class StoreOrderSyncInfrastructure : IStoreOrderSyncInfrastructu
             );
 
             await ExecuteInsertInBatchesAsync(ordersToInsert, WriteBatchSize);
-            await ExecuteUpdateInBatchesAsync(ordersToUpdate, WriteBatchSize);
+            // 入库状态现在由分店在本地点入库、撤销入库来改，HQ 的旧值不能盖回来。
+            foreach (var batch in ordersToUpdate.Chunk(WriteBatchSize))
+            {
+                await _db.Updateable(batch.ToList())
+                    .IgnoreColumns(order => order.InboundStatus)
+                    .ExecuteCommandAsync();
+            }
             await ExecuteInsertInBatchesAsync(detailsToInsert, WriteBatchSize);
             await ExecuteUpdateInBatchesAsync(detailsToUpdate, WriteBatchSize);
         });

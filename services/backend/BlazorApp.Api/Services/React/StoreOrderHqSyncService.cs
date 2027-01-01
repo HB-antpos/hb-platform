@@ -449,7 +449,13 @@ namespace BlazorApp.Api.Services.React
                 await ExecutePreservingHqAuditTimestampsAsync(async () =>
                 {
                     await ExecuteInsertInBatchesAsync(ordersToInsert, BatchSize);
-                    await ExecuteUpdateInBatchesAsync(ordersToUpdate, BatchSize);
+                    // 入库状态现在由分店在本地点入库、撤销入库来改，HQ 的旧值不能盖回来。
+                    foreach (var batch in ordersToUpdate.Chunk(BatchSize))
+                    {
+                        await _db.Updateable(batch.ToList())
+                            .IgnoreColumns(order => order.InboundStatus)
+                            .ExecuteCommandAsync();
+                    }
                     await ExecuteInsertInBatchesAsync(detailsToInsert, BatchSize);
                     await ExecuteUpdateInBatchesAsync(detailsToUpdate, BatchSize);
                 });
@@ -815,8 +821,7 @@ namespace BlazorApp.Api.Services.React
                 || source.ImportTotalAmount != local.ImportTotalAmount
                 || source.OEMTotalAmount != local.OEMTotalAmount
                 || !SameText(source.Remarks, local.Remarks)
-                || source.FlowStatus != local.FlowStatus
-                || source.InboundStatus != local.InboundStatus;
+                || source.FlowStatus != local.FlowStatus;
         }
 
         private static bool HasDetailBusinessDifference(WareHouseOrderDetails source, WareHouseOrderDetails local)
