@@ -156,7 +156,7 @@
     },
     "balloon": {
       "title": "Balloon item list",
-      "intro": "Book inflation appears on the payment complete screen only when the order has one of these items. All stores share this list. Registers pick up changes within about an hour.",
+      "intro": "Book inflation appears on the payment complete screen only when the order has one of these items. All stores share this list. Registers pick up changes within about 5 minutes.",
       "adminOnly": "This list affects every store. Only administrators can add or remove items.",
       "add": "Add",
       "colItemNumber": "Item no.",
@@ -171,7 +171,7 @@
       "remove": "Remove",
       "removeConfirm": "Remove {{item}} from the list?",
       "removeHint": "Book inflation will no longer appear for orders where this is the only balloon item.",
-      "removed": "Removed. Registers will update within about an hour.",
+      "removed": "Removed. Registers will update within about 5 minutes.",
       "addTitle": "Add balloon items",
       "inputLabel": "Paste item numbers, separated by new lines, spaces or commas. Up to {{limit}} at a time.",
       "inputPlaceholder": "For example: L301, L307+, F45",
@@ -184,7 +184,7 @@
       "notFound": "Item numbers not found: {{items}}",
       "noMatches": "No products found",
       "addSelected": "Add selected ({{count}})",
-      "added": "Items added: {{count}}. Registers will update within about an hour.",
+      "added": "Items added: {{count}}. Registers will update within about 5 minutes.",
       "addedPartly": "Added: {{added}}. Already in the list: {{skipped}}. Deleted products, not added: {{invalid}}."
     },
     "deviceStatus": {

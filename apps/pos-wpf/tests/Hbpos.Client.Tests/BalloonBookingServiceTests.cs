@@ -423,15 +423,18 @@ public sealed class BalloonBookingServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Inflation_items_are_cached_checked_hourly_and_ignore_letter_case()
+    public async Task Inflation_items_are_cached_checked_every_five_minutes_and_ignore_letter_case()
     {
         var till = await OpenTillAsync("POS_1");
         Assert.False(till.IsInflationItem("P-BALLOON"));
         await till.RefreshInflationItemsAsync();
         Assert.True(till.IsInflationItem(" p-balloon "));
         await till.RefreshInflationItemsAsync();
+        // 这里直接写 5 分钟，不用常量：后台页面上写的就是这个数，改间隔时要让这条测试提醒一声。
+        _clock.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1));
+        await till.RefreshInflationItemsAsync();
         Assert.Single(_server.Calls, call => call == "inflation-items");
-        _clock.Advance(BalloonBookingService.InflationItemsInterval);
+        _clock.Advance(TimeSpan.FromSeconds(1));
         _server.ProductCodes = ["P-OTHER"];
         await till.RefreshInflationItemsAsync();
         Assert.False(till.IsInflationItem("P-BALLOON"));
