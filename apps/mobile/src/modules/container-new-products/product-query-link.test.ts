@@ -62,14 +62,14 @@ assert.match(screen, /accessibilityRole="imagebutton"/, "商品图必须可点")
 assert.match(screen, /<ImagePreviewModal uri=\{imageUrl\}/, "点图片打开全屏预览");
 assert.match(screen, /Keyboard\.dismiss\(\);\s*setPreviewing\(true\)/, "搜货号时先收键盘，免得盖住大图");
 
-// 商品查询页：返回入口只在来源是 HB新品 时出现；有没保存的改价先确认，正在保存 / 打印时不让走，连点不会多退一页
+// 商品查询页：返回入口只在来源是 HB新品 或「价格和标签」时出现（后者见 price-updates/route-contract.test.ts）；有没保存的改价先确认，正在保存 / 打印时不让走，连点不会多退一页
 const productQuery = readFileSync(resolve(currentDir, "../../../app/(shell)/product-query.tsx"), "utf8");
-assert.match(productQuery, /const openedFromNewProducts = isOpenedFromContainerNewProducts\(queryParams\.source\);/);
-assert.match(productQuery, /\{openedFromNewProducts \? \([\s\S]{0,400}?onPress=\{handleBackToNewProducts\}/, "来源是 HB新品 时显示返回按钮");
-const back = productQuery.slice(productQuery.indexOf("const leaveToNewProducts"), productQuery.indexOf("const storePrice = detail?.storePrice;", productQuery.indexOf("const leaveToNewProducts")));
-assert.match(back, /if \(!navigation\.isFocused\(\)\) return;/, "连点第二下不能把 HB新品 也退掉");
-assert.match(back, /router\.canGoBack\(\)\) router\.back\(\)/, "用返回而不是重新打开，保留 HB新品 的筛选、页码和滚动位置");
+assert.match(productQuery, /isOpenedFromContainerNewProducts\(queryParams\.source\)\s*\? \{ path: CONTAINER_NEW_PRODUCTS_PATH, label: t\("actions\.returnToNewProducts"\) \}/, "来源是 HB新品 时返回 HB新品");
+assert.match(productQuery, /\{sourcePage \? \([\s\S]{0,400}?onPress=\{handleBackToSourcePage\}[\s\S]{0,80}?\{sourcePage\.label\}/, "有来源页时显示返回按钮");
+const back = productQuery.slice(productQuery.indexOf("const leaveToSourcePage"), productQuery.indexOf("const storePrice = detail?.storePrice;", productQuery.indexOf("const leaveToSourcePage")));
+assert.match(back, /if \(!sourcePagePath \|\| !navigation\.isFocused\(\)\) return;/, "连点第二下不能把来源页也退掉");
+assert.match(back, /router\.canGoBack\(\)\) router\.back\(\)/, "用返回而不是重新打开，保留来源页的筛选等状态");
 assert.ok(back.indexOf("isInvoiceExitBusy()") < back.indexOf("isStorePriceDirty(detail, initialDetail)"), "先拦正在保存 / 打印，再问未保存的改价");
-assert.match(back, /Alert\.alert\([\s\S]*?onPress: leaveToNewProducts/, "有未保存的改价必须先确认");
+assert.match(back, /Alert\.alert\([\s\S]*?onPress: leaveToSourcePage/, "有未保存的改价必须先确认");
 
 console.log("product-query-link.test.ts: ok");
