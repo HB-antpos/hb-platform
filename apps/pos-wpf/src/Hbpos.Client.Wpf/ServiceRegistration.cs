@@ -288,7 +288,8 @@ public static class ServiceRegistration
         {
             // 该客户端自带主处理器，不会继承默认的建连超时；这里同样使用带建连超时的处理器，
             // 保证目录同步在线路黑洞时也能及时切到备用入口。
-            var handler = ApiHttpHandlerFactory.Create(ApiConnectTimeout);
+            // 请求不设超时，就得靠保活探测发现「已经断掉却没人通知」的连接，否则一次读取会永远等下去、卡死之后所有同步。
+            var handler = ApiHttpHandlerFactory.Create(ApiConnectTimeout, detectBrokenConnections: true);
             handler.AutomaticDecompression =
                 DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli;
             return handler;

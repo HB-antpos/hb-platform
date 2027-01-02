@@ -74,6 +74,25 @@ public sealed class ShellCatalogService(
 
     public bool IsCatalogSyncActive => Volatile.Read(ref _activeSyncCount) > 0;
 
+    /// <summary>
+    /// 自动同步（没人盯着的那种）一次最多跑多久。到点还没结束就放弃这一次、按失败处理，由调用方退避后重来。
+    /// 为什么必须有：目录接口的请求本身不设超时（冷缓存、首次整份下载都可能很久），一旦某一步再也不返回，
+    /// 同步锁和「同步进行中」的标记就永远不释放，之后的自动同步、促销刷新全部停摆，只能重启程序。
+    /// 取值：正常的自动同步在两分钟内结束，这里留了数倍余量。
+    /// </summary>
+    internal TimeSpan BackgroundSyncTimeLimit { get; init; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// 允许整份下载（夜间静默时段）时的时限：慢线路上整份下载加写库要久得多，放宽到一小时。
+    /// 静默时段里的自动同步不管最后有没有整份下载，用的都是这个时限。
+    /// 被时限打断之后：整份文件已经下到的部分，下一次接着下；文件下完之后写本地库的那一段，
+    /// 以及退回分页协议的整份下载，下一次要从头来。所以这个时限必须明显长于一次完整的下载加写库。
+    /// </summary>
+    internal TimeSpan BackgroundFullSyncTimeLimit { get; init; } = TimeSpan.FromMinutes(60);
+
+    /// <summary>给时限计时用的时钟。测试里换成可以直接拨动的假时钟，不用真的等上十几分钟。</summary>
+    internal TimeProvider TimeLimitClock { get; init; } = TimeProvider.System;
+
     public async Task ReplacePreviewCatalogAsync(
         IEnumerable<SellableItemDto> items,
         CancellationToken cancellationToken = default)
@@ -127,7 +146,13 @@ public sealed class ShellCatalogService(
             return await ResetCatalogAndReloadAsync(storeCode, progress, cancellationToken);
         }
 
-        return await SyncCatalogAndReloadCoreAsync(storeCode, allowFullDownload: true, progress, cancellationToken);
+        // 启动和手动同步不设时限：首次整份下载可能很久，而且有人看着进度；断掉的连接由保活探测发现。
+        return await SyncCatalogAndReloadCoreAsync(
+            storeCode,
+            allowFullDownload: true,
+            progress,
+            timeLimit: null,
+            cancellationToken);
     }
 
     public Task<IReadOnlyList<SellableItemDto>> SyncCatalogInBackgroundAsync(
@@ -135,8 +160,13 @@ public sealed class ShellCatalogService(
         bool allowFullDownload,
         CancellationToken cancellationToken = default)
     {
-        // 中文注释：与手动同步共用同一把同步锁与重置抢占规则，只是不报进度、可禁止全量。
-        return SyncCatalogAndReloadCoreAsync(storeCode, allowFullDownload, progress: null, cancellationToken);
+        // 中文注释：与手动同步共用同一把同步锁与重置抢占规则，只是不报进度、可禁止全量，并且有时限。
+        return SyncCatalogAndReloadCoreAsync(
+            storeCode,
+            allowFullDownload,
+            progress: null,
+            timeLimit: allowFullDownload ? BackgroundFullSyncTimeLimit : BackgroundSyncTimeLimit,
+            cancellationToken);
     }
 
     private async Task<IReadOnlyList<SellableItemDto>> ResetCatalogAndReloadAsync(
@@ -182,6 +212,7 @@ public sealed class ShellCatalogService(
         string storeCode,
         bool allowFullDownload,
         IProgress<CatalogSyncProgress>? progress,
+        TimeSpan? timeLimit,
         CancellationToken cancellationToken)
     {
         using var regularSyncCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -208,12 +239,14 @@ public sealed class ShellCatalogService(
                 }
             }
 
+            // 时限从拿到同步锁、真正开始干活时起算，排队等锁的时间不算在内。
             return await RunSyncAndReloadOnBackgroundAsync(
                 storeCode,
                 forceFullDownload: false,
                 allowFullDownload,
                 progress,
-                regularSyncCts.Token);
+                regularSyncCts.Token,
+                timeLimit);
         }
         finally
         {
@@ -234,12 +267,19 @@ public sealed class ShellCatalogService(
         bool forceFullDownload,
         bool allowFullDownload,
         IProgress<CatalogSyncProgress>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? timeLimit = null)
     {
         // 此方法仅在同步锁内调用，排队任务必须使用上一轮重载后的目录数量计算核对进度。
         var syncProgress = progress is null
             ? null
             : new CatalogSyncProgressSink(progress, priceIndex.Count);
+        // 时限到点就取消这一次同步里的所有步骤；没有时限（启动、手动、重置）时这个令牌源永远不会触发。
+        using var timeLimitCts = timeLimit is { } limit
+            ? new CancellationTokenSource(limit, TimeLimitClock)
+            : new CancellationTokenSource();
+        using var syncCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLimitCts.Token);
+        var syncToken = syncCts.Token;
         // 启动、手动下载和数据重置都经过这里，统一记录设置页展示的同步时间。
         catalogSyncStatus?.MarkStarted(storeCode);
         LocalCatalogReloadResult result;
@@ -252,7 +292,7 @@ public sealed class ShellCatalogService(
                 {
                     var syncResult = await catalogSync.FullSyncAsync(
                             storeCode,
-                            cancellationToken,
+                            syncToken,
                             syncProgress,
                             forceFullDownload,
                             allowFullDownload)
@@ -261,24 +301,19 @@ public sealed class ShellCatalogService(
                         TryGetLoadedCatalog(storeCode, out var loadedItems))
                     {
                         // 中文注释：目录与冲突候选都没写库时沿用内存扫码索引，省掉整表重读与排序；促销规则仍按库里最新的应用。
-                        var promotionRules = await catalogRepository.LoadPromotionRulesAsync(storeCode, cancellationToken)
+                        var promotionRules = await catalogRepository.LoadPromotionRulesAsync(storeCode, syncToken)
                             .ConfigureAwait(false);
                         return new LocalCatalogReloadResult(loadedItems, promotionRules);
                     }
 
-                    return await LoadAndReplaceLocalCatalogAsync(storeCode, cancellationToken)
+                    return await LoadAndReplaceLocalCatalogAsync(storeCode, syncToken)
                         .ConfigureAwait(false);
                 }
                 finally
                 {
                     Interlocked.Decrement(ref _activeSyncCount);
                 }
-            }, cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            catalogSyncStatus?.MarkCanceled(storeCode);
-            throw;
+            }, syncToken);
         }
         catch (CatalogFullDownloadDeferredException)
         {
@@ -286,8 +321,29 @@ public sealed class ShellCatalogService(
             catalogSyncStatus?.MarkCanceled(storeCode);
             throw;
         }
+        catch (OperationCanceledException) when (
+            timeLimit is not null &&
+            timeLimitCts.IsCancellationRequested &&
+            !cancellationToken.IsCancellationRequested)
+        {
+            // 是这次同步自己超时，不是外面要求停下（关机、被数据重置抢占）。
+            // 必须换成「失败」往外报：调用方对「被取消」既不退避重试，日志里也看不出是卡住了。
+            // 状态只标一次：先标取消再标失败会把「进行中」的计数多减一次。
+            ForgetLoadedCatalog();
+            var message =
+                $"Catalog background sync did not finish within {timeLimit.Value.TotalMinutes:0.##} minutes and was abandoned.";
+            catalogSyncStatus?.MarkFailed(storeCode, message);
+            throw new TimeoutException(message);
+        }
+        catch (OperationCanceledException)
+        {
+            ForgetLoadedCatalog();
+            catalogSyncStatus?.MarkCanceled(storeCode);
+            throw;
+        }
         catch (Exception ex)
         {
+            ForgetLoadedCatalog();
             catalogSyncStatus?.MarkFailed(storeCode, ex.Message);
             throw;
         }
@@ -361,6 +417,18 @@ public sealed class ShellCatalogService(
                 ? null
                 : new LoadedCatalog(storeCode.Trim(), items);
         }
+    }
+
+    /// <summary>
+    /// 同步半途停下（失败、被取消、超时）后作废「已加载目录」的标记。
+    /// 原因：同步在写库那一步就把本地目录版本往前推了，扫码索引却要等后面的步骤都做完才重建。
+    /// 如果停在两者之间，下一次同步会被告知「无变化」，不作废标记的话它会沿用旧索引，
+    /// 新价格和新商品要等到下一次目录真的变化或重启程序才扫得出来。
+    /// 代价只是下一次成功的同步多从本地库重读一遍。推迟整份下载不算半途停下：那时什么都还没写。
+    /// </summary>
+    private void ForgetLoadedCatalog()
+    {
+        SetLoadedCatalog(storeCode: null, items: null);
     }
 
     private bool TryGetLoadedCatalog(string storeCode, out IReadOnlyList<SellableItemDto> items)
