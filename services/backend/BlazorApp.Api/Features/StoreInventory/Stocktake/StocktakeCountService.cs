@@ -165,10 +165,12 @@ internal sealed class StocktakeCountService(
     {
         var entries = request.Entries ?? [];
         if (entries.Count is 0 or > MaxEntriesPerRequest
-            || entries.Any(entry => string.IsNullOrWhiteSpace(entry.EntryId) || entry.EntryId.Trim().Length > MaxIdLength))
+            || entries.Any(entry => string.IsNullOrWhiteSpace(entry.EntryId) || entry.EntryId.Trim().Length > MaxIdLength
+                || entry.DraftId?.Length > MaxIdLength))
         {
             return StoreInventoryResult<StocktakeEntriesResultDto>.Fail(
-                400, StoreInventoryErrorCodes.InvalidRequest, $"一次要录 1 到 {MaxEntriesPerRequest} 条，每条要有录入编号");
+                400, StoreInventoryErrorCodes.InvalidRequest,
+                $"一次要录 1 到 {MaxEntriesPerRequest} 条，每条要有录入编号，编号最长 {MaxIdLength} 个字符");
         }
         var (scope, count, error) = await _reader.ResolveCountAsync(op, countGuid, timeProvider.GetUtcNow(), forCounting: true);
         if (scope == null)
@@ -383,13 +385,15 @@ internal sealed class StocktakeCountService(
             {
                 updates[key] = line;
             }
-            history.Add(new StoreStockCountEntry(
+            StocktakeEntryLog.Add(history, new StoreStockCountEntry(
                 entry.EntryId,
                 entry.Request.Mode!.Trim().ToLowerInvariant(),
                 entry.Request.Quantity,
                 entry.Request.BoxQuantity,
                 EnteredAt(count, entry.Request.SecondsAgo, utcNow),
-                op.Name));
+                op.Name,
+                entry.Request.DraftId,
+                entry.Request.Sequence));
             Rebuild(line, history, entry.Product, cartons, scope.Zone, utcNow);
             results[entry.Index] = ToResult(entry, StocktakeCodes.Saved, line);
         }
@@ -418,9 +422,10 @@ internal sealed class StocktakeCountService(
         }
         if (inserts.Count + updates.Count > 0)
         {
-            var storeCode = scope.StoreCode;
+            // 自己的行还锁着，这里再去扫别的单的行，几个人同时录就会互相等死。只拿单号找，用得上的索引就只有按单排的那个。
             count.LineCount = await _db.Queryable<StoreStockCountLine>()
-                .Where(line => line.StoreCode == storeCode && line.CountGuid == countGuid && !line.IsRemoved)
+                .With(StoreInventoryTransaction.SeekOnly)
+                .Where(line => line.CountGuid == countGuid && !line.IsRemoved)
                 .CountAsync();
             count.UpdatedAtUtc = utcNow;
             await _db.Updateable(count).UpdateColumns(item => new { item.LineCount, item.UpdatedAtUtc }).ExecuteCommandAsync();

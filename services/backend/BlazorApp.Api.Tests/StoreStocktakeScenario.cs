@@ -164,6 +164,14 @@ internal sealed class StoreStocktakeScenario(StoreInventoryTestDatabase data, bo
             SecondsAgo = secondsAgo,
         };
 
+    /// <summary>员工 App 录的：带着是哪份草稿、草稿里的第几条。</summary>
+    public static StocktakeEntryRequest From(string? draftId, int sequence, StocktakeEntryRequest entry)
+    {
+        entry.DraftId = draftId;
+        entry.Sequence = sequence;
+        return entry;
+    }
+
     public async Task<StocktakeEntriesResultDto> SaveAsync(string countGuid, params StocktakeEntryRequest[] entries)
     {
         var saved = await Counts.SaveEntriesAsync(Manager, countGuid, new SaveStocktakeEntriesRequest { Entries = [.. entries] });

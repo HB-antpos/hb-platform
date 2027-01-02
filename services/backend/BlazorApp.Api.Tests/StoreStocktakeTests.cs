@@ -295,6 +295,33 @@ public sealed class StoreStocktakeTests : IDisposable
     }
 
     [Fact]
+    public async Task 同一台手机录的按序号排先后_手机的钟中途对准过_后录的先到_都不会反()
+    {
+        _data.AddProduct("P1");
+        await _shop.MoveToAsync(At(1, 1, 14));
+        var count = await _shop.StartAsync(await _shop.AddAreaAsync("过道 3"));
+        async Task<(decimal, DateTime)> SaveAtAsync(int minute, StocktakeEntryRequest entry)
+        {
+            _shop.SetClock(At(1, 1, 14, minute));
+            Assert.Equal("saved", Assert.Single((await _shop.SaveAsync(count, entry)).Results).Status);
+            var line = _shop.Line(count, "P1");
+            return (line.ShelfQuantity, line.CountedAt);
+        }
+
+        Assert.Equal((10m, At(1, 1, 14, 30)), await SaveAtAsync(30, From("emma", 1, Add("9P1", 10))));
+        // 断网时重数成 8；补传之前手机慢了的钟往前对准，「多少秒之前」多出 10 分钟，倒推出来比录 10 还早。
+        Assert.Equal((8m, At(1, 1, 14, 30)), await SaveAtAsync(32, From("emma", 2, Add("9P1", 8, mode: StoreStockCountEntryModes.Set, secondsAgo: 660))));
+        // 第 4 条先到，第 3 条在路上耽搁了才到：说的时刻再晚，也还是排在第 4 条前面。
+        Assert.Equal((5m, At(1, 1, 14, 40)), await SaveAtAsync(40, From("emma", 4, Add("9P1", 5, mode: StoreStockCountEntryModes.Set))));
+        Assert.Equal((5m, At(1, 1, 14, 40)), await SaveAtAsync(41, From("emma", 3, Add("9P1", 7))));
+
+        // 别的手机的序号和它不相干，没说是哪份草稿的也没得比，都照旧按时刻：14:35 的重数排在 14:40 的前面，后面的接着来。
+        Assert.Equal((5m, At(1, 1, 14, 40)), await SaveAtAsync(42, From("jack", 9, Add("9P1", 20, mode: StoreStockCountEntryModes.Set, secondsAgo: 420))));
+        Assert.Equal((7m, At(1, 1, 14, 43)), await SaveAtAsync(43, From(null, 9, Add("9P1", 2))));
+        Assert.Equal((6m, At(1, 1, 14, 44)), await SaveAtAsync(44, From(null, 1, Add("9P1", 6, mode: StoreStockCountEntryModes.Set))));
+    }
+
+    [Fact]
     public async Task 多码扫两个码各录10件和8件_实盘18()
     {
         _data.AddProduct("MULTI", barcode: "main", productType: 2);
@@ -402,10 +429,10 @@ public sealed class StoreStocktakeTests : IDisposable
             ["not-found", "not-tracked", "choose-product", "invalid", "invalid", "invalid", "saved"], results.Select(result => result.Status));
         Assert.Equal(["A1", "A2"], results[2].Candidates.Select(product => product.ProductCode).Order());
         Assert.Equal(3m, _shop.Line(count, "P1").ShelfQuantity);
-        // 整批不收的：空的、没编号的、超过 100 条的。
+        // 整批不收的：空的、没编号的、编号太长的、超过 100 条的。
         foreach (var entries in new List<StocktakeEntryRequest>[]
         {
-            [], [Add("9P1", 1, entryId: " ")], [.. Enumerable.Range(0, 101).Select(_ => Add("9P1", 1))],
+            [], [Add("9P1", 1, entryId: " ")], [From(new string('d', 51), 1, Add("9P1", 1))], [.. Enumerable.Range(0, 101).Select(_ => Add("9P1", 1))],
         })
         {
             Assert.Equal(400, (await _shop.Counts.SaveEntriesAsync(Manager, count, new SaveStocktakeEntriesRequest { Entries = entries })).StatusCode);

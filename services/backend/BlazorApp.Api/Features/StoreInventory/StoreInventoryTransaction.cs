@@ -15,9 +15,9 @@ internal static class StoreInventoryTransaction
     private const int MaxAttempts = 3;
 
     /// <summary>
-    /// 按主键批量更新盘点行、流水时带上：只许按索引找。光在条件里写上分店还不够，表小或者统计信息旧的时候，优化器会改成从头扫整张表，
-    /// 扫到别的店、别的单正在写的行就要等，互相等就是死锁。
-    /// 只能用在「按列表更新」上（那种写法是 UPDATE … FROM … JOIN，直接 UPDATE 一张表 SQL Server 不让带）；SQLite 会忽略。
+    /// 按主键批量更新盘点行、流水，或者写完以后还要再读这些行时带上：只许按索引找。光在条件里写上分店还不够，
+    /// 表小或者统计信息旧的时候，优化器会改成从头扫整张表，扫到别的店、别的单正在写的行就要等，互相等就是死锁。
+    /// 更新时只能用在「按列表更新」上（那种写法是 UPDATE … FROM … JOIN，直接 UPDATE 一张表 SQL Server 不让带）；SQLite 会忽略。
     /// </summary>
     public const string SeekOnly = "WITH(FORCESEEK)";
 

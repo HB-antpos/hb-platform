@@ -266,7 +266,7 @@ public sealed class StoreStockCountLine
     public decimal? UnitCost { get; set; }
 
     /// <summary>
-    /// 这一行的每一次录入（JSON，<see cref="StoreStockCountEntry"/> 的数组，按到达顺序）。货架数量和盘点时刻由它们按时间先后重放得出：
+    /// 这一行的每一次录入（JSON，<see cref="StoreStockCountEntry"/> 的数组）。货架数量和盘点时刻由它们按先后重放得出：
     /// 断网补传晚到、乱序到、同一次录入到了两遍，结果都一样。
     /// SQL Server 列类型由迁移定为 nvarchar(max)，实体不写 ColumnDataType（SQLite 测试库不认 max）。
     /// </summary>
@@ -287,8 +287,11 @@ public sealed class StoreStockCountLine
 /// <summary>盘点行的一次录入。</summary>
 /// <param name="Id">客户端每次录入生成一个；同一个编号只认第一次。</param>
 /// <param name="Mode">见 <see cref="StoreStockCountEntryModes"/>。</param>
-/// <param name="AtUtc">什么时候录的：客户端只报「多少秒之前」，由服务器的钟倒推，手机时间不准也没关系。</param>
-public sealed record StoreStockCountEntry(string Id, string Mode, decimal Quantity, decimal? BoxQuantity, DateTime AtUtc, string? ByName);
+/// <param name="AtUtc">什么时候录的：客户端只报「多少秒之前」，由服务器的钟倒推，手机时间不准也没关系。和序号的先后对不上时，以序号为准挪过。</param>
+/// <param name="DraftId">在哪台手机的哪份草稿里录的；没报的为空。</param>
+/// <param name="Sequence">在那份草稿里是第几条，越录越大。</param>
+public sealed record StoreStockCountEntry(
+    string Id, string Mode, decimal Quantity, decimal? BoxQuantity, DateTime AtUtc, string? ByName, string? DraftId = null, int Sequence = 0);
 
 public static class StoreStockCountEntryModes
 {
