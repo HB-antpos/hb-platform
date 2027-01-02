@@ -219,6 +219,8 @@ namespace BlazorApp.Api.Services
                     new() { Path = "/pos-admin/local-supplier-invoices", TitleKey = "menu.localSupplierInvoices", Icon = "ReconciliationOutlined",     Permission = Permissions.LocalPurchase.View },
                     // 分店库存：名下没有一家店启用库存的账号，这一项会在 NavigationController 里去掉（StoreInventoryMenuGate）。
                     new() { Path = "/pos-admin/store-inventory", TitleKey = "menu.storeInventory", Icon = "DatabaseOutlined", Permission = Permissions.Inventory.View },
+                    // 供应商订货推荐：名下没有一家店启用库存的账号（总部账号则是全公司没有一家启用），这一项同样会在 NavigationController 里去掉（StoreReorderMenuEntry）。
+                    new() { Path = "/pos-admin/store-reorder", TitleKey = "menu.storeReorder", Icon = "ShoppingCartOutlined", Permission = Permissions.Inventory.Reorder },
                     // 分店打包：只认 StorePacking.Use，只显示账号所属的分店；总仓打包在「仓库管理 → 仓库打包」。
                     new() { Path = "/packing", TitleKey = "menu.storePacking", Icon = "InboxOutlined", Permission = Permissions.StorePacking.Use },
                 },
@@ -1145,7 +1147,9 @@ namespace BlazorApp.Api.Services
                 // 分店库存：只有该权限的账号也要能拿到后台菜单（Manage 经别名满足 View）。
                 Permissions.Inventory.View,
                 // 仓库配货：只有该权限的总部账号也要能拿到后台菜单。
-                Permissions.Warehouse.StoreAllocation
+                Permissions.Warehouse.StoreAllocation,
+                // 供应商订货推荐：只有该权限的订货账号也要能拿到后台菜单（Manage 经别名满足 Reorder）。
+                Permissions.Inventory.Reorder
             );
         }
 

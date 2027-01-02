@@ -1,0 +1,553 @@
+/* 供应商订货推荐页（普通 CSS + 全局类名前缀 store-reorder-：测试打包把 .css 当空模块，不能用 CSS Modules）。
+   面板、间距、数字的写法沿用分店库存页；库存数字和来源标直接用 StoreInventory/stockMarks.css。 */
+
+.store-reorder-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/*
+ * 本页的副标题是一句说明（几点更新、几家供应商、别店好卖几个），比别的页的「共 N 条」长：
+ * 全局紧凑页头把副标题设成不换行，窄屏上标题会被挤成一字一行、右边的按钮被撑到卡片外面。
+ * 只对本页（带本页内容容器的那个页面容器）放开换行，写法和贺卡统计页一样。
+ */
+.page-container:has(> .store-reorder-stack) .page-header-compact-title {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.page-container:has(> .store-reorder-stack) .page-header-compact-title > h4 {
+  flex: none;
+}
+
+.page-container:has(> .store-reorder-stack) .page-header-compact-subtitle {
+  white-space: normal;
+}
+
+.store-reorder-store {
+  width: 220px;
+}
+
+.store-reorder-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 左边供应商、右边这家供应商的推荐 */
+.store-reorder-layout {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.store-reorder-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #e7eaf0;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.store-reorder-panel .ant-pagination {
+  justify-content: flex-end;
+  margin: 0 !important;
+  padding: 10px 14px;
+  border-top: 1px solid #f0f2f5;
+}
+
+/* ---------- 供应商列表 ---------- */
+
+.store-reorder-suppliers {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
+}
+
+.store-reorder-group {
+  margin: 0;
+  padding: 10px 16px 6px;
+  /* 12px 的小字：用 #667085，白底和选中的浅蓝底上对比度都够 4.5:1 */
+  color: #667085;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.store-reorder-supplier {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 16px 10px 13px;
+  border: 0;
+  border-top: 1px solid #f0f2f5;
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.store-reorder-supplier:hover {
+  background: #f8fafc;
+}
+
+.store-reorder-supplier.is-selected {
+  border-left-color: #1677ff;
+  background: #eef5ff;
+}
+
+.store-reorder-supplier:focus-visible,
+.store-reorder-link:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: -2px;
+  border-radius: 2px;
+}
+
+.store-reorder-supplier-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.store-reorder-supplier-name {
+  overflow: hidden;
+  color: #1f2430;
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.store-reorder-sub {
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.store-reorder-sub > b {
+  color: #0958d9;
+  font-weight: 600;
+}
+
+.store-reorder-supplier-side {
+  flex: none;
+  color: #667085;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.store-reorder-low {
+  color: #cf1322;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---------- 供应商头：名称、订货参数 ---------- */
+
+.store-reorder-supplier-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 18px;
+}
+
+.store-reorder-supplier-title {
+  margin: 0;
+  color: #1f2430;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.store-reorder-params {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  color: #667085;
+}
+
+.store-reorder-param {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* 「只对某店生效」+ 保存：店名长、屏幕窄时这一组自己折行，不被面板裁掉 */
+.store-reorder-param.is-actions {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+.store-reorder-param .ant-input-number {
+  width: 64px;
+}
+
+.store-reorder-param.is-amount .ant-input-number {
+  width: 92px;
+}
+
+/* ---------- 指标 ---------- */
+
+.store-reorder-kpis {
+  display: grid;
+  /* 第一格是「几个 · 约多少钱」，比别的格长，给宽一点 */
+  grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr));
+  border-top: 1px solid #f0f2f5;
+}
+
+.store-reorder-kpi {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 10px 18px;
+  border-left: 1px solid #f0f2f5;
+}
+
+.store-reorder-kpi:first-child {
+  border-left: 0;
+}
+
+.store-reorder-kpi-value {
+  color: #1f2430;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 表 ---------- */
+
+.store-reorder-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+/* 状态筛选在手机上比面板宽（英文更长）：让它自己横向滚，不然最后几项被面板裁掉、点不到 */
+.store-reorder-toolbar .ant-segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.store-reorder-search {
+  width: 240px;
+}
+
+.store-reorder-table .ant-table-tbody .ant-table-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 表头按文案里的换行分两行（近 28 天／销量），不让浏览器自己在字中间断开、剩一个孤字 */
+.store-reorder-table .ant-table-thead .ant-table-cell {
+  line-height: 1.35;
+  white-space: pre-line;
+}
+
+.store-reorder-table .ant-table-cell > small {
+  display: block;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.store-reorder-product {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.store-reorder-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #f2f4f7;
+  color: #98a2b3;
+  font-size: 16px;
+}
+
+.store-reorder-product-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.store-reorder-name {
+  overflow: hidden;
+  color: #1f2430;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.store-reorder-tag {
+  margin-inline-end: 0;
+}
+
+.store-reorder-quantity {
+  width: 84px;
+}
+
+/* 要订的（数量大于 0）输入框描蓝，一眼看得出哪些在这次的订货清单里 */
+.store-reorder-quantity.is-ordering {
+  border-color: #1677ff;
+}
+
+.store-reorder-quantity.is-ordering input {
+  color: #0958d9;
+  font-weight: 600;
+}
+
+.store-reorder-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0958d9;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.store-reorder-link.is-danger {
+  color: #cf1322;
+}
+
+.store-reorder-link:hover {
+  text-decoration: underline;
+}
+
+.store-reorder-link:disabled {
+  color: #98a2b3;
+  text-decoration: none;
+  cursor: not-allowed;
+}
+
+.store-reorder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  white-space: nowrap;
+}
+
+.store-reorder-added {
+  color: #237804;
+  font-weight: 600;
+}
+
+/* 表脚：合计、起订金额够不够、复制 / 导出 / 已下单 */
+.store-reorder-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 18px;
+  border-top: 1px solid #f0f2f5;
+}
+
+.store-reorder-foot-total {
+  color: #1f2430;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.store-reorder-foot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* ---------- 别店好卖 ---------- */
+
+.store-reorder-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.store-reorder-block-title {
+  margin: 0;
+  color: #1f2430;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.store-reorder-thresholds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-left: auto;
+  color: #667085;
+}
+
+.store-reorder-note {
+  flex: 1;
+  min-width: 240px;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* ---------- 页面底下的说明 ---------- */
+
+.store-reorder-guide {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.store-reorder-guide > section {
+  padding: 12px 16px;
+  border: 1px solid #e7eaf0;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.store-reorder-guide h3 {
+  margin: 0 0 4px;
+  color: #1f2430;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.store-reorder-guide p {
+  margin: 0;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+/* ---------- 抽屉 ---------- */
+
+/* 抽屉里接焦点用的容器（撤销、取消之后按钮没了，焦点放到这里，Esc 还能关抽屉）：不是给人点的，不画焦点框 */
+.store-reorder-focus-target:focus {
+  outline: none;
+}
+
+.store-reorder-drawer-section {
+  margin-bottom: 16px;
+}
+
+.store-reorder-drawer-section > h4 {
+  margin: 0 0 6px;
+  color: #1f2430;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.store-reorder-big {
+  color: #1f2430;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.store-reorder-order {
+  padding: 10px 0;
+  border-top: 1px solid #f0f2f5;
+}
+
+.store-reorder-order:first-child {
+  border-top: 0;
+}
+
+.store-reorder-order-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.store-reorder-order-lines {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.8;
+  font-variant-numeric: tabular-nums;
+}
+
+.store-reorder-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 1279px) {
+  /* 不够宽：供应商列表放到上面，限高，右边的内容占满一行。
+     左右两栏要到 1280 才排得下：侧边栏展开时右边只剩不到 700px，再窄推荐表两头的列就固定不住了。 */
+  .store-reorder-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .store-reorder-suppliers {
+    position: static;
+    max-height: 260px;
+  }
+}
+
+@media (max-width: 991px) {
+  .store-reorder-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .store-reorder-kpi {
+    border-top: 1px solid #f0f2f5;
+  }
+
+  .store-reorder-guide {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .store-reorder-kpis,
+  .store-reorder-guide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .store-reorder-thresholds,
+  .store-reorder-foot-actions {
+    margin-left: 0;
+  }
+
+  .store-reorder-search {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .store-reorder-supplier,
+  .store-reorder-link {
+    transition: none;
+  }
+}

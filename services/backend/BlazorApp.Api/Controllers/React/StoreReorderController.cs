@@ -39,10 +39,15 @@ public sealed class StoreReorderController(
     public Task<IActionResult> GetItems([FromQuery] ReorderItemQuery query) =>
         RunAsync(nameof(GetItems), op => queries.GetItemsAsync(op, query));
 
-    /// <summary>现在就把这家店重算一遍。</summary>
+    /// <summary>
+    /// 现在就把这家店重算一遍。不跟着这次请求取消：算得久时网关会先断开（页面提示「还在算，过一两分钟再回来看」），
+    /// 这时要接着算完；跟着取消的话，算得比网关超时还久的分店永远算不出来。
+    /// 同一家店同时只算一遍、刚算过不重算，由 RefreshAsync 里的闸管着，不会因此叠着算。
+    /// </summary>
     [HttpPost("refresh")]
-    public Task<IActionResult> Refresh([FromBody] ReorderStoreRequest request, CancellationToken cancellationToken) =>
-        RunAsync(nameof(Refresh), op => commands.RefreshAsync(op, request.StoreCode, cancellationToken));
+    public Task<IActionResult> Refresh([FromBody] ReorderStoreRequest request) =>
+        RunAsync(
+            nameof(Refresh), op => commands.RefreshAsync(op, request.StoreCode, CancellationToken.None), stopsWithRequest: false);
 
     // ---- 别店好卖、本店没有 ----
 
@@ -133,8 +138,9 @@ public sealed class StoreReorderController(
     public Task<IActionResult> GetInnerMismatches([FromQuery] string? keyword, [FromQuery] int page = 1, [FromQuery] int pageSize = 50) =>
         RunAsync(nameof(GetInnerMismatches), op => queries.GetInnerMismatchesAsync(op, keyword, page, pageSize));
 
+    // stopsWithRequest：这个操作会不会跟着请求一起取消。不会的（重新计算），客户端走了之后出的错照样要进错误日志。
     private async Task<IActionResult> RunAsync<T>(
-        string operation, Func<StoreReorderOperator, Task<StoreInventoryResult<T>>> action)
+        string operation, Func<StoreReorderOperator, Task<StoreInventoryResult<T>>> action, bool stopsWithRequest = true)
     {
         try
         {
@@ -146,9 +152,9 @@ public sealed class StoreReorderController(
             var result = await action(access.Data!);
             return result.Success ? Ok(new { success = true, data = result.Data }) : Failure(result);
         }
-        catch (Exception) when (HttpContext.RequestAborted.IsCancellationRequested)
+        catch (Exception) when (stopsWithRequest && HttpContext.RequestAborted.IsCancellationRequested)
         {
-            // 客户端自己走了（重算到一半关了页面）：不是服务器出错，不进错误日志。
+            // 客户端自己走了（查到一半关了页面），查询跟着取消：不是服务器出错，不进错误日志。
             return new EmptyResult();
         }
         catch (Exception exception)

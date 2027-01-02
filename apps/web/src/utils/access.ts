@@ -102,6 +102,7 @@ function createEmptyAccess(): AccessControl {
     canManageStoreOps: false,
     canViewStoreCash: false,
     canViewStoreInventory: false,
+    canViewStoreReorder: false,
     canUseStoreAllocation: false,
     canViewPosSettings: false,
     canManagePosSettings: false,
@@ -373,6 +374,7 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
   // 父菜单 /pos-admin 不设访问键，由可见子页决定，所以本页权限即可点亮父菜单。
   const canViewStoreCash = hasPermission(P.Cash.OverviewView)
   const canViewStoreInventory = hasPermission(P.Inventory.View) || hasPermission(P.Inventory.Manage)
+  const canViewStoreReorder = hasPermission(P.Inventory.Reorder) || hasPermission(P.Inventory.Manage)
   // 仓库配货只认 Warehouse.StoreAllocation（管理员由 hasPermission 统一放行），不继承别的仓库权限。
   const canUseStoreAllocation = hasPermission(P.Warehouse.StoreAllocation)
 
@@ -618,6 +620,7 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
     canManageStoreOps,
     canViewStoreCash,
     canViewStoreInventory,
+    canViewStoreReorder,
     canUseStoreAllocation,
     canViewPosSettings,
     canManagePosSettings,

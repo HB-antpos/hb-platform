@@ -111,6 +111,8 @@ const PosAdminStoreCashPage = lazy(() => import('../pages/PosAdmin/StoreCash'))
 const SeasonalCardStatsPage = lazy(() => import('../pages/PosAdmin/SeasonalCardStats'))
 const LocalSupplierInvoicesPage = lazy(() => import('../pages/PosAdmin/LocalSupplierInvoices'))
 const StoreInventoryPage = lazy(() => import('../pages/PosAdmin/StoreInventory'))
+// 供应商订货推荐：页面文案、exceljs 都随页面懒加载。
+const StoreReorderPage = lazy(() => import('../pages/PosAdmin/StoreReorder'))
 // 仓库配货：按各店库存给分店配货、生成配货单（页面文案随页面懒加载）。
 const StoreAllocationPage = lazy(() => import('../pages/Warehouse/StoreAllocation'))
 const PackingPage = lazy(() => import('../pages/Packing'))
@@ -1107,6 +1109,18 @@ export const appRoutes: AppRouteItem[] = [
           accessKey: 'canViewStoreInventory',
         },
         element: <StoreInventoryPage />,
+      },
+      {
+        // 供应商订货推荐：和分店库存一样跟着分店启用库存走，入口只由后端菜单给（hidden 的原因见上）。
+        path: '/pos-admin/store-reorder',
+        meta: {
+          title: 'menu.storeReorder',
+          icon: 'ShoppingCartOutlined',
+          hidden: true,
+          keepAlive: true,
+          accessKey: 'canViewStoreReorder',
+        },
+        element: <StoreReorderPage />,
       },
       {
         // 分店打包：打包台 / 箱 / 托盘 / 到货签收 / 商品位置 / 存放位置 / 运输公司，一个页面七个标签，只显示账号所属的分店。
