@@ -44,9 +44,11 @@ export default function DepositsTab({ context, filters, query, active, tr, tf, e
     }, signal),
     active,
   )
-  const list = listRequest.data
+  // 收银系统筛选后没有可看的分店时不取数。useCashRequest 手上留着的还是上一家店的数和上一次的错误，
+  // 都不算现在的，不显示。
+  const list = storeCode ? listRequest.data : null
   const loading = listRequest.loading
-  const loadError = listRequest.error ? errorText(listRequest.error) : null
+  const loadError = storeCode && listRequest.error ? errorText(listRequest.error) : null
   const exporter = useCsvExport(tr, errorText)
 
   // 每次打开都换一个序号，抽屉据此重新取详情（图片签名地址几分钟就过期）。
@@ -199,7 +201,14 @@ export default function DepositsTab({ context, filters, query, active, tr, tf, e
           columns={columns}
           dataSource={list?.items ?? []}
           scroll={{ x: 1180 }}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tr('deposits.empty')} /> }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={storeCode ? tr('deposits.empty') : tr('overview.emptyRegister')}
+              />
+            ),
+          }}
           rowClassName={(item) => (isVoided(item) ? 'store-cash-row-clickable store-cash-row-voided' : 'store-cash-row-clickable')}
           onRow={(item) => ({ onClick: () => openDrawer(item.depositGuid) })}
           pagination={{

@@ -11,6 +11,7 @@ import {
   dailyInflow,
   filterStoresByRegister,
   defaultRange,
+  detailOfOpen,
   formatAud,
   formatSignedAud,
   formatStoreDateTime,
@@ -275,6 +276,20 @@ assert.equal(isReasonValid('😀'), false, 'emoji 按一个字符计')
 assert.equal(reviewNoteRequired('Flagged'), true, '存疑必须写说明')
 assert.equal(reviewNoteRequired('Reviewed'), false)
 assert.equal(reviewNoteRequired('None'), false)
+
+// ---------------------------------------------------------------------------
+// 详情抽屉：只显示这一次打开取到的那一份（键 = 单号 + 第几次打开）
+// ---------------------------------------------------------------------------
+
+{
+  const held = { key: 'A:1', detail: { guid: 'A' } }
+  assert.equal(detailOfOpen(held, 'A:1'), held.detail, '这一次打开取到的，照常显示')
+  assert.equal(detailOfOpen(held, 'B:2'), null, '换了一条、新的还没取到：不显示上一条，也就点不到上一条的作废 / 核对')
+  assert.equal(detailOfOpen(held, 'A:3'), null, '同一条关上再打开：上一次取的不算（状态可能变了，图片地址也会过期）')
+  assert.equal(detailOfOpen(null, 'A:1'), null, '还没取到')
+  assert.equal(detailOfOpen(undefined, 'A:1'), null)
+  assert.equal(detailOfOpen(held, null), null, '从没打开过')
+}
 
 // ---------------------------------------------------------------------------
 // 错误码 → 文案

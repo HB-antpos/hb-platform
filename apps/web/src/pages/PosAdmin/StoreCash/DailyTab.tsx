@@ -36,9 +36,11 @@ export default function DailyTab({ context, filters, query, active, tr, tf, erro
     (signal) => getCashDaily({ storeCode: storeCode as string, from: filters.from, to: filters.to }, signal),
     active,
   )
-  const daily = dailyRequest.data
+  // 收银系统筛选后没有可看的分店时不取数。useCashRequest 手上留着的还是上一家店的数和上一次的错误，
+  // 都不算现在的：不显示，也不能导出。
+  const daily = requestKey === null ? null : dailyRequest.data
   const loading = dailyRequest.loading
-  const loadError = dailyRequest.error ? errorText(dailyRequest.error) : null
+  const loadError = requestKey !== null && dailyRequest.error ? errorText(dailyRequest.error) : null
   const connected = daily?.dailyCloseConnected ?? context.dailyCloseConnected
   const rows = useMemo(() => (daily ? sortDailyRows(daily.rows) : []), [daily])
   const summary = useMemo(() => summarizeDaily(rows, connected), [connected, rows])
@@ -183,7 +185,14 @@ export default function DailyTab({ context, filters, query, active, tr, tf, erro
           dataSource={rows}
           pagination={false}
           scroll={{ x: 860 }}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tr('daily.empty')} /> }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={storeCode ? tr('daily.empty') : tr('overview.emptyRegister')}
+              />
+            ),
+          }}
           expandable={{
             rowExpandable: (row) => row.devices.length > 0 || (row.posMovements?.length ?? 0) > 0,
             expandedRowRender: (row) => (
