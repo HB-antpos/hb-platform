@@ -1,13 +1,17 @@
 // 聊天页一行一行怎么排：隔久了插时间，同一个人连着发的只在第一条显示头像和名字，已读人数只挂在连续几条的最后一条，
-// 连着的打卡卡片排成一组，同一个人同一天的只留最新一张。
+// 连着的打卡卡片排成一组，同一个人同一天的只留最新一张；同一周的排班提示只有最新一条画成卡片。
+import { rosterWeekOf } from "./display";
 import { isSameUser, lastSeqOf, visiblePending } from "./messages";
 import { isWithdrawnPunch, punchDayKey } from "./punch-day";
+import { rosterCardOf, showsRosterCard } from "./roster-card";
 import type { ChatMessage, PendingMessage } from "./types";
 
 export type RoomRow =
   | { type: "time"; key: string; at: string }
-  /** 系统消息和已撤回的消息，居中一行灰字。 */
-  | { type: "notice"; key: string; message: ChatMessage }
+  /** 系统消息和已撤回的消息，居中一行灰字。superseded：排班提示，同一周后面又出了新的，这一行后面写「已更新」。 */
+  | { type: "notice"; key: string; message: ChatMessage; superseded: boolean }
+  /** 排班发布、更新的卡片：同一周里最新的那一条。 */
+  | { type: "roster"; key: string; message: ChatMessage }
   /** joined：上一行也是打卡卡片。partial：后面还有没加载的消息，这张不一定是当天最新的。 */
   | { type: "punch"; key: string; message: ChatMessage; joined: boolean; partial: boolean }
   | { type: "message"; key: string; message: ChatMessage; mine: boolean; showSender: boolean; showReadCount: boolean }
@@ -28,6 +32,12 @@ export function buildRoomRows(
   for (const message of messages) {
     const day = punchDayKey(message);
     if (day) latestPunch.set(day, message.seq);
+  }
+  // 同一周的排班提示最新的是哪条：只有它画成卡片，前面的收成一行灰字，免得同一周的卡片摞好几张。
+  const latestRoster = new Map<string, number>();
+  for (const message of messages) {
+    const week = rosterWeekOf(message);
+    if (week) latestRoster.set(week, message.seq);
   }
   let previousAt = Number.NEGATIVE_INFINITY;
   /** 上一条气泡是谁发的；中间隔了时间或系统消息就清空。 */
@@ -60,7 +70,10 @@ export function buildRoomRows(
     }
     pushTime(key, message.createdAt);
     if (message.kind === "system" || message.recalledAt) {
-      rows.push({ type: "notice", key, message });
+      const week = rosterWeekOf(message);
+      const latest = week === null || latestRoster.get(week) === message.seq;
+      if (week !== null && latest && showsRosterCard(rosterCardOf(message))) rows.push({ type: "roster", key, message });
+      else rows.push({ type: "notice", key, message, superseded: !latest });
       previousSender = null;
       continue;
     }

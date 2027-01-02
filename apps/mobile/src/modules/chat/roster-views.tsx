@@ -19,6 +19,7 @@ import {
   type RosterChange,
   type RosterDay,
   type RosterLine,
+  type RosterTarget,
   type RosterView,
 } from "./roster";
 import { CHAT_COLORS, ChatTag, PersonAvatar } from "./ui";
@@ -26,27 +27,43 @@ import { CHAT_COLORS, ChatTag, PersonAvatar } from "./ui";
 const HIGHLIGHT_BACKGROUND = "#EAF2FF";
 const MINE_BACKGROUND = "#FFF4E5";
 
-/** 顶上那一行，放在聊天页那张卡片里、置顶栏的上面。有没看过的变化时蓝色加粗，改到我的班多一个橘色标记。 */
-export function RosterRow({ line, onPress }: { line: RosterLine; onPress: () => void }) {
+/**
+ * 顶上那一行，放在聊天页那张卡片里、置顶栏的上面。有没看过的变化时蓝色加粗，改到我的班多一个橘色标记。
+ * 排班卡片收起来、还没发布时都是这一行。onExpand：卡片是自己收起来的，右边换成向下的箭头，点它展开。
+ */
+export function RosterRow({ line, onPress, onExpand }: { line: RosterLine; onPress: () => void; onExpand?: () => void }) {
   const { t } = useAppTranslation("chat");
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={line.mine ? `${line.text}${t("listSeparator")}${t("roster.line.mine")}` : line.text}
-      onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-    >
-      <MaterialCommunityIcons name="calendar-clock" size={18} color={line.tone === "muted" ? HB_COLORS.textSecondary : HB_COLORS.action} />
-      <Text style={[styles.rowText, line.tone === "update" && styles.rowTextUpdate, line.tone === "muted" && styles.rowTextMuted]} numberOfLines={1}>
-        {line.text}
-      </Text>
-      {line.mine ? (
-        <View style={styles.mineTag}>
-          <Text style={styles.mineTagText} numberOfLines={1}>{t("roster.line.mine")}</Text>
-        </View>
+    <View style={styles.row}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={line.mine ? `${line.text}${t("listSeparator")}${t("roster.line.mine")}` : line.text}
+        onPress={onPress}
+        style={({ pressed }) => [styles.rowMain, pressed && styles.pressed]}
+      >
+        <MaterialCommunityIcons name="calendar-clock" size={18} color={line.tone === "muted" ? HB_COLORS.textSecondary : HB_COLORS.action} />
+        <Text style={[styles.rowText, line.tone === "update" && styles.rowTextUpdate, line.tone === "muted" && styles.rowTextMuted]} numberOfLines={1}>
+          {line.text}
+        </Text>
+        {line.mine ? (
+          <View style={styles.mineTag}>
+            <Text style={styles.mineTagText} numberOfLines={1}>{t("roster.line.mine")}</Text>
+          </View>
+        ) : null}
+        {onExpand ? null : <MaterialCommunityIcons name="chevron-right" size={18} color={HB_COLORS.textSecondary} />}
+      </Pressable>
+      {onExpand ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("roster.card.expand")}
+          hitSlop={10}
+          onPress={onExpand}
+          style={({ pressed }) => [styles.rowExpand, pressed && styles.pressed]}
+        >
+          <MaterialCommunityIcons name="chevron-down" size={20} color={HB_COLORS.textSecondary} />
+        </Pressable>
       ) : null}
-      <MaterialCommunityIcons name="chevron-right" size={18} color={HB_COLORS.textSecondary} />
-    </Pressable>
+    </View>
   );
 }
 
@@ -54,9 +71,11 @@ export function RosterRow({ line, onPress }: { line: RosterLine; onPress: () => 
  * 点开以后：切本周 / 下周，一排七天（格子里是我自己那天的班），点哪天下面列那天全店谁几点到几点。
  * changes 是点开那一刻的：点开就算看过了，但红点和「已改」要留到关掉为止。
  */
-export function RosterSheet({ view, changes, myGuid, onDismiss, onOpenFull }: {
+export function RosterSheet({ view, changes, target, myGuid, onDismiss, onOpenFull }: {
   view: RosterView;
   changes: readonly RosterChange[];
+  /** 从卡片点进来的：先看这一周（这一天）。 */
+  target?: RosterTarget;
   myGuid: string;
   onDismiss: () => void;
   /** 去完整的排班页。没有考勤页权限的人不给这个按钮。 */
@@ -64,7 +83,7 @@ export function RosterSheet({ view, changes, myGuid, onDismiss, onOpenFull }: {
 }) {
   const { t } = useAppTranslation("chat");
   const weeks = useMemo(() => sheetWeeksOf(view, changes, myGuid), [view, changes, myGuid]);
-  const [selection, setSelection] = useState(() => initialSelectionOf(view, changes));
+  const [selection, setSelection] = useState(() => initialSelectionOf(view, changes, target));
   const week = weeks.find((item) => item.weekStart === selection?.weekStart) ?? weeks[0];
   if (!week || !selection) return null;
 
@@ -181,7 +200,9 @@ function DayCell({ day, selected, onPress }: { day: RosterDay; selected: boolean
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs, minHeight: 40, paddingHorizontal: 10 },
+  row: { flexDirection: "row", alignItems: "center", minHeight: 40, paddingHorizontal: 10 },
+  rowMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs, minHeight: 40 },
+  rowExpand: { width: 28, height: 40, alignItems: "center", justifyContent: "center", marginRight: -4 },
   pressed: { opacity: 0.6 },
   rowText: { flex: 1, minWidth: 0, fontSize: 14, lineHeight: 20, color: HB_COLORS.textPrimary, fontVariant: ["tabular-nums"] },
   rowTextUpdate: { color: HB_COLORS.action, fontWeight: "700" },

@@ -84,7 +84,7 @@ public sealed class RosterTests
     }
 
     [Fact]
-    public async Task 有人改的才出提示_第一次发布推全群一次_之后只推给班被改到的人_三十分钟内最多一行提示()
+    public async Task 有人改的才出卡片_第一次发布推全群一次_之后只推给班被改到的人_三十分钟内并进同一张卡片()
     {
         await using var scenario = await StartAsync();
         var group = await scenario.CreateStoreGroupAsync("mia", "liam", "ava", "noah");
@@ -97,13 +97,15 @@ public sealed class RosterTests
             Shift("liam", "Liam", 3, "09:00", "17:30"), Shift("ava", "Ava", 3, "12:00", "20:00"), Shift("noah", "Noah", 5, "09:00", "13:00"),
         };
 
-        // 第一次发布：群里出一行，推给全群一次（改的人自己、开了免打扰的不推）。
+        // 第一次发布：群里出一张卡片，推给全群一次（改的人自己、开了免打扰的不推）。
+        // 卡片上有每天几人上班（周四两人、周六一人）；整周都是新的，不逐条列改动。
         await ApplyAsync(scenario, WeekBy(Monday, true, actor, first));
         var line = await listener.NextAsync("message");
         var payload = line.GetProperty("payload");
         Assert.Equal(("roster_published", Text(Monday), "Mia"), (
             payload.GetProperty("event").GetString(), payload.GetProperty("weekStart").GetString(),
             payload.GetProperty("actor").GetProperty("displayName").GetString()));
+        Assert.Equal((true, "0,0,0,2,0,1,0", 0, 0), CardOf(line));
         Assert.Equal(group, (await listener.NextAsync("rosterChanged")).GetProperty("conversationId").GetString());
         var push = await NextPushAsync(scenario);
         Assert.Equal(["ava", "liam"], push.UserGuids);
@@ -113,11 +115,15 @@ public sealed class RosterTests
         Assert.Equal("Mia", changedBy.GetProperty("displayName").GetString());
 
         // 改了三个人的班：只推给这三个人，开了免打扰的也推（这是他自己的上班时间）；别人不推。
-        // 离上一行提示不到 30 分钟，群里不再出提示。
+        // 离上一张卡片不到 30 分钟，群里不再出新的：原来那张就地换成现在的内容，序号不变，仍然是「已发布」。
         var thursday = Monday.AddDays(3);
         await ApplyAsync(scenario, WeekBy(
             Monday, true, actor,
             Shift("liam", "Liam", 3, "10:00", "18:30"), Shift("noah", "Noah", 5, "09:00", "13:00"), Shift("noah", "Noah", 6, "09:00", "13:00")));
+        var merged = await listener.NextAsync("message");
+        Assert.Equal((line.GetProperty("seq").GetInt64(), "roster_published"), (
+            merged.GetProperty("seq").GetInt64(), merged.GetProperty("payload").GetProperty("event").GetString()));
+        Assert.Equal((true, "0,0,0,1,0,1,1", 0, 0), CardOf(merged));
         Assert.Equal(group, (await listener.NextAsync("rosterChanged")).GetProperty("conversationId").GetString());
         var personal = new[] { await NextPushAsync(scenario), await NextPushAsync(scenario), await NextPushAsync(scenario) }
             .ToDictionary(item => Assert.Single(item.UserGuids), item => item.Body);
@@ -126,10 +132,15 @@ public sealed class RosterTests
         Assert.Equal($"你周日（{Monday.AddDays(6).Month}/{Monday.AddDays(6).Day}）排了班 09:00–13:00", personal["noah"]);
         Assert.Equal(["created", "roster_published"], await EventsAsync(scenario.As("liam"), group));
 
-        // 过了 30 分钟再改：出一行「更新了排班」。
+        // 过了 30 分钟再改：出一张「更新了排班」的卡片，列出改了谁、哪天、原来是几点。
         await scenario.Database.ExecuteAsync("UPDATE store_roster SET notified_at = now() - interval '31 minutes'");
         await ApplyAsync(scenario, WeekBy(Monday, true, actor, Shift("liam", "Liam", 3, "10:00", "18:30")));
-        Assert.Equal("roster_updated", (await listener.NextAsync("message")).GetProperty("payload").GetProperty("event").GetString());
+        var update = await listener.NextAsync("message");
+        Assert.Equal("roster_updated", update.GetProperty("payload").GetProperty("event").GetString());
+        Assert.Equal((true, "0,0,0,1,0,0,0", 2, 2), CardOf(update));
+        Assert.Equal(
+            [("Noah", Text(Monday.AddDays(5)), "09:00–13:00", ""), ("Noah", Text(Monday.AddDays(6)), "09:00–13:00", "")],
+            ChangesOf(update));
         var removed = await NextPushAsync(scenario);
         Assert.Equal(["noah"], removed.UserGuids);
         Assert.Equal("你的排班有变化：周六、周日", removed.Body);
@@ -158,6 +169,89 @@ public sealed class RosterTests
         Assert.False(scenario.App.MainApi.Pushes.Reader.TryRead(out _));
         Assert.Equal(
             ["created", "roster_published", "roster_updated", "roster_updated"], await EventsAsync(scenario.As("liam"), group));
+
+        // 删光和重新发布隔了不到 30 分钟，并在同一张卡片里：和出卡片之前比，Ava 多了周二的班，Liam 周四的班没了。
+        var card = await LastMessageAsync(scenario.As("liam"), group);
+        Assert.Equal((true, "0,1,0,0,0,0,0", 2, 2), CardOf(card));
+        Assert.Equal(
+            [("Ava", Text(Monday.AddDays(1)), "", "09:00–13:00"), ("Liam B", Text(thursday), "10:00–18:30", "")], ChangesOf(card));
+
+        // 又把 Liam 周四的班加回去：和出卡片之前一样了，卡片上不再列他。并进去不多算未读，序号也不变。
+        var unread = await UnreadAsync(scenario.As("ava"), group);
+        await ApplyAsync(scenario, WeekBy(
+            Monday, true, actor, Shift("ava", "Ava", 1, "09:00", "13:00"), Shift("liam", "Liam B", 3, "10:00", "18:30")));
+        var restored = await LastMessageAsync(scenario.As("liam"), group);
+        Assert.Equal(card.GetProperty("seq").GetInt64(), restored.GetProperty("seq").GetInt64());
+        Assert.Equal((true, "0,1,0,1,0,0,0", 1, 1), CardOf(restored));
+        Assert.Equal([("Ava", Text(Monday.AddDays(1)), "", "09:00–13:00")], ChangesOf(restored));
+        Assert.Equal(unread, await UnreadAsync(scenario.As("ava"), group));
+    }
+
+    [Fact]
+    public async Task 看不到那张卡片的人收不到它的改动_旧版留下的提示没有卡片可并就另出一张()
+    {
+        await using var scenario = await StartAsync();
+        var group = await scenario.CreateStoreGroupAsync("mia", "liam", "ava");
+        var actor = new { userGuid = "mia", displayName = "Mia" };
+        await ApplyAsync(scenario, WeekBy(Monday, true, actor, Shift("liam", "Liam", 3, "09:00", "17:30")));
+
+        // ava 只看得到卡片之后的消息（打卡时临时进群的人就是这样）：改那张卡片时不推给她；看得到的人照样收到。
+        await scenario.Database.ExecuteAsync("UPDATE conversation_member SET visible_after_seq = 1000 WHERE user_guid = 'ava'");
+        await using var late = await ChatListener.ConnectAsync(scenario, "ava");
+        await using var early = await ChatListener.ConnectAsync(scenario, "liam");
+        await ApplyAsync(scenario, WeekBy(
+            Monday, true, actor, Shift("liam", "Liam", 3, "10:00", "18:30"), Shift("mia", "Mia", 0, "09:00", "17:30")));
+        var merged = await early.NextAsync("message");
+        Assert.Equal("roster_published", merged.GetProperty("payload").GetProperty("event").GetString());
+        Assert.Equal((true, "1,0,0,1,0,0,0", 0, 0), CardOf(merged));
+        Assert.Equal(group, (await late.NextAsync("rosterChanged")).GetProperty("conversationId").GetString());
+        Assert.DoesNotContain("message", late.Received);
+
+        // 只改了时间、每天几人没变：「发布」的卡片上没有要换的内容，不重推。
+        await ApplyAsync(scenario, WeekBy(
+            Monday, true, actor, Shift("liam", "Liam", 3, "10:30", "18:30"), Shift("mia", "Mia", 0, "09:00", "17:30")));
+        Assert.Equal(group, (await early.NextAsync("rosterChanged")).GetProperty("conversationId").GetString());
+        Assert.DoesNotContain("message", early.Received);
+
+        // 升级前留下的记录：半小时内出过提示，但没记是哪条消息。没有卡片可并，另出一张。
+        await scenario.Database.ExecuteAsync("UPDATE store_roster SET notice_seq = NULL, notice_base = NULL");
+        await ApplyAsync(scenario, WeekBy(
+            Monday, true, actor, Shift("liam", "Liam", 3, "11:00", "19:30"), Shift("mia", "Mia", 0, "09:00", "17:30")));
+        var card = await LastMessageAsync(scenario.As("liam"), group);
+        Assert.Equal("roster_updated", card.GetProperty("payload").GetProperty("event").GetString());
+        Assert.Equal([("Liam", Text(Monday.AddDays(3)), "10:30–18:30", "11:00–19:30")], ChangesOf(card));
+    }
+
+    [Fact]
+    public void 卡片内容_每天几人按人算_改动按日期和姓名排_班删光的人用原来的名字_最多带一百处()
+    {
+        var before = new[] { Roster("liam", "Liam", 0, "09:00", "12:00"), Roster("zoe", "Zoe", 0, "09:00", "17:30"), Roster("ava", "Ava", 2, "09:00", "13:00") };
+        // Liam 周一从一个班变成两个班（还是算一个人）；Zoe 周一的班没了；Ava 改了名、周三的班没变、周一新排了班。
+        var after = new[]
+        {
+            Roster("liam", "Liam", 0, "09:00", "12:00"), Roster("liam", "Liam", 0, "13:00", "17:30"),
+            Roster("ava", "Ava B", 0, "12:00", "20:00"), Roster("ava", "Ava B", 2, "09:00", "13:00"),
+        };
+
+        var card = RosterService.BuildCard(true, before, after, Monday, true);
+
+        Assert.Equal([2, 0, 1, 0, 0, 0, 0], card.Counts);
+        Assert.Equal(3, card.ChangeCount);
+        Assert.Equal(
+            [("Ava B", "", "12:00–20:00"), ("Liam", "09:00–12:00", "09:00–12:00|13:00–17:30"), ("Zoe", "09:00–17:30", "")],
+            card.Changes.Select(change => (change.Person.DisplayName, string.Join('|', change.Before), string.Join('|', change.After))));
+        Assert.All(card.Changes, change => Assert.Equal(Text(Monday), change.Date));
+
+        // 「发布」的卡片不列改动。
+        Assert.Equal((0, 0), (RosterService.BuildCard(false, [], after, Monday, true).Changes.Count, RosterService.BuildCard(false, [], after, Monday, true).ChangeCount));
+
+        // 整周大改：只带前一百处，总数照实写。
+        var many = Enumerable.Range(0, 150).Select(index => Roster($"u{index:000}", $"U{index:000}", index % 7, "09:00", "17:30")).ToArray();
+        var big = RosterService.BuildCard(true, [], many, Monday, true);
+        Assert.Equal((RosterCard.MaxChanges, 150), (big.Changes.Count, big.ChangeCount));
+
+        static RosterShift Roster(string userGuid, string name, int day, string start, string end) =>
+            new(userGuid, name, Text(Monday.AddDays(day)), start, end);
     }
 
     [Fact]
@@ -212,6 +306,33 @@ public sealed class RosterTests
     private static async Task<List<string?>> EventsAsync(ChatClient client, string group) =>
         (await client.GetAsync($"conversations/{group}/messages")).GetProperty("items").EnumerateArray()
         .Select(item => item.GetProperty("payload").GetProperty("event").GetString()).ToList();
+
+    /// <summary>卡片上的：是不是发布着、周一到周日每天几人、列了几处改动、一共几处。</summary>
+    private static (bool Published, string Counts, int Listed, int ChangeCount) CardOf(JsonElement message)
+    {
+        var card = message.GetProperty("payload").GetProperty("card");
+        return (
+            card.GetProperty("published").GetBoolean(),
+            string.Join(',', card.GetProperty("counts").EnumerateArray().Select(count => count.GetInt32())),
+            card.GetProperty("changes").GetArrayLength(),
+            card.GetProperty("changeCount").GetInt32());
+    }
+
+    private static List<(string Name, string Date, string Before, string After)> ChangesOf(JsonElement message) =>
+        message.GetProperty("payload").GetProperty("card").GetProperty("changes").EnumerateArray()
+            .Select(change => (
+                change.GetProperty("person").GetProperty("displayName").GetString()!,
+                change.GetProperty("date").GetString()!,
+                string.Join('|', change.GetProperty("before").EnumerateArray().Select(range => range.GetString())),
+                string.Join('|', change.GetProperty("after").EnumerateArray().Select(range => range.GetString()))))
+            .ToList();
+
+    private static async Task<JsonElement> LastMessageAsync(ChatClient client, string group) =>
+        (await client.GetAsync($"conversations/{group}/messages")).GetProperty("items").EnumerateArray().Last();
+
+    private static async Task<long> UnreadAsync(ChatClient client, string group) =>
+        (await client.GetAsync("conversations")).EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == group).GetProperty("unreadCount").GetInt64();
 
     private static async Task<MainApiPush> NextPushAsync(ChatScenario scenario)
     {
