@@ -263,7 +263,7 @@ assert(pageSource.includes('schedule.status !== \'Cancelled\' && !locked'), '已
 assert(pageSource.includes('className="sce-card-x"'), '班次卡片右上角要有「×」')
 assert(/<Popconfirm[\s\S]{0,400}onConfirm=\{\(\) => deleteScheduleViaX\(schedule\)\}/.test(pageSource), '「×」要先弹删除确认')
 assert(pageSource.includes('onClick={(event) => event.stopPropagation()}'), '点「×」不能触发外层的编辑浮层')
-assert(pageSource.includes('SHIFT_PRESETS.map((preset) => ('), '拖拽托盘使用固定的 5 个常用班次')
+assert(pageSource.includes('SHIFT_PRESETS.map((preset) => ('), '拖拽托盘使用固定的 6 个常用班次')
 assert(/getDropVerdict\(\s*source,/.test(pageSource), '每一天的列要按落点判定显示可放 / 提醒 / 不能放')
 assert(pageSource.includes('openBatchModal({ dateKeys: [dateKey], start: source.start, end: source.end })'), '托盘常用班次落到某天要打开排班弹窗并预填')
 assert(pageSource.includes("window.setTimeout(() => {\n      setAltCopy(alt)"), '拖动开始要异步改界面，避免浏览器取消拖动')
