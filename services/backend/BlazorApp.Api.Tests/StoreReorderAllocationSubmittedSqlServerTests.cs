@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using BlazorApp.Api.Data.SchemaMigrations;
 using BlazorApp.Api.Features.StoreAllocation;
 using BlazorApp.Api.Features.StoreInventory.Reorder;
@@ -161,16 +162,25 @@ public sealed class StoreReorderAllocationSubmittedSqlServerTests : IDisposable
         Assert.False(submitting.Ado.IsAnyTran());
         Assert.Null(submitting.Ado.CancellationToken);
         // 第一家卡到时限，记一条带异常的警告；后两家没开始，合记一条。
-        Assert.Equal(2, log.Entries.Count);
+        Assert.Equal(2, log.Warnings.Count);
         Assert.Equal((LogLevel.Warning, true), (log.Entries[0].Level, log.Entries[0].Exception != null));
         Assert.Equal((LogLevel.Warning, null), (log.Entries[1].Level, log.Entries[1].Exception));
         Assert.Contains("Left=2", log.Entries[1].Message, StringComparison.Ordinal);
+        // 最后是「刷新结束」那一条：三张单一张没刷成；记下的用时就是整批等的那一个时限，和外面量到的对得上。
+        Assert.Equal(3, log.Entries.Count);
+        Assert.Equal(LogLevel.Information, log.Entries[2].Level);
+        var timedOut = Regex.Match(log.Entries[2].Message, @"^配货单生成后订货推荐刷新结束: Orders=3, Refreshed=0, Changed=0, ElapsedMs=(\d+)$");
+        Assert.True(timedOut.Success, log.Entries[2].Message);
+        Assert.InRange(long.Parse(timedOut.Groups[1].Value), 1900, waited.ElapsedMilliseconds);
         Assert.All(stores, store => Assert.Equal(Untouched, Row("W1", store)));
 
         // 这条连接没被弄坏：没人挡着了，再来一次三家都刷到。缺 38、路上 24，还差 14 → 按 12 取整是 24。
         await new StoreReorderOrderSubmittedListener(submitting, Data.Clock, log).OrdersSubmittedAsync(orders);
 
-        Assert.Equal(2, log.Entries.Count);
+        // 没有新的警告；多的一条是这一次的「刷新结束」：三张单都刷成了，各改了一行。
+        Assert.Equal(2, log.Warnings.Count);
+        Assert.Equal(4, log.Entries.Count);
+        Assert.Contains("Orders=3, Refreshed=3, Changed=3, ElapsedMs=", log.Entries[3].Message, StringComparison.Ordinal);
         Assert.All(stores, store => Assert.Equal((StoreReorderStatuses.Due, 24, 24m), Row("W1", store)));
     }
 
@@ -215,10 +225,14 @@ public sealed class StoreReorderAllocationSubmittedSqlServerTests : IDisposable
         await refreshing.WaitAsync(TimeSpan.FromSeconds(20));
 
         // 断掉的那家店只记一条带数据库异常的警告；死掉的事务和限时令牌都没留在这条连接上。
-        var entry = Assert.Single(log.Entries);
+        var entry = Assert.Single(log.Warnings);
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.IsAssignableFrom<DbException>(entry.Exception);
         Assert.Contains(Orion, entry.Message, StringComparison.Ordinal);
+        // 「刷新结束」那一条：两张单都轮到了，刷成的只有 Inala 那一张。
+        Assert.Equal(2, log.Entries.Count);
+        Assert.Equal(LogLevel.Information, log.Entries[1].Level);
+        Assert.Contains("Orders=2, Refreshed=1, Changed=1, ElapsedMs=", log.Entries[1].Message, StringComparison.Ordinal);
         Assert.False(submitting.Ado.IsAnyTran());
         Assert.Null(submitting.Ado.CancellationToken);
         // Orion 没刷上，留着清晨的数；排在它后面的 Inala 照常刷到：缺 38、路上 24，还差 14 → 按 12 取整是 24。
@@ -229,7 +243,9 @@ public sealed class StoreReorderAllocationSubmittedSqlServerTests : IDisposable
         Assert.Equal(2, await submitting.Queryable<StoreStockSetting>().CountAsync(setting => setting.IsEnabled));
         await new StoreReorderOrderSubmittedListener(submitting, Data.Clock, log).OrdersSubmittedAsync(orders);
 
-        Assert.Single(log.Entries);
+        // 没有新的警告。这一次两张单都刷成了，改的只有 Orion 那一行：Inala 上一次已经刷到，这次没有变化。
+        Assert.Single(log.Warnings);
+        Assert.Contains("Orders=2, Refreshed=2, Changed=1, ElapsedMs=", log.Entries[^1].Message, StringComparison.Ordinal);
         Assert.Equal((StoreReorderStatuses.Due, 24, 24m), Row("W1", Orion));
     }
 

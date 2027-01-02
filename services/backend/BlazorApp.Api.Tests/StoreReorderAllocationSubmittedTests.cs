@@ -87,8 +87,17 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
         return (row.Status, row.SuggestedQuantity, row.OnOrderQuantity);
     }
 
-    private List<(LogLevel Level, string Message, Exception? Exception)> Warnings() =>
-        _log.Entries.Where(entry => entry.Level >= LogLevel.Warning).ToList();
+    private List<(LogLevel Level, string Message, Exception? Exception)> Warnings() => _log.Warnings;
+
+    /// <summary>
+    /// 一批刷新结束时记的那一条（Information）：这一批里启用了库存的店的配货单有几张、刷成几张、清单上改了几行、用了多久。
+    /// 上线后从它看这一步让「生成配货单」多等了多久。配货服务自己的「生成配货单」那一条不算在里面。
+    /// </summary>
+    private List<string> Summaries() =>
+        _log.Entries
+            .Where(entry => entry.Level == LogLevel.Information && entry.Message.StartsWith("配货单生成后订货推荐刷新结束: ", StringComparison.Ordinal))
+            .Select(entry => entry.Message)
+            .ToList();
 
     private static bool IsBatchOrderInsert(string sql) =>
         sql.Contains("INSERT", StringComparison.OrdinalIgnoreCase) && sql.Contains(nameof(StoreAllocationBatchOrder), StringComparison.Ordinal);
@@ -123,6 +132,9 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
         // Inala 没启用库存：配货单照样生成，清单上的行一个没动。
         Assert.Equal(Untouched, Row("W1", Inala));
         Assert.Empty(Warnings());
+        // 刷新结束记一条：这一批里启用了库存的只有 Orion 那一张单，刷成了，清单上改了 W1、W2 两行，用了多久。
+        // Inala 没启用，不算在里面。
+        Assert.Matches(@"^配货单生成后订货推荐刷新结束: Orders=1, Refreshed=1, Changed=2, ElapsedMs=\d+$", Assert.Single(Summaries()));
         // 刷新用的事务和限时令牌都不留在这条连接上。
         Assert.False(Data.Db.Ado.IsAnyTran());
         Assert.Null(Data.Db.Ado.CancellationToken);
@@ -131,6 +143,9 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
         Ok(await Orders().CreateOrdersAsync(Hana, Request(null, (Orion, "W2", 24m))));
 
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), Row("W2"));
+        // 每生成一批记一条：这一批只改了 W2 一行。
+        Assert.Equal(2, Summaries().Count);
+        Assert.Contains("Orders=1, Refreshed=1, Changed=1, ElapsedMs=", Summaries()[1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -234,6 +249,15 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
         var warnings = Warnings();
         Assert.Equal(failure == "switch-read" ? 1 : 2, warnings.Count);
         Assert.All(warnings, entry => Assert.Equal((LogLevel.Warning, true), (entry.Level, entry.Exception != null)));
+        // 「刷新结束」那一条：读开关就失败的还没开始逐店刷，不记；逐店失败的照记，两张单一张都不算刷成。
+        if (failure == "switch-read")
+        {
+            Assert.Empty(Summaries());
+        }
+        else
+        {
+            Assert.Contains("Orders=2, Refreshed=0, Changed=0, ElapsedMs=", Assert.Single(Summaries()), StringComparison.Ordinal);
+        }
         Assert.False(Data.Db.Ado.IsAnyTran());
         Assert.Null(Data.Db.Ado.CancellationToken);
         // 没刷新上的留着清晨的数，等下次整店重算。
@@ -291,6 +315,8 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
         var warning = Assert.Single(Warnings());
         Assert.NotNull(warning.Exception);
         Assert.Contains(Orion, warning.Message, StringComparison.Ordinal);
+        // 「刷新结束」那一条：两张单都轮到了，刷成的只有 Inala 那一张，改了一行。
+        Assert.Contains("Orders=2, Refreshed=1, Changed=1, ElapsedMs=", Assert.Single(Summaries()), StringComparison.Ordinal);
         Assert.NotEmpty(underTimeLimit);
         Assert.All(underTimeLimit, Assert.True);
         Assert.False(Data.Db.Ado.IsAnyTran());
@@ -330,6 +356,8 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
             || sql.Replace(nameof(StoreStockSetting), string.Empty, StringComparison.Ordinal).Contains(nameof(StoreStock), StringComparison.Ordinal));
         Assert.Equal((Untouched, Untouched), (Row("W1"), Row("W1", Inala)));
         Assert.Empty(Warnings());
+        // 日志也没多记：没有一家要刷的，「刷新结束」那一条不记，和订货推荐有关的一条都没有。
+        Assert.DoesNotContain(_log.Entries, entry => entry.Message.Contains("订货推荐", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -368,6 +396,8 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
         Assert.Contains(refresh, statement => Mentions(statement, orion.OrderGuid));
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), Row("W1"));
         Assert.Empty(Warnings());
+        // 「刷新结束」那一条只数启用了库存、库存也算出来了的店：三张单里只有 Orion 那一张。
+        Assert.Contains("Orders=1, Refreshed=1, Changed=1, ElapsedMs=", Assert.Single(Summaries()), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -410,6 +440,8 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
         Assert.Equal(1, Data.Db.Queryable<WareHouseOrder>().Count(order => order.SourceType == WareHouseOrderSources.HqAllocation));
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), Row("W1"));
         Assert.Empty(Warnings());
+        // 「刷新结束」只有第一次生成时的那一条：两条重放的路都没再记。
+        Assert.Single(Summaries());
     }
 
     // ---- 整批入口自己 ----
@@ -525,7 +557,17 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
         Assert.Contains(nameof(StoreStockSetting), reread, StringComparison.Ordinal);
         Assert.Equal(Untouched, Row("W1"));
         // 不是出错：不记警告，连接上不留事务和限时令牌。
-        Assert.Empty(_log.Entries);
+        Assert.Empty(Warnings());
+        if (batch)
+        {
+            // 整批的「刷新结束」里，Orion 那一张轮到了但不算刷成；刷成的是后面的 Inala。
+            Assert.Contains("Orders=2, Refreshed=1, Changed=1, ElapsedMs=", Assert.Single(Summaries()), StringComparison.Ordinal);
+        }
+        else
+        {
+            // 单张订单没刷：「已刷新」那一条也不记。
+            Assert.Empty(_log.Entries);
+        }
         Assert.False(Data.Db.Ado.IsAnyTran());
         Assert.Null(Data.Db.Ado.CancellationToken);
         // 整批里排在后面的 Inala 照常刷到：缺 38、路上 24，还差 14 → 按 12 取整是 24。
@@ -570,7 +612,7 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
 
         Data.Db.Aop.OnLogExecuting = (_, _) => { };
         Assert.True(changed);
-        Assert.Empty(_log.Entries);
+        Assert.Empty(Warnings());
         // 按新的一天：旧单不算了，路上只有刚生成的 12 个；缺 38，还差 26 → 按 12 取整是 36。
         // （按读开关时的那一天算的话，两张单都算：路上 24、建议 24。）
         Assert.Equal((StoreReorderStatuses.Due, 36, 12m), Row("W1"));
@@ -601,9 +643,12 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
         // 刷新不跟着请求取消；请求的令牌做完原样换回去。
         Assert.Equal(requestAborted.Token, Data.Db.Ado.CancellationToken);
         Data.Db.Ado.RemoveCancellationToken();
-        Assert.Empty(_log.Entries);
+        Assert.Empty(Warnings());
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), Row("W1"));
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), Row("W1", Inala));
+        // 「刷新结束」那一条：三张单都刷成了（同一家店的两张算两张）。改动的行数只数真写了的：
+        // Orion 的第一张刷的时候两张单都已经在了，那一行一步到位；轮到它的第二张时没有变化，不写也不算。
+        Assert.Contains("Orders=3, Refreshed=3, Changed=2, ElapsedMs=", Assert.Single(Summaries()), StringComparison.Ordinal);
     }
 
     /// <summary>订单号一个接一个地给，不重复。</summary>

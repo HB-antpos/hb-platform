@@ -580,7 +580,11 @@ public sealed class StoreReorderSqlServerTests : IDisposable
         // 这条连接没被弄坏：没人挡着了，再来一次照常刷新。缺 26，路上 6 + 24 = 30，订够了。
         await new StoreReorderOrderSubmittedListener(submitting, Data.Clock, log).OrderSubmittedAsync(StoreCode, order);
 
-        Assert.Equal(2, log.Entries.Count);
+        // 没有新的警告；这次刷上了，多的一条是「已刷新」（前两次没刷上，都没有这一条）：改了 W1 一行。
+        Assert.Equal(2, log.Warnings.Count);
+        Assert.Equal(3, log.Entries.Count);
+        Assert.Equal(LogLevel.Information, log.Entries[2].Level);
+        Assert.Contains("Changed=1, ElapsedMs=", log.Entries[2].Message, StringComparison.Ordinal);
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 30m), W1());
     }
 
