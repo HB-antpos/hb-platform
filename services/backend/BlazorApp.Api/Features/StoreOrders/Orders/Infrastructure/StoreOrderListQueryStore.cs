@@ -265,6 +265,7 @@ internal sealed class StoreOrderListQueryStore(
                         .Sum(detail => detail.AllocQuantity) ?? 0
                 ),
                 Remarks = order.Remarks,
+                SourceType = order.SourceType,
                 CreatedAt = order.CreatedAt,
                 CreatedBy = order.CreatedBy,
                 UpdatedAt = order.UpdatedAt,
@@ -790,6 +791,7 @@ internal sealed class StoreOrderListQueryStore(
                     TotalQuantity = totals?.TotalQuantity ?? 0,
                     TotalAllocQuantity = totals?.TotalAllocQuantity ?? 0,
                     Remarks = order.Remarks,
+                    SourceType = order.SourceType,
                     CreatedAt = order.CreatedAt,
                     CreatedBy = order.CreatedBy,
                     UpdatedAt = order.UpdatedAt,

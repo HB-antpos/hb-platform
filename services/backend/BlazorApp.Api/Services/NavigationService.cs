@@ -125,6 +125,9 @@ namespace BlazorApp.Api.Services
                 Children = new List<NavigationMenuDto>
                 {
                     new() { Path = "/warehouse/store-orders", TitleKey = "menu.storeOrders", Icon = "ReconciliationOutlined", Permission = Permissions.Warehouse.ManageOrders },
+                    // 仓库配货（分店库存第 4 批）：只认 Warehouse.StoreAllocation。还没有分店启用库存时，
+                    // NavigationController 会经 IStoreAllocationGate 把这一项去掉，菜单和没有这个功能时一样。
+                    new() { Path = "/warehouse/store-allocation", TitleKey = "menu.storeAllocation", Icon = "ShopOutlined", Permission = Permissions.Warehouse.StoreAllocation },
                     new() { Path = "/warehouse/preorders", TitleKey = "menu.preorders", Icon = "ScheduleOutlined", Permission = Permissions.Warehouse.ManageOrders },
                     new() { Path = "/warehouse/store-order-import-price-variance", TitleKey = "menu.storeOrderImportPriceVariance", Icon = "BarChartOutlined", Permission = Permissions.Warehouse.ManageOrders },
                     // 仓库打包：总仓扫码装箱 / 组托盘 / 发往分店，只显示总仓这一个地点；与「收银管理 → 分店打包」分开授权。
@@ -1140,7 +1143,9 @@ namespace BlazorApp.Api.Services
                 // 商品陈列图：只有该权限的账号也要能拿到后台菜单（Edit / Manage 经别名满足 View）。
                 Permissions.Planogram.View,
                 // 分店库存：只有该权限的账号也要能拿到后台菜单（Manage 经别名满足 View）。
-                Permissions.Inventory.View
+                Permissions.Inventory.View,
+                // 仓库配货：只有该权限的总部账号也要能拿到后台菜单。
+                Permissions.Warehouse.StoreAllocation
             );
         }
 

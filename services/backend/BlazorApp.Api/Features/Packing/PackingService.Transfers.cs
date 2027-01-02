@@ -5,7 +5,8 @@ namespace BlazorApp.Api.Features.Packing;
 
 /// <summary>
 /// 店间调货：发出方「发出」→ 箱 / 托盘变成在路上（所属地点仍是发出方）→ 接收方扫码「签收」→ 所属地点换成接收方。
-/// 整个过程只记箱的去向和位置，不改任何分店库存。
+/// 没开库存的地点，整个过程只记箱的去向和位置，不改任何分店库存。
+/// 开了库存的分店：发出时按箱里的数量从发出方的库存里减，签收时加到接收方的库存里（分店库存第 4 批，见 PackingService.Undo.cs）。
 /// </summary>
 internal sealed partial class PackingService
 {
@@ -13,7 +14,8 @@ internal sealed partial class PackingService
 
     public async Task<PackingResult<PackingCartonDetailDto>> DispatchCartonAsync(PackingOperator op, string cartonGuid)
     {
-        return await ExecuteInTransactionAsync(async () =>
+        var stock = PackingStockPlan.None;
+        var result = await ExecuteInTransactionAsync(async () =>
         {
             var carton = await LockCartonAsync(cartonGuid);
             var denied = CheckEditable(op, carton, requirePacking: false, null);
@@ -42,7 +44,16 @@ internal sealed partial class PackingService
                 return CartonFail(409, PackingErrorCodes.NotShippable, "请先选择收货分店或总仓");
             }
 
+            // 按订单入库到店的箱，订单还没入库：先入库再发出（只有发出方开了库存才会拦）。
+            var unreceivedOrder = await FindUnreceivedOrderAsync([carton], carton.OwnerCode);
+            if (unreceivedOrder != null)
+            {
+                return CartonFail(409, PackingErrorCodes.OrderNotReceivedInStock, DescribeUnreceivedOrder("这只箱", unreceivedOrder));
+            }
+
             var now = UtcNow();
+            // 发出方开了库存：箱里的货从它的库存里减掉。先读好，事务最后一步才写。
+            var plan = await PlanDispatchStockAsync([carton], carton.OwnerCode, op, now);
             carton.Status = PackCartonStatuses.InTransit;
             // 标签上的 FROM 取发出时的所属地点：签收方再转发时，标签上就是转发方自己。
             carton.OriginCode = carton.OwnerCode;
@@ -52,13 +63,19 @@ internal sealed partial class PackingService
             MarkUpdated(carton, op, now);
             await _db.Updateable(carton).ExecuteCommandAsync();
             await AddEventAsync(PackTargetTypes.Carton, carton.CartonGUID, PackEventActions.Dispatched, await DescribeDestinationAsync(carton.DestinationCode), op, now);
-            return PackingResult<PackingCartonDetailDto>.Ok(await BuildCartonDetailAsync(carton, null));
+            var detail = await BuildCartonDetailAsync(carton, null);
+            await ApplyStockAsync(plan, op);
+            stock = plan;
+            return PackingResult<PackingCartonDetailDto>.Ok(detail);
         });
+        await RefreshStockAsync(result, stock);
+        return result;
     }
 
     public async Task<PackingResult<PackingPalletDetailDto>> DispatchPalletAsync(PackingOperator op, string palletGuid)
     {
-        return await ExecuteInTransactionAsync(async () =>
+        var stock = PackingStockPlan.None;
+        var result = await ExecuteInTransactionAsync(async () =>
         {
             var pallet = await LockPalletAsync(palletGuid);
             var denied = CheckPalletEditable(op, pallet, requireBuilding: false, null);
@@ -85,8 +102,17 @@ internal sealed partial class PackingService
                 return PalletFail(409, PackingErrorCodes.PalletEmpty, "空托盘不能发出");
             }
 
+            // 按订单入库到店的箱，订单还没入库：先入库再发出（只有发出方开了库存才会拦）。
+            var unreceivedOrder = await FindUnreceivedOrderAsync(cartons, pallet.OwnerCode);
+            if (unreceivedOrder != null)
+            {
+                return PalletFail(409, PackingErrorCodes.OrderNotReceivedInStock, DescribeUnreceivedOrder("托盘上有箱", unreceivedOrder));
+            }
+
             var now = UtcNow();
             var originName = await OwnerNameAsync(pallet.OwnerCode);
+            // 发出方开了库存：托盘上每只箱里的货从它的库存里减掉。先读好，事务最后一步才写。
+            var plan = await PlanDispatchStockAsync(cartons, pallet.OwnerCode, op, now);
             foreach (var carton in cartons)
             {
                 // 托盘上的箱跟着托盘走：把托盘的去向、怎么送写进每只箱，签收时逐箱核对就不用再回头查托盘。
@@ -117,8 +143,13 @@ internal sealed partial class PackingService
                 op,
                 now
             );
-            return PackingResult<PackingPalletDetailDto>.Ok(await BuildPalletDetailAsync(pallet));
+            var detail = await BuildPalletDetailAsync(pallet);
+            await ApplyStockAsync(plan, op);
+            stock = plan;
+            return PackingResult<PackingPalletDetailDto>.Ok(detail);
         });
+        await RefreshStockAsync(result, stock);
+        return result;
     }
 
     // ---- 签收 ----
@@ -130,6 +161,7 @@ internal sealed partial class PackingService
     )
     {
         string? orderGuid = null;
+        var stock = PackingStockPlan.None;
         var result = await ExecuteInTransactionAsync(async () =>
         {
             var carton = await LockCartonAsync(cartonGuid);
@@ -149,14 +181,20 @@ internal sealed partial class PackingService
             var now = UtcNow();
             var destinationCode = carton.DestinationCode!;
             var palletGuid = carton.PalletGUID;
+            // 接收方开了库存：箱里的货加到它的库存里（按订单入库的箱除外）。要在改箱之前读好，事务最后一步才写。
+            var plan = await PlanReceiveStockAsync([carton], destinationCode, op, now);
             await ReceiveCartonCoreAsync(carton, destinationCode, palletGuid == null ? location.Code : null, op, now, null);
             if (palletGuid != null)
             {
                 await FinishPalletIfAllReceivedAsync(palletGuid, destinationCode, location.Code, op, now);
             }
 
-            return PackingResult<PackingCartonDetailDto>.Ok(await BuildCartonDetailAsync(carton, null));
+            var detail = await BuildCartonDetailAsync(carton, null);
+            await ApplyStockAsync(plan, op);
+            stock = plan;
+            return PackingResult<PackingCartonDetailDto>.Ok(detail);
         });
+        await RefreshStockAsync(result, stock);
         await ReceiveOrdersIntoStockAsync(result, [orderGuid], op);
         return result;
     }
@@ -168,6 +206,7 @@ internal sealed partial class PackingService
     )
     {
         List<PackCarton> received = [];
+        var stock = PackingStockPlan.None;
         var result = await ExecuteInTransactionAsync(async () =>
         {
             var pallet = await LockPalletAsync(palletGuid);
@@ -206,7 +245,8 @@ internal sealed partial class PackingService
                 // 整托签收必须先数箱：数量和系统记录对不上就不能一次签掉，改为逐箱核对。
                 if (request.ExpectedCartonCount == null || request.ExpectedCartonCount != inTransit.Count)
                 {
-                    var detail = await BuildPalletDetailAsync(pallet);
+                    // 这时托盘还归发出方，看的人是收货方。
+                    var detail = ForViewer(op, await BuildPalletDetailAsync(pallet));
                     detail.ActualInTransitCartonCount = inTransit.Count;
                     return PackingResult<PackingPalletDetailDto>.Fail(
                         409,
@@ -234,6 +274,8 @@ internal sealed partial class PackingService
 
             var now = UtcNow();
             var via = string.IsNullOrWhiteSpace(request.ViaCartonNo) ? null : $"通过箱标签 {Truncate(request.ViaCartonNo, 30)} 签收";
+            // 接收方开了库存：这些箱里的货加到它的库存里（按订单入库的箱除外）。要在改箱之前读好，事务最后一步才写。
+            var plan = await PlanReceiveStockAsync(toReceive, destinationCode, op, now);
             foreach (var carton in toReceive)
             {
                 await ReceiveCartonCoreAsync(carton, destinationCode, null, op, now, via);
@@ -242,8 +284,13 @@ internal sealed partial class PackingService
             received = toReceive;
             await FinishPalletIfAllReceivedAsync(palletGuid, destinationCode, location.Code, op, now, toReceive.Count, via);
             var refreshed = await _db.Queryable<PackPallet>().Where(item => item.PalletGUID == palletGuid).FirstAsync();
-            return PackingResult<PackingPalletDetailDto>.Ok(await BuildPalletDetailAsync(refreshed ?? pallet));
+            // 只签收了一部分时托盘还归发出方，看的人是收货方。
+            var palletDetail = ForViewer(op, await BuildPalletDetailAsync(refreshed ?? pallet));
+            await ApplyStockAsync(plan, op);
+            stock = plan;
+            return PackingResult<PackingPalletDetailDto>.Ok(palletDetail);
         });
+        await RefreshStockAsync(result, stock);
         await ReceiveOrdersIntoStockAsync(result, received.Select(carton => carton.OrderGUID), op);
         return result;
     }
@@ -471,7 +518,7 @@ internal sealed partial class PackingService
             return PackingResult<PackingReceiveLookupDto>.Ok(new PackingReceiveLookupDto
             {
                 Kind = "pallet",
-                Pallet = await BuildPalletDetailAsync(pallet),
+                Pallet = ForViewer(op, await BuildPalletDetailAsync(pallet)),
                 ScannedCartonGuid = scanned?.CartonGUID,
                 ScannedCartonNo = scanned?.CartonNo,
                 ViaCartonLabel = scanned != null,
@@ -492,7 +539,7 @@ internal sealed partial class PackingService
         return PackingResult<PackingReceiveLookupDto>.Ok(new PackingReceiveLookupDto
         {
             Kind = "carton",
-            Carton = await BuildCartonDetailAsync(scanned, null),
+            Carton = ForViewer(op, await BuildCartonDetailAsync(scanned, null)),
             ScannedCartonGuid = scanned.CartonGUID,
             ScannedCartonNo = scanned.CartonNo,
             InTransitCartonCount = scanned.Status == PackCartonStatuses.InTransit ? 1 : 0,

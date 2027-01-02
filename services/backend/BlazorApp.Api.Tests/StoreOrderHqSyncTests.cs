@@ -996,6 +996,62 @@ public sealed class StoreOrderHqSyncTests : IDisposable
             .Where(item => item.OrderGUID == orderGuid)
             .ExecuteCommandAsync();
 
+    // 订单来源（总部配货，分店库存第 4 批）只有本地有，HQ 那边没有这一列：两条覆盖主单的路径都不能把它盖成空。
+
+    [Fact]
+    public async Task StoreOrderHqSyncService_覆盖主单时保留总部配货的来源标记()
+    {
+        var localTime = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        var hqTime = new DateTime(2026, 5, 2, 0, 0, 0, DateTimeKind.Utc);
+        await SeedLocalOrderAsync("order-allocated", "S001", localTime, isDeleted: false);
+        await SeedHqOrderAsync("order-allocated", "S001", hqTime);
+        await MarkHqAllocationAsync("order-allocated");
+
+        var result = await CreateHqSyncService().SyncAsync(
+            StoreOrderHqSyncMode.Incremental,
+            new StoreOrderHqSyncRequestDto
+            {
+                StoreCodes = new List<string> { "S001" },
+                StartDate = hqTime.AddDays(-1),
+                EndDate = hqTime.AddDays(1),
+                ConflictStrategy = StoreOrderHqSyncConflictStrategy.HqWins,
+            },
+            "job-allocated"
+        );
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(1, result.OrdersUpdated);
+        var synced = await _localDb.Queryable<WareHouseOrder>().FirstAsync(item => item.OrderGUID == "order-allocated");
+        Assert.Equal("HQ-order-allocated", synced.OrderNo);
+        Assert.Equal(WareHouseOrderSources.HqAllocation, synced.SourceType);
+    }
+
+    [Fact]
+    public async Task SyncMissingOrdersFromHqAsync_恢复软删订单时_保留总部配货的来源标记()
+    {
+        var oldTime = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        var hqTime = new DateTime(2026, 5, 2, 0, 0, 0, DateTimeKind.Utc);
+        await SeedLocalOrderAsync("order-allocated", "S001", oldTime, isDeleted: true);
+        await SeedHqOrderAsync("order-allocated", "S001", hqTime);
+        await MarkHqAllocationAsync("order-allocated");
+
+        var result = await CreateService().SyncMissingOrdersFromHqAsync(
+            new SyncMissingOrdersRequestDto { StoreCodes = new List<string> { "S001" } }
+        );
+
+        Assert.True(result.Success, result.Message);
+        var restored = await _localDb.Queryable<WareHouseOrder>().FirstAsync(item => item.OrderGUID == "order-allocated");
+        Assert.False(restored.IsDeleted);
+        Assert.Equal("HQ-order-allocated", restored.OrderNo);
+        Assert.Equal(WareHouseOrderSources.HqAllocation, restored.SourceType);
+    }
+
+    private Task MarkHqAllocationAsync(string orderGuid) =>
+        _localDb.Updateable<WareHouseOrder>()
+            .SetColumns(item => item.SourceType == WareHouseOrderSources.HqAllocation)
+            .Where(item => item.OrderGUID == orderGuid)
+            .ExecuteCommandAsync();
+
     [Fact]
     public async Task GetUsedBranchesAsync_同时返回本地分店和外购客户()
     {

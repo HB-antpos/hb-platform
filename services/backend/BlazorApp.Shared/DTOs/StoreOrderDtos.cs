@@ -1148,6 +1148,12 @@ namespace BlazorApp.Shared.DTOs
     public string? Remarks { get; set; }
 
     /// <summary>
+    /// 订单来源：空 = 分店自己下的单，1 = 总部配货（「仓库配货」页生成）。
+    /// 空值不输出，分店自己下的单返回的内容和加这个字段之前一样。
+    /// </summary>
+    public int? SourceType { get; set; }
+
+    /// <summary>
     /// 创建时间
     /// </summary>
     public DateTime CreatedAt { get; set; }
