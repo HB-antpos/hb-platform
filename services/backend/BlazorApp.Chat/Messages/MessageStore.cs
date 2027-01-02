@@ -82,6 +82,7 @@ internal static class MessageStore
 
     /// <summary>同上。操作的人只有编号和名字：排班是在主后台改的，改的人不一定能用群聊。</summary>
     /// <param name="weekStart">排班提示说的是哪一周（周一）。其他事件不带这一项。</param>
+    /// <param name="card">排班卡片上要显示的内容。旧版 App 不认识这一项，照旧显示成一行灰字。其他事件不带。</param>
     public static async Task<MessageDto> AppendSystemAsync(
         NpgsqlConnection connection,
         Guid conversationId,
@@ -92,7 +93,8 @@ internal static class MessageStore
         CancellationToken cancellationToken,
         string? name = null,
         long? targetSeq = null,
-        DateOnly? weekStart = null)
+        DateOnly? weekStart = null,
+        object? card = null)
     {
         // 每种事件自己多带的那一项，没有就不写，原有事件的内容形状不变。
         var content = JsonSerializer.SerializeToNode(new { @event = eventName, actor, targets, name }, Json)!.AsObject();
@@ -104,6 +106,11 @@ internal static class MessageStore
         if (weekStart is { } week)
         {
             content["weekStart"] = week.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (card != null)
+        {
+            content["card"] = JsonSerializer.SerializeToNode(card, Json);
         }
 
         var payload = content.ToJsonString();

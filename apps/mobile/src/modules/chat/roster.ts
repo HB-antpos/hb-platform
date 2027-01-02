@@ -272,10 +272,28 @@ export function sheetWeeksOf(view: RosterView, changes: readonly RosterChange[],
   });
 }
 
-/** 点开时先看哪一周哪一天：有没看过的变化就看变化（先本周），否则看今天。 */
-export function initialSelectionOf(view: RosterView, changes: readonly RosterChange[]): { weekStart: string; date: string } | null {
+/** 从卡片点进排班弹层时，指定先看哪一周（和哪一天）。 */
+export interface RosterTarget {
+  weekStart: string;
+  date?: string;
+}
+
+/**
+ * 点开时先看哪一周哪一天：有没看过的变化就看变化（先本周），否则看今天。
+ * target：从卡片点进来的。没指定哪天时，有今天看今天，否则看那一周第一个有变化的天，再不然是周一。
+ */
+export function initialSelectionOf(
+  view: RosterView,
+  changes: readonly RosterChange[],
+  target?: RosterTarget,
+): { weekStart: string; date: string } | null {
   if (!view.today) return null;
   const thisWeekStart = weekStartOf(view.today);
+  if (target && (target.weekStart === thisWeekStart || target.weekStart === addDays(thisWeekStart, 7))) {
+    const { weekStart } = target;
+    const changed = changes.find((item) => item.weekStart === weekStart)?.days[0];
+    return { weekStart, date: target.date ?? (weekStart === thisWeekStart ? view.today : changed ?? weekStart) };
+  }
   const change = changes.find((item) => item.weekStart === thisWeekStart) ?? changes[0];
   if (!change) return { weekStart: thisWeekStart, date: view.today };
   const firstDay = change.days[0] ?? (change.weekStart === thisWeekStart ? view.today : change.weekStart);

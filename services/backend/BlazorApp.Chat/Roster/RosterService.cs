@@ -53,13 +53,28 @@ public sealed record RosterView(string? Today, IReadOnlyList<RosterWeek> Weeks);
 public sealed record RosterWeek(
     string WeekStart, bool Published, int Version, DateTimeOffset ChangedAt, PersonDto? ChangedBy, IReadOnlyList<RosterShift> Shifts);
 
+/// <summary>发布、更新排班时群里那张卡片上的内容，存在那条系统消息的 card 里。旧版 App 不认识它，照旧显示一行灰字。</summary>
+/// <param name="Published">这一周现在是不是发布着；班全删了就不是。</param>
+/// <param name="Counts">周一到周日，每天几个人上班。</param>
+/// <param name="Changes">和出这张卡片之前比，谁的哪天变了，按日期、姓名排。「发布」的卡片不列：整周都是新的。</param>
+/// <param name="ChangeCount">一共变了几处，可能比 <paramref name="Changes"/> 多。</param>
+internal sealed record RosterCard(bool Published, IReadOnlyList<int> Counts, IReadOnlyList<RosterCardChange> Changes, int ChangeCount)
+{
+    /// <summary>卡片上只显示前几处，后面的写「还有 N 处」；留这么多是为了 App 能先挑出看的人自己的。</summary>
+    public const int MaxChanges = 100;
+}
+
+/// <summary>一个人某一天的班，改之前、改之后各是什么（「09:00–17:30」）。没有班是空。</summary>
+internal sealed record RosterCardChange(PersonDto Person, string Date, IReadOnlyList<string> Before, IReadOnlyList<string> After);
+
 /// <summary>
 /// 门店群顶上的排班。不是消息：一家店一周一行，主后台发来整周内容，原地盖掉，所以不会越来越多，也不会留下过期的。
+/// 有人发布、改了排班，另外在群里出一张卡片（一条系统消息），写清发布了哪一周、改了谁的哪天。
 /// </summary>
 internal sealed class RosterService(
     NpgsqlDataSource dataSource, RealtimePublisher realtime, PushQueue push, TimeProvider timeProvider)
 {
-    /// <summary>同一周在群里的提示，这段时间内最多一行。店长连着改很多格时不刷屏。</summary>
+    /// <summary>同一周在群里的卡片，这段时间内最多一张。店长连着改很多格时不刷屏：后面的改动就地并进同一张。</summary>
     public static readonly TimeSpan NoticeInterval = TimeSpan.FromMinutes(30);
 
     /// <summary>
@@ -77,7 +92,7 @@ internal sealed class RosterService(
 
     /// <summary>
     /// 收下主后台发来的一周排班。内容和上次一样就只记一下「刚对过账」。
-    /// 有人改的（带 <see cref="RosterPinRequest.Actor"/>）才在群里出提示、才推送；定时对账发现的变化只更新内容。
+    /// 有人改的（带 <see cref="RosterPinRequest.Actor"/>）才在群里出卡片、才推送；定时对账发现的变化只更新内容。
     /// </summary>
     public async Task ApplyAsync(RosterPinRequest request, CancellationToken cancellationToken)
     {
@@ -104,7 +119,7 @@ internal sealed class RosterService(
         Guid? group = groups.Count > 0 ? groups[0] : null;
         var old = await connection.QuerySingleAsync(
             """
-            SELECT published, shifts::text, content_hash, notified_at, announced_at
+            SELECT published, shifts::text, content_hash, notified_at, announced_at, notice_seq, notice_base::text
             FROM store_roster WHERE store_code = $1 AND week_start = $2 FOR UPDATE
             """,
             [storeCode, weekStart],
@@ -115,6 +130,8 @@ internal sealed class RosterService(
                 Hash = reader.GetString(2),
                 NotifiedAt = reader.GetNullable<DateTimeOffset>(3),
                 AnnouncedAt = reader.GetNullable<DateTimeOffset>(4),
+                NoticeSeq = reader.GetNullable<long>(5),
+                NoticeBase = reader.GetNullableString(6),
             },
             cancellationToken);
         if (old?.Hash == hash)
@@ -134,14 +151,29 @@ internal sealed class RosterService(
         var notify = group != null && actor != null && (changes.Count > 0 || wasPublished != published);
         var firstPublish = published && !wasPublished;
 
+        // line：新出的一张卡片。edited：30 分钟内接着改，就地改了内容的那一张。
         MessageDto? line = null;
+        MessageDto? edited = null;
         var notifiedAt = old?.NotifiedAt;
-        if (notify && (notifiedAt == null || notifiedAt <= now - NoticeInterval))
+        var noticeSeq = old?.NoticeSeq;
+        var noticeBase = old?.NoticeBase;
+        if (notify && (notifiedAt == null || notifiedAt <= now - NoticeInterval || noticeSeq == null || noticeBase == null))
         {
+            // 「发布」的卡片不列改动；之后的修改才列。改之前的样子记下来，这张卡片后面的合并都和它比。
+            var before = old?.Shifts ?? [];
             line = await MessageStore.AppendSystemAsync(
                 connection, group!.Value, firstPublish ? "roster_published" : "roster_updated",
-                new PersonDto(actor!.UserGuid, actor.DisplayName.Trim()), [], now, cancellationToken, weekStart: weekStart);
+                new PersonDto(actor!.UserGuid, actor.DisplayName.Trim()), [], now, cancellationToken, weekStart: weekStart,
+                card: BuildCard(!firstPublish, before, shifts, weekStart, published));
             notifiedAt = now;
+            noticeSeq = line.Seq;
+            noticeBase = JsonSerializer.Serialize(before, MessageStore.Json);
+        }
+        else if (notify)
+        {
+            edited = await MergeCardAsync(
+                connection, group!.Value, noticeSeq!.Value,
+                JsonSerializer.Deserialize<List<RosterShift>>(noticeBase!, MessageStore.Json)!, shifts, weekStart, published, cancellationToken);
         }
 
         // 某一周第一次发布，推给全群一次；之后的修改只推给班被改到的人。
@@ -150,22 +182,29 @@ internal sealed class RosterService(
             """
             INSERT INTO store_roster (
                 store_code, week_start, published, shifts, content_hash, version, utc_offset_minutes,
-                changed_at, changed_by, changed_by_name, notified_at, announced_at, synced_at)
-            VALUES ($1, $2, $3, $4::jsonb, $5, 1, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz, $7)
+                changed_at, changed_by, changed_by_name, notified_at, announced_at, synced_at, notice_seq, notice_base)
+            VALUES ($1, $2, $3, $4::jsonb, $5, 1, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz, $7, $12::bigint, $13::jsonb)
             ON CONFLICT (store_code, week_start) DO UPDATE SET
                 published = excluded.published, shifts = excluded.shifts, content_hash = excluded.content_hash,
                 version = store_roster.version + 1, utc_offset_minutes = excluded.utc_offset_minutes,
                 changed_at = excluded.changed_at, changed_by = excluded.changed_by, changed_by_name = excluded.changed_by_name,
-                notified_at = excluded.notified_at, announced_at = excluded.announced_at, synced_at = excluded.synced_at
+                notified_at = excluded.notified_at, announced_at = excluded.announced_at, synced_at = excluded.synced_at,
+                notice_seq = excluded.notice_seq, notice_base = excluded.notice_base
             """,
             [
                 storeCode, weekStart, published, content, hash, request.UtcOffsetMinutes!.Value, now,
-                actor?.UserGuid, actor?.DisplayName.Trim(), notifiedAt, announce ? now : old?.AnnouncedAt,
+                actor?.UserGuid, actor?.DisplayName.Trim(), notifiedAt, announce ? now : old?.AnnouncedAt, noticeSeq, noticeBase,
             ],
             cancellationToken);
         var recipients = group is { } id
             ? await ConversationAccess.GetActiveMembersAsync(connection, id, cancellationToken)
             : [];
+        // 出卡片以后才进群的人看不到它，不能因为它改了就推给他们。
+        var lateJoiners = edited == null
+            ? []
+            : await connection.QueryAsync(
+                "SELECT user_guid FROM conversation_member WHERE conversation_id = $1 AND left_at IS NULL AND visible_after_seq >= $2",
+                [edited.ConversationId, edited.Seq], reader => reader.GetString(0), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         if (group is not { } conversationId)
@@ -176,6 +215,12 @@ internal sealed class RosterService(
         if (line != null)
         {
             realtime.Publish(recipients, ChatEvents.Message, line);
+        }
+
+        if (edited != null)
+        {
+            // 同一个序号的整条消息再推一次，App 按序号换掉原来那条（和打卡卡片一样）；断线的重连后会重新取。
+            realtime.Publish(recipients.Except(lateJoiners).ToList(), ChatEvents.Message, edited);
         }
 
         realtime.Publish(recipients, ChatEvents.RosterChanged, new ConversationEvent(conversationId));
@@ -256,6 +301,73 @@ internal sealed class RosterService(
             "DELETE FROM store_roster WHERE week_start < $1",
             [DateOnly.FromDateTime((timeProvider.GetUtcNow() - Retention).UtcDateTime)],
             cancellationToken);
+    }
+
+    /// <summary>
+    /// 30 分钟内接着改：不出新卡片，把上一张的内容换成「出卡片之前」和「现在」比出来的结果。
+    /// 序号和时间都不动，所以卡片还在原来的位置，也不多算一条未读。内容没变、那条消息已经不在了，都返回 null。
+    /// </summary>
+    private static async Task<MessageDto?> MergeCardAsync(
+        NpgsqlConnection connection,
+        Guid conversationId,
+        long seq,
+        IReadOnlyList<RosterShift> before,
+        IReadOnlyList<RosterShift> after,
+        DateOnly weekStart,
+        bool published,
+        CancellationToken cancellationToken)
+    {
+        var events = await connection.QueryAsync(
+            "SELECT payload ->> 'event' FROM message WHERE conversation_id = $1 AND seq = $2 AND kind = 'system'",
+            [conversationId, seq], reader => reader.GetNullableString(0), cancellationToken);
+        if (events.Count == 0)
+        {
+            return null;
+        }
+
+        // 卡片当初是「发布」还是「更新」不改：刚发布完接着调两格，它仍然是那张「已发布」，只是每天几人跟着变。
+        var card = BuildCard(events[0] != "roster_published", before, after, weekStart, published);
+        var updated = await connection.ExecuteAsync(
+            """
+            UPDATE message SET payload = jsonb_set(payload, '{card}', $3::jsonb)
+            WHERE conversation_id = $1 AND seq = $2 AND payload -> 'card' IS DISTINCT FROM $3::jsonb
+            """,
+            [conversationId, seq, JsonSerializer.Serialize(card, MessageStore.Json)],
+            cancellationToken);
+        return updated == 0 ? null : await MessageStore.GetAsync(connection, string.Empty, conversationId, seq, cancellationToken);
+    }
+
+    /// <summary>卡片上的内容。<paramref name="listChanges"/> 为否时不列改动（「发布」的卡片）。</summary>
+    internal static RosterCard BuildCard(
+        bool listChanges, IReadOnlyList<RosterShift> before, IReadOnlyList<RosterShift> after, DateOnly weekStart, bool published)
+    {
+        var counts = Enumerable.Range(0, 7)
+            .Select(day => weekStart.AddDays(day).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+            .Select(date => after.Where(shift => shift.Date == date).Select(shift => shift.UserGuid).Distinct(StringComparer.OrdinalIgnoreCase).Count())
+            .ToList();
+        if (!listChanges)
+        {
+            return new RosterCard(published, counts, [], 0);
+        }
+
+        // 名字用现在的；班被删光的人现在的内容里没有他，用之前的。
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var shift in before.Concat(after))
+        {
+            names[shift.UserGuid] = shift.DisplayName;
+        }
+
+        var changes = Diff(before, after)
+            .SelectMany(person => person.Value.Select(day => new RosterCardChange(
+                new PersonDto(person.Key, names[person.Key]),
+                day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                day.Before,
+                day.After)))
+            .OrderBy(change => change.Date, StringComparer.Ordinal)
+            .ThenBy(change => change.Person.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(change => change.Person.UserGuid, StringComparer.Ordinal)
+            .ToList();
+        return new RosterCard(published, counts, changes.Take(RosterCard.MaxChanges).ToList(), changes.Count);
     }
 
     /// <summary>一个人某一天改之前、改之后的班（「09:00–17:30」）。</summary>
