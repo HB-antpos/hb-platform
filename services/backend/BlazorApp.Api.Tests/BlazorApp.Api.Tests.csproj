@@ -71,6 +71,7 @@
     <Compile Include="StoreReorderRulesTests.cs" />
     <Compile Include="StoreReorderCalculationTests.cs" />
     <Compile Include="StoreReorderOrderSubmittedTests.cs" />
+    <Compile Include="StoreReorderAllocationSubmittedTests.cs" />
     <Compile Include="StoreReorderOpportunityTests.cs" />
     <Compile Include="ProductOrderInnerTests.cs" />
     <Compile Include="StoreReorderAccessTests.cs" />
@@ -78,6 +79,7 @@
     <Compile Include="StoreReorderAppMenuTests.cs" />
     <Compile Include="StoreReorderWorkerTests.cs" />
     <Compile Include="StoreReorderSqlServerTests.cs" />
+    <Compile Include="StoreReorderAllocationSubmittedSqlServerTests.cs" />
     <Compile Include="PackBlankCartonTests.cs" />
     <Compile Include="PackingTransferStockTests.cs" />
     <Compile Include="PackingSetChildrenTests.cs" />
