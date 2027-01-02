@@ -25,6 +25,15 @@ internal sealed class ProductOrderInnerService(SqlSugarContext context, TimeProv
 {
     private const int RowsPerWrite = 500;
 
+    /// <summary>
+    /// 建档清单的行数下限：一张进货单上没删除的行不少于这么多、而且每一行数量都是 1，就当它是为了建档录的清单，整张单不参与统计。
+    /// 「建档清单不参与统计」是方案定的（3.9、第 10 节 2027-01-02 第 5 条）；行数下限方案没写，是实现时加的：
+    /// 不到这么多行的全 1 小单照常算，里面既有建档时随手录的，也有真的只买了一两件的（比如一行一件的设备），单据上分不开。
+    /// 排除一张单只会把这些商品的最小订货量往上抬、建议量多凑整箱；留着最多是少数商品继续按 1 算。拿不准时宁可少订。
+    /// 改成 1 就是「每一行都是 1 的单都不算，不看行数」。
+    /// </summary>
+    internal const int CatalogListMinLines = 10;
+
     private readonly ISqlSugarClient _db = context.Db;
 
     public async Task<IReadOnlyDictionary<string, int>> GetEffectiveAsync(
@@ -210,7 +219,8 @@ internal sealed class ProductOrderInnerService(SqlSugarContext context, TimeProv
 
     /// <summary>
     /// 每个商品每个数量订过几次。
-    /// 澳洲进货单：没删除的都算，不看流程状态（2026-07 起进货单一直停在草稿）；供应商填成公司自己的旧进货单不算。
+    /// 澳洲进货单：没删除的都算，不看流程状态（2026-07 起进货单一直停在草稿）；供应商填成公司自己的旧进货单不算；
+    /// 建档清单（每行数量都是 1 的大单，见 <see cref="CatalogListMinLines"/>）整张不算。
     /// 仓库订单：草稿不算；只看分店订的数量，不看仓库实发的数量（仓库主动配的货那一行订货数量是 0，自然不算）。
     /// 两边都只算大于 0 的整数。
     /// </summary>
@@ -226,7 +236,7 @@ internal sealed class ProductOrderInnerService(SqlSugarContext context, TimeProv
         {
             foreach (var codes in Chunks(productCodes))
             {
-                var invoiceRows = await _db.Queryable<StoreLocalSupplierInvoiceDetails>()
+                var invoiceLines = _db.Queryable<StoreLocalSupplierInvoiceDetails>()
                     .InnerJoin<StoreLocalSupplierInvoice>((line, invoice) => line.InvoiceGUID == invoice.InvoiceGUID)
                     .Where((line, invoice) =>
                         !line.IsDeleted
@@ -234,7 +244,15 @@ internal sealed class ProductOrderInnerService(SqlSugarContext context, TimeProv
                         && line.ProductCode != null
                         && line.Quantity > 0
                         && (invoice.SupplierCode == null || invoice.SupplierCode != warehouseCode))
-                    .WhereIF(codes != null, (line, invoice) => codes!.Contains(line.ProductCode!))
+                    .WhereIF(codes != null, (line, invoice) => codes!.Contains(line.ProductCode!));
+                // 建档清单上的行不算：那是为了建档录的，每行数量都填 1，不是哪家店真的一次只订 1 个。
+                // 不排除的话，清单上的商品只要另外订得不多，最小订货量就被这一行拉成 1，建议量不再按整箱凑。
+                foreach (var chunk in (await LoadCatalogListsAsync(codes)).Chunk(StoreInventoryReader.CodesPerQuery))
+                {
+                    var catalogLists = chunk.ToList();
+                    invoiceLines = invoiceLines.Where((line, invoice) => !catalogLists.Contains(line.InvoiceGUID!));
+                }
+                var invoiceRows = await invoiceLines
                     .GroupBy((line, invoice) => new { line.ProductCode, line.Quantity })
                     .Select((line, invoice) => new InnerCountRow
                     {
@@ -286,6 +304,44 @@ internal sealed class ProductOrderInnerService(SqlSugarContext context, TimeProv
                 result.Add((row.ProductCode.Trim(), new InnerQuantityCount((int)quantity, row.Count, source)));
             }
         }
+    }
+
+    /// <summary>
+    /// 哪些进货单是建档清单：单上没删除的行不少于 <see cref="CatalogListMinLines"/> 行，而且每一行的数量都是 1。
+    /// 看的是整张单：这次没查的商品、没匹配到商品的行都算在里面；有一行不是 1（含 0 和没填）就不是建档清单。
+    /// 只查几个商品时（总部点开看来源、第一次手工改），先找出这些商品按 1 个出现过的单，再只判断这些单：
+    /// 不为一个弹窗把全部进货单过一遍。
+    /// 这里不看表头：已经删除的单、供应商填成公司自己的单混在结果里也无妨，它们的行本来就不参与统计。
+    /// </summary>
+    private async Task<List<string>> LoadCatalogListsAsync(List<string>? codes)
+    {
+        IEnumerable<List<string>?> groups = [null];
+        if (codes != null)
+        {
+            var candidates = await _db.Queryable<StoreLocalSupplierInvoiceDetails>()
+                .Where(line => !line.IsDeleted && line.Quantity == 1 && codes.Contains(line.ProductCode!))
+                .Select(line => line.InvoiceGUID)
+                .Distinct()
+                .ToListAsync();
+            groups = candidates.OfType<string>().Chunk(StoreInventoryReader.CodesPerQuery).Select(chunk => (List<string>?)chunk.ToList());
+        }
+        var minLines = CatalogListMinLines;
+        var result = new List<string>();
+        foreach (var invoiceGuids in groups)
+        {
+            result.AddRange((await _db.Queryable<StoreLocalSupplierInvoiceDetails>()
+                    .Where(line => !line.IsDeleted)
+                    .WhereIF(invoiceGuids != null, line => invoiceGuids!.Contains(line.InvoiceGUID!))
+                    .GroupBy(line => line.InvoiceGUID)
+                    // 数量是 1 的行数 = 全部行数：每一行都是 1。数量没填的行不等于 1，也算「不是 1」。
+                    .Having(line =>
+                        SqlFunc.AggregateCount(line.DetailGUID) >= minLines
+                        && SqlFunc.AggregateSum(SqlFunc.IIF(line.Quantity == 1, 1, 0)) == SqlFunc.AggregateCount(line.DetailGUID))
+                    .Select(line => line.InvoiceGUID)
+                    .ToListAsync())
+                .OfType<string>());
+        }
+        return result;
     }
 
     private static IEnumerable<List<string>?> Chunks(IReadOnlyCollection<string>? codes) =>

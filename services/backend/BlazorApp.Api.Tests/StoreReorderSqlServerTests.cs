@@ -281,6 +281,42 @@ public sealed class StoreReorderSqlServerTests : IDisposable
     }
 
     [StoreInventorySqlServerFact]
+    public async Task 建档清单_真库上也整张不算_夜里算的和点开看来源的一样()
+    {
+        // 建档清单：10 行，每行 1 个；头一行的商品编码大小写和商品档案不一样，照样认得出是同一个商品。
+        var listed = Enumerable.Range(1, 10).Select(index => $"C{index}").ToList();
+        // 同样 10 行，但有一行订了 2 个：不是建档清单。
+        var mixed = Enumerable.Range(1, 10).Select(index => $"M{index}").ToList();
+        foreach (var code in listed.Concat(mixed))
+        {
+            Data.AddProduct(code, supplierCode: Supplier);
+        }
+        var old = new DateTime(2026, 6, 1);
+        Data.AddInvoice(old, listed.Select((code, index) => ((string?)(index == 0 ? "c1" : code), 1m)));
+        Data.AddInvoice(old, mixed.Select((code, index) => ((string?)code, index == 9 ? 2m : 1m)));
+        Data.AddInvoice(old, [("C1", 12m)]);
+        Data.AddInvoice(old, [("M1", 12m)]);
+
+        // 有订货记录的是 C1 和 M1–M10；清单上的 C2–C10 没有。
+        Assert.Equal(new ProductOrderInnerRecalculation(11, 11, 0), await _db.Inners.RecalculateAsync(CancellationToken.None));
+        var codes = new[] { "C1", "C2", "M1", "M10" };
+        var effective = await _db.Inners.GetEffectiveAsync(codes);
+        Assert.Equal([12, 1, 1, 2], codes.Select(code => effective[code]));
+        Assert.Null(await _db.Inners.FindAsync("C2"));
+
+        // 点开看来源走的是只查一个商品的那条路：先找这个商品按 1 个出现过的单，再判断是不是建档清单。商品编码不分大小写。
+        Assert.Equal(
+            [new InnerQuantityCount(12, 1, ProductOrderInnerSources.SupplierInvoice)],
+            await _db.Inners.LoadHistoryAsync("c1", CancellationToken.None));
+        Assert.Equal(
+            [
+                new InnerQuantityCount(1, 1, ProductOrderInnerSources.SupplierInvoice),
+                new InnerQuantityCount(12, 1, ProductOrderInnerSources.SupplierInvoice),
+            ],
+            await _db.Inners.LoadHistoryAsync("M1", CancellationToken.None));
+    }
+
+    [StoreInventorySqlServerFact]
     public async Task 定时任务_真库上跑一轮_先算最小订货量再逐店重算_同一天不重复_全量刷新在跑时让开()
     {
         await SeedStoreAsync();
