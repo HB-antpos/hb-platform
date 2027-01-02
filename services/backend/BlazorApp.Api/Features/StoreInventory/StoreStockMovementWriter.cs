@@ -50,18 +50,14 @@ internal static class StoreStockMovementWriter
                 ReversesMovementGuid = movement.MovementGuid,
             })
             .ToList());
-        foreach (var store in movements.GroupBy(movement => movement.StoreCode, StringComparer.OrdinalIgnoreCase))
+        foreach (var chunk in movements.Chunk(StoreInventoryReader.CodesPerQuery))
         {
-            var storeCode = store.Key;
-            foreach (var chunk in store.Chunk(StoreInventoryReader.CodesPerQuery))
-            {
-                var guids = chunk.Select(movement => movement.MovementGuid).ToList();
-                await db.Updateable<StoreStockMovement>()
-                    .SetColumns(movement => movement.IsReversed == true)
-                    .SetColumns(movement => movement.ReversedAtUtc == utcNow)
-                    .Where(movement => movement.StoreCode == storeCode && guids.Contains(movement.MovementGuid))
-                    .ExecuteCommandAsync();
-            }
+            await db.Updateable(chunk
+                    .Select(movement => new StoreStockMovement { MovementGuid = movement.MovementGuid, IsReversed = true, ReversedAtUtc = utcNow })
+                    .ToList())
+                .With(StoreInventoryTransaction.SeekOnly)
+                .UpdateColumns(movement => new { movement.IsReversed, movement.ReversedAtUtc })
+                .ExecuteCommandAsync();
         }
     }
 }

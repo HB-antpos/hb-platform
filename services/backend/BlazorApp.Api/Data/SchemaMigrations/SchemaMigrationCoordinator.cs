@@ -192,6 +192,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string WpfUpdateRuleMigrationId = "20270101.001-wpf-update-rule";
     // 分店库存第 1 批：新建四张空表和三个权限码，没有分店设置行就没有一家店启用，要先于主 API 上线。
     internal const string StoreInventoryMigrationId = "20270101.002-store-inventory";
+    // 分店库存第 2 批（盘点、自用损耗、其它出入库）：新建五张空表、给库存设置表加两个可空列、两个权限码，要先于主 API 上线。
+    internal const string StoreStocktakeMigrationId = "20270102.001-store-stocktake";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -808,6 +810,11 @@ internal sealed class SchemaMigrationCoordinator
             StoreInventoryMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyStoreInventoryAsync(cancellationToken)
+        ),
+        new(
+            StoreStocktakeMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyStoreStocktakeAsync(cancellationToken)
         ),
     ];
 

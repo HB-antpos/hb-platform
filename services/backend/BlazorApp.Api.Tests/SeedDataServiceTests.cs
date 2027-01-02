@@ -425,6 +425,9 @@ namespace BlazorApp.Api.Tests
                 // 分店的订货账号也管入库（2027-01-01 定）。
                 Permissions.Inventory.View,
                 Permissions.Inventory.Receive,
+                // 盘点、自用损耗和其它出入库同样默认给订货账号（方案第 5 节）。
+                Permissions.Inventory.Count,
+                Permissions.Inventory.Adjust,
             };
 
             foreach (var roleName in new[] { "Order", "订货员" })

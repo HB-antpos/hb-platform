@@ -1125,7 +1125,10 @@ public sealed class DailyCloseRecordsPermissionTests
             manager.Append(Code).Append(Permissions.StoreTraffic.View)
                 .Append(Permissions.EmployeeProfiles.ReviewAvatarManagedStore)
                 .Append(Permissions.Inventory.View)
-                .Append(Permissions.Inventory.Receive).Order(StringComparer.Ordinal),
+                .Append(Permissions.Inventory.Receive)
+                // 第 2 批：盘点、自用损耗和其它出入库。
+                .Append(Permissions.Inventory.Count)
+                .Append(Permissions.Inventory.Adjust).Order(StringComparer.Ordinal),
             storeManagerCn.Order(StringComparer.Ordinal));
     }
 

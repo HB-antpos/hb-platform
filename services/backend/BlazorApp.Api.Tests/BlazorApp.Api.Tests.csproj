@@ -59,6 +59,13 @@
     <Compile Include="StoreInventorySettingsTests.cs" />
     <Compile Include="StoreInventorySqlServerTests.cs" />
     <Compile Include="StoreInventoryWorkerTests.cs" />
+    <Compile Include="StoreStocktakeCalculatorTests.cs" />
+    <Compile Include="StoreStocktakeScenario.cs" />
+    <Compile Include="StoreStocktakeTests.cs" />
+    <Compile Include="StoreStocktakeAfterwardsTests.cs" />
+    <Compile Include="StoreStockAdjustmentTests.cs" />
+    <Compile Include="StockForecastCheckTests.cs" />
+    <Compile Include="StoreStocktakeSqlServerTests.cs" />
     <Compile Include="PackBlankCartonTests.cs" />
     <Compile Include="PackingAccessServiceTests.cs" />
     <Compile Include="TemporaryAccessServiceTests.cs" />

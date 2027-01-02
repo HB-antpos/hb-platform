@@ -505,6 +505,12 @@ namespace BlazorApp.Shared.Constants
 
             /// <summary>看全部分店的库存，按分店启用或关闭库存、改设置；经 PermissionAliases 自动具备 <see cref="View"/>，不含入库。</summary>
             public const string Manage = "Inventory.Manage";
+
+            /// <summary>盘点：建区域、扫码录数量、提交和作废盘点单；要同时有 <see cref="View"/>。默认给店长和订货账号，店员在班可用。</summary>
+            public const string Count = "Inventory.Count";
+
+            /// <summary>自用、损耗、其它入库和其它出库的登记与撤销；要同时有 <see cref="View"/>。默认给店长和订货账号，店员在班可用。</summary>
+            public const string Adjust = "Inventory.Adjust";
         }
 
         public static class Warehouse

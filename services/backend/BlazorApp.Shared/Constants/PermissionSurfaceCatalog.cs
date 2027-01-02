@@ -257,6 +257,9 @@ namespace BlazorApp.Shared.Constants
             "Inventory.Manage",
             "Inventory.Receive",
             "Inventory.View",
+            // 分店库存第 2 批：盘点、自用损耗和其它出入库，Web 与移动端都有。
+            "Inventory.Adjust",
+            "Inventory.Count",
         };
 
         private static readonly IReadOnlyDictionary<string, PermissionSurface> Registered = BuildRegistry();

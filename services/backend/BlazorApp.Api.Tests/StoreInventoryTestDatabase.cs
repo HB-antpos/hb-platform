@@ -38,7 +38,7 @@ internal sealed class StoreInventoryTestDatabase : IDisposable
 
     /// <param name="sqlServer">
     /// 服务器连接串：在那台 SQL Server 上建两个临时库，用完删掉；排序规则、快照隔离、连接设置都照生产的来，
-    /// 四张库存表用迁移脚本建。不给就用 SQLite 临时文件。
+    /// 库存和盘点的表用迁移脚本建。不给就用 SQLite 临时文件。
     /// </param>
     public StoreInventoryTestDatabase(string? sqlServer = null)
     {
@@ -76,12 +76,19 @@ internal sealed class StoreInventoryTestDatabase : IDisposable
         if (_sqlServer == null)
         {
             Db.CodeFirst.InitTables(
-                typeof(StoreStock), typeof(StoreStockMovement), typeof(StoreStockSetting), typeof(StoreStockSetChildDailySales));
+                typeof(StoreStock), typeof(StoreStockMovement), typeof(StoreStockSetting), typeof(StoreStockSetChildDailySales),
+                typeof(StoreStockArea), typeof(StoreStockCount), typeof(StoreStockCountLine), typeof(StoreStockCountUnclaimed),
+                typeof(StoreStockAdjustment));
+            // 第 2 批给设置表加的两列；那个小实体只映射这两列，拿它建表会把别的列删掉，所以手工加。
+            Db.Ado.ExecuteCommand("ALTER TABLE StoreStockSetting ADD COLUMN CountLargeQuantity decimal(18,2) NULL;");
+            Db.Ado.ExecuteCommand("ALTER TABLE StoreStockSetting ADD COLUMN CountLargeAmount decimal(18,2) NULL;");
         }
         else
         {
             Db.Ado.ExecuteCommand(StoreInventorySchema.ApplySql);
             Db.Ado.ExecuteCommand(StoreInventorySchema.VerifySql);
+            Db.Ado.ExecuteCommand(StoreStocktakeSchema.ApplySql);
+            Db.Ado.ExecuteCommand(StoreStocktakeSchema.VerifySql);
         }
         Posm.CodeFirst.InitTables(typeof(SalesOrder), typeof(SalesOrderDetail), typeof(SalesReturnRecord));
         Context = CreateContext<SqlSugarContext>(Db);
@@ -114,6 +121,8 @@ internal sealed class StoreInventoryTestDatabase : IDisposable
 
     /// <summary>另开一条连接，好比另一个人的请求。</summary>
     public SqlSugarContext NewContext() => CreateContext<SqlSugarContext>(Open(_mainDatabase));
+
+    public POSMSqlSugarContext NewPosmContext() => CreateContext<POSMSqlSugarContext>(Open(_posmDatabase));
 
     /// <summary>定时任务的几张表：总开关、租约、任务日志（看销量全量刷新是不是在跑）。</summary>
     public void AddScheduledTaskTables()

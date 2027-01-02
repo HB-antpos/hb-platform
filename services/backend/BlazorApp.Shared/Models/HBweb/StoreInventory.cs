@@ -168,7 +168,10 @@ public sealed class StoreStockMovement
     [SugarColumn(IsNullable = false)]
     public int Method { get; set; }
 
-    /// <summary>撤销原因，见 <see cref="StoreStockUndoReasons"/>；只有反向记录才有。</summary>
+    /// <summary>
+    /// 反向记录是撤销原因，见 <see cref="StoreStockUndoReasons"/>；自用、损耗、其它出入库是登记的原因，见 <see cref="StoreStockAdjustReasons"/>；
+    /// 其余为空。
+    /// </summary>
     [SugarColumn(IsNullable = true, Length = 50)]
     public string? Reason { get; set; }
 
@@ -189,7 +192,10 @@ public sealed class StoreStockMovement
     [SugarColumn(IsNullable = true, Length = 50)]
     public string? ReversesMovementGuid { get; set; }
 
-    /// <summary>这条已经被撤销。算库存时「反向记录」和「已撤销的」都不看，等于从没发生过。</summary>
+    /// <summary>
+    /// 这条已经被撤销。算库存时「反向记录」和「已撤销的」都不看，等于从没发生过；只有一种例外：
+    /// 盘过之后货又真的走了（货退回去了、调货撤回），要从实盘数里减掉。
+    /// </summary>
     [SugarColumn(IsNullable = false)]
     public bool IsReversed { get; set; }
 

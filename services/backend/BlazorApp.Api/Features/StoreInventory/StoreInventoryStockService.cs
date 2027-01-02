@@ -1,4 +1,5 @@
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.StoreInventory.Stocktake;
 using BlazorApp.Api.Services.React;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -159,6 +160,9 @@ internal sealed class StoreInventoryStockService(
             ? await new StoreInventoryRecalculator(_db)
                 .ExplainAsync(scope.Setting, stockDate, product.ProductCode, timeProvider.GetUtcNow().UtcDateTime)
             : null;
+        var counts = await StockCountInfoReader.LoadAsync(
+            _db, scope.StoreCode,
+            (calculation?.Results ?? []).SelectMany(result => result.Steps).Select(step => step.Count).OfType<StockCountSnapshot>().ToList());
         return StoreInventoryResult<StockDetailDto>.Ok(new StockDetailDto
         {
             StoreCode = scope.StoreCode,
@@ -178,7 +182,10 @@ internal sealed class StoreInventoryStockService(
                             ToDateOnly(step.Through),
                             step.Quantity,
                             step.Balance,
-                            step.ResetToZero))
+                            step.ResetToZero)
+                        {
+                            Count = step.Count == null ? null : counts[step.Count.Count.LineGuid],
+                        })
                         .ToList()))
                 .ToList(),
         });
@@ -486,8 +493,8 @@ internal sealed class StoreInventoryStockService(
             EffectiveDate = first.EffectiveAt.Date == at.Date ? null : DateOnly.FromDateTime(first.EffectiveAt),
             Quantity = movements.Sum(movement => movement.Quantity),
             DocumentType = StoreInventoryCodes.DocumentType(first.MovementType),
-            // 单据后来删了就不给编号，页面只显示当时的单据号，不做成点不开的链接。
-            DocumentGuid = document?.DocumentGuid,
+            // 单据后来删了就不给编号，页面只显示当时的单据号，不做成点不开的链接。盘点单不会删，一直给。
+            DocumentGuid = first.MovementType == StoreStockMovementTypes.CountAdjustment ? first.SourceGuid : document?.DocumentGuid,
             DocumentNo = document?.DocumentNo ?? first.SourceNo,
             SupplierName = supplierName(document),
             Method = StoreInventoryCodes.Method(first.Method),

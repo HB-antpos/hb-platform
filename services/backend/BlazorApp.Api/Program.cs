@@ -1338,6 +1338,43 @@ builder.Services.AddScoped<
 >();
 builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.StoreInventoryRefresher>();
 builder.Services.AddHostedService<BlazorApp.Api.Services.Background.StoreInventoryWorker>();
+// 分店库存第 2 批：盘点、自用损耗和其它出入库、预测校验，以及它们的照片。表由迁移 20270102.001 创建。
+builder.Services.AddHttpClient(
+    BlazorApp.Api.Features.StoreInventory.CosStoreStockPhotoStore.HttpClientName,
+    client => client.Timeout = TimeSpan.FromSeconds(30)
+);
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.IStoreStockPhotoStore,
+    BlazorApp.Api.Features.StoreInventory.CosStoreStockPhotoStore
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.IStoreStockPhotoService,
+    BlazorApp.Api.Features.StoreInventory.StoreStockPhotoService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.Stocktake.IStocktakeAreaService,
+    BlazorApp.Api.Features.StoreInventory.Stocktake.StocktakeAreaService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.Stocktake.IStocktakeCountService,
+    BlazorApp.Api.Features.StoreInventory.Stocktake.StocktakeCountService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.Stocktake.IStocktakeSubmitService,
+    BlazorApp.Api.Features.StoreInventory.Stocktake.StocktakeSubmitService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.Stocktake.IStocktakeQueryService,
+    BlazorApp.Api.Features.StoreInventory.Stocktake.StocktakeQueryService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.Stocktake.IStockForecastCheckService,
+    BlazorApp.Api.Features.StoreInventory.Stocktake.StockForecastCheckService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.Adjustments.IStockAdjustmentService,
+    BlazorApp.Api.Features.StoreInventory.Adjustments.StockAdjustmentService
+>();
 // 通知平台：统一发布入口 + 站内消息收件箱 + SignalR 实时通道（单实例，分组在内存中）。
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<

@@ -240,13 +240,16 @@ internal sealed class StoreInventoryReceiptService(
 
         var status = unmatched > 0 || !allArrived ? InboundStatuses.Partial : InboundStatuses.Received;
         var first = active.MinBy(movement => movement.OccurredAtUtc);
-        // 从哪一刻起算：进货单上填过入库日期的按那天，没填的就是现在；超期补的按单据日期（货其实早到了）。
+        // 从哪一刻起算：进货单上填过以前某天的入库日期的按那天，没填的、填的就是今天的是现在；超期补的按单据日期（货其实早到了）。
         // 进货单后来才匹配好的行，货是和第一次那批一起到的，跟第一次的时间走。
         // 签收自动入库的按签收那一刻：订单隔天才标完成、由每小时的任务补的，这中间卖掉的才减得对。
+        // 因为「数量不对」撤过、改好再入的，照原来那次的时刻。
+        var redone = active.Count == 0 && !actor.IsAutomatic ? await FindRedoneArrivalAsync(document, setting.StoreCode) : null;
         var effectiveAt = document.MovementType == StoreStockMovementTypes.SupplierInvoice && first != null
             ? first.EffectiveAt
             : signedAt
-                ?? (actor.Method == StoreStockReceiveMethods.Overdue || document.InboundDate < localNow ? document.EffectiveDate : localNow);
+                ?? redone?.Earliest
+                ?? (actor.Method == StoreStockReceiveMethods.Overdue || document.InboundDate < localNow.Date ? document.EffectiveDate : localNow);
         var priorInboundDate = first != null ? first.PriorInboundDate : document.InboundDate;
         var batchGuid = UuidHelper.GenerateUuid7();
         await StoreStockMovementWriter.InsertAsync(_db, drafts
@@ -261,7 +264,7 @@ internal sealed class StoreInventoryReceiptService(
                 Quantity = draft.Quantity,
                 DocumentQuantity = draft.DocumentQuantity,
                 OccurredAtUtc = utcNow,
-                EffectiveAt = effectiveAt,
+                EffectiveAt = redone?.Of(draft) ?? effectiveAt,
                 SourceGuid = document.DocumentGuid,
                 SourceLineGuid = draft.LineGuid,
                 SourceNo = document.DocumentNo,
@@ -417,6 +420,46 @@ internal sealed class StoreInventoryReceiptService(
         await _db.Queryable<WareHouseOrder>().FirstAsync(item => item.OrderGUID == orderGuid && !item.IsDeleted) is { } order
         && order.FlowStatus != StoreInventoryReader.CompletedOrderStatus
         && op.Find(order.StoreCode) != null;
+
+    /// <summary>
+    /// 这张单上次是因为「数量不对，要重录」撤的：那时货已经到了，只是数录错了。改好再入，要照原来那一刻算；
+    /// 按现在算的话，中间盘过的商品，这批货已经在实盘数里，会再加一遍。
+    /// 别的原因撤的不沿用：点错单是货还没到，货退回去了是要等它再来。
+    /// </summary>
+    private async Task<RedoneArrival?> FindRedoneArrivalAsync(StockDocument document, string storeCode)
+    {
+        var history = await _db.Queryable<StoreStockMovement>()
+            .Where(movement => movement.SourceGuid == document.DocumentGuid && movement.MovementType == document.MovementType && movement.StoreCode == storeCode)
+            .ToListAsync();
+        if (history.Where(movement => movement.IsReversal).MaxBy(movement => movement.OccurredAtUtc)
+            is not { Reason: StoreStockUndoReasons.WrongQuantity } last)
+        {
+            return null;
+        }
+        var undone = history
+            .Where(movement => movement.IsReversal && movement.BatchGuid == last.BatchGuid)
+            .Select(movement => movement.ReversesMovementGuid)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var arrival = new RedoneArrival(history.Where(movement => undone.Contains(movement.MovementGuid)).ToList());
+        // 撤销之后又另填了入库日期的，以填的为准。
+        return document.InboundDate is { } filled && filled.Date != arrival.Earliest.Date ? null : arrival;
+    }
+
+    /// <summary>被撤掉的那一次入库，各行原来是从哪一刻起算的。分几次签收的订单，每一行的时刻不一样。</summary>
+    private sealed class RedoneArrival(IReadOnlyCollection<StoreStockMovement> undone)
+    {
+        private readonly Dictionary<(string Line, string Slot), DateTime> _byLine = undone
+            .GroupBy(movement => Key(movement.SourceLineGuid, movement.SetCodeId))
+            .ToDictionary(line => line.Key, line => line.Min(movement => movement.EffectiveAt));
+
+        public DateTime Earliest { get; } = undone.Min(movement => movement.EffectiveAt);
+
+        /// <summary>改单时新加的行，货也是和那一批一起到的。</summary>
+        public DateTime Of(ReceiptDraft draft) => _byLine.GetValueOrDefault(Key(draft.LineGuid, draft.SetCodeId), Earliest);
+
+        private static (string, string) Key(string? lineGuid, string setCodeId) =>
+            ((lineGuid ?? string.Empty).ToUpperInvariant(), setCodeId.ToUpperInvariant());
+    }
 
     private Task<bool> HasBeenUndoneAsync(StockDocument document) =>
         _db.Queryable<StoreStockMovement>()

@@ -49,11 +49,51 @@ public static class StoreInventoryErrorCodes
 
     /// <summary>已入库的单据要先撤销入库才能改。</summary>
     public const string UndoReceiptFirst = "UNDO_RECEIPT_FIRST";
+
+    // ---- 第 2 批：盘点、自用损耗 ----
+
+    /// <summary>刚启用，整店还没算完：没有系统库存可比，先不能核对、提交盘点。</summary>
+    public const string NotReady = "INVENTORY_NOT_READY";
+    public const string AreaNotFound = "COUNT_AREA_NOT_FOUND";
+    public const string AreaNameExists = "COUNT_AREA_NAME_EXISTS";
+
+    /// <summary>这个区域有一张没提交的盘点单，先提交或作废才能停用。</summary>
+    public const string AreaInUse = "COUNT_AREA_IN_USE";
+    public const string CountNotFound = "COUNT_NOT_FOUND";
+
+    /// <summary>盘点单已经提交或作废，不能再录、再核对、再提交。</summary>
+    public const string CountNotOpen = "COUNT_NOT_OPEN";
+
+    /// <summary>核对之后单子又改过（别人补录了、断网的手机补传了）：重新核对一遍再提交。</summary>
+    public const string CountChanged = "COUNT_CHANGED";
+
+    /// <summary>一个商品都没录，没有东西可以提交。</summary>
+    public const string CountEmpty = "COUNT_EMPTY";
+
+    /// <summary>「上次盘到、这次没盘到」的还有没选「记 0」还是「保持不变」的。</summary>
+    public const string CountMissingUndecided = "COUNT_MISSING_UNDECIDED";
+
+    /// <summary>单子里有已经不能管库存的商品（删除了，或者套装改过子项）：删掉那一行再提交。</summary>
+    public const string CountLineInvalid = "COUNT_LINE_INVALID";
+    public const string UnclaimedNotFound = "COUNT_UNCLAIMED_NOT_FOUND";
+    public const string AdjustmentNotFound = "ADJUSTMENT_NOT_FOUND";
+
+    /// <summary>同一个登记编号已经用在另一笔登记上。</summary>
+    public const string AdjustmentConflict = "ADJUSTMENT_CONFLICT";
+    public const string PhotoInvalid = "PHOTO_INVALID";
+    public const string PhotoStorageFailed = "PHOTO_STORAGE_FAILED";
 }
 
 /// <summary>账号能碰的一家店。</summary>
 /// <param name="CanReceive">能不能在这家店入库和撤销；只能看的（仓库经理看全部分店）是 false。</param>
-public sealed record StoreInventoryStore(string StoreCode, string StoreName, bool CanReceive);
+public sealed record StoreInventoryStore(string StoreCode, string StoreName, bool CanReceive)
+{
+    /// <summary>能不能在这家店盘点：录数量、提交、作废。</summary>
+    public bool CanCount { get; init; }
+
+    /// <summary>能不能在这家店登记和撤销自用、损耗、其它出入库。</summary>
+    public bool CanAdjust { get; init; }
+}
 
 /// <summary>当前操作人：能看哪几家店、能在哪几家店入库、能不能改设置。范围只在 StoreInventoryAccessService 算一次。</summary>
 public sealed record StoreInventoryOperator(
@@ -63,6 +103,9 @@ public sealed record StoreInventoryOperator(
     IReadOnlyList<StoreInventoryStore> Stores
 )
 {
+    /// <summary>能不能看按进货价算的金额（盘点差异金额、自用损耗金额）。靠打卡放行的店员不能看。</summary>
+    public bool CanSeeCost { get; init; }
+
     public StoreInventoryStore? Find(string? storeCode) =>
         string.IsNullOrWhiteSpace(storeCode)
             ? null
