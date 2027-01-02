@@ -23,6 +23,10 @@ import {
   sealPackCarton,
   setPackCartonItemQuantity,
   setPackCartonLocation,
+  undoDispatchPackCarton,
+  undoDispatchPackPallet,
+  undoReceivePackCarton,
+  undoReceivePackPallet,
   updatePackPalletHeader,
 } from './packingService'
 
@@ -125,6 +129,17 @@ try {
   assertEqual(`${request.method} ${request.url.endsWith('/cartons/c-1/dispatch')}`, 'POST true', '发出散箱')
   request = await capture(() => dispatchPackPallet('p-1'))
   assertEqual(`${request.method} ${request.url.endsWith('/pallets/p-1/dispatch')}`, 'POST true', '发出托盘')
+
+  // 撤销发出 / 撤销签收（启用了库存的分店才有）：都是不带请求体的 POST，编号要转义
+  request = await capture(() => undoDispatchPackCarton('c 1'))
+  assertEqual(`${request.method} ${request.url.endsWith(`${BASE}/cartons/c%201/undo-dispatch`)}`, 'POST true', '撤销发出散箱')
+  assertEqual(request.body, undefined, '撤销发出不带请求体')
+  request = await capture(() => undoReceivePackCarton('c-1'))
+  assertEqual(`${request.method} ${request.url.endsWith(`${BASE}/cartons/c-1/undo-receive`)}`, 'POST true', '撤销签收散箱')
+  request = await capture(() => undoDispatchPackPallet('p-1'))
+  assertEqual(`${request.method} ${request.url.endsWith(`${BASE}/pallets/p-1/undo-dispatch`)}`, 'POST true', '撤销发出托盘')
+  request = await capture(() => undoReceivePackPallet('p-1'))
+  assertEqual(`${request.method} ${request.url.endsWith(`${BASE}/pallets/p-1/undo-receive`)}`, 'POST true', '撤销签收托盘')
 
   // 托盘：加箱（去向不一致放行）、移出箱、改托盘信息（新的去向请求体）
   request = await capture(() => addCartonToPackPallet('p-1', 'BX2611130042', true))
@@ -287,6 +302,16 @@ try {
     inTransit = error
   })
   assertEqual(readPackingError(inTransit).errorCode, 'CARTON_IN_TRANSIT', '发出后不能再改')
+
+  // 撤销签收被拦：订单已经入库，照实提示后端原因
+  respondWith(409, { success: false, errorCode: 'ORDER_RECEIVED_IN_STOCK', message: '这只箱对应的仓库订单已经入库，请先在库存管理里撤销入库，再撤销签收' })
+  let undoBlocked: unknown
+  await undoReceivePackCarton('c-1').catch((error: unknown) => {
+    undoBlocked = error
+  })
+  const undoBlockedInfo = readPackingError(undoBlocked)
+  assertEqual(`${undoBlockedInfo.status} ${undoBlockedInfo.errorCode}`, '409 ORDER_RECEIVED_IN_STOCK', '撤销签收被拦的错误码')
+  assertEqual(undoBlockedInfo.message, '这只箱对应的仓库订单已经入库，请先在库存管理里撤销入库，再撤销签收', '撤销被拦的原因原样透传')
 
   // 非接口错误
   assertDeepEqual(readPackingError(new Error('网络断开')), { status: 0, message: '网络断开' }, '普通异常')

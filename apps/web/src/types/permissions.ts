@@ -74,6 +74,8 @@ export const P = {
     // 移动端「订单拣货」专用权限；后端按别名让 Warehouse.Manage / Warehouse.ManageOrders 持有者自动具备，反向不成立。
     Picking: 'Warehouse.Picking',
     Packing: 'Warehouse.Packing',
+    // 仓库配货（/warehouse/store-allocation）：按各店库存给分店配货、生成配货单。没有别名：持有 Warehouse.Manage / ManageOrders 不会自动具备。
+    StoreAllocation: 'Warehouse.StoreAllocation',
     // 仓库员工打印/下载配货单时自动「开始配货」（已提交 → 配货中）的独立权限；
     // 与订单编辑分开授权，且没有别名：持有 Warehouse.Manage 等宽泛权限不会自动具备，需显式授予。
     StartPicking: 'Warehouse.StartPicking',

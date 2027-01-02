@@ -91,7 +91,7 @@ import type {
   StoreOrderListQuery,
   UnmatchedStoreOrderGroup,
 } from '../../../types/storeOrder'
-import { StoreOrderFlowStatus as FlowStatus } from '../../../types/storeOrder'
+import { STORE_ORDER_SOURCE_HQ_ALLOCATION, StoreOrderFlowStatus as FlowStatus } from '../../../types/storeOrder'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { RequestError } from '../../../utils/request'
 import { createLatestRequestGuard, runLatestGuardedRequest } from '../../../utils/latestRequestGuard'
@@ -1666,6 +1666,13 @@ export default function StoreOrdersPage() {
               className="wh-orders-cell-sub wh-orders-ellipsis"
               title={record.updatedAt ? formatDateTime(record.updatedAt, i18n.language) : undefined}
             >
+              {/* 总部配货生成的单：在小字那一行前面标出来（不占订单号那一行的宽度）；分店自己下的单接口不带 sourceType，和原来一样。 */}
+              {record.sourceType === STORE_ORDER_SOURCE_HQ_ALLOCATION ? (
+                <span className="wh-orders-source-hq" title={t('warehouseUi.storeOrders.hqAllocationHint')}>
+                  {t('warehouseUi.storeOrders.hqAllocation')}
+                  {' · '}
+                </span>
+              ) : null}
               {describeUpdatedLine(record)}
             </span>
           </div>

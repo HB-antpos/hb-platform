@@ -120,6 +120,21 @@ export interface PackCartonItem {
   /** 同一订货单的其他箱里已装的数量。 */
   packedInOtherCartons: number
   updatedAtUtc: string
+  /**
+   * 套装的各个子项和分给它的件数。只有箱现在属于启用了库存的分店、商品是 2 个及以上子项的套装时才有；
+   * 其它情况接口不输出这个字段。
+   */
+  children?: PackCartonItemChild[] | null
+  /** 有 children 时：没分到子项、按整套算的件数（= quantity 减去各子项之和）。 */
+  unassignedQuantity?: number | null
+}
+
+/** 套装的一个子项，以及这一行里分给它的件数（0 = 没有单独分给它）。 */
+export interface PackCartonItemChild {
+  setCodeId: string
+  itemNumber?: string | null
+  barcode?: string | null
+  quantity: number
 }
 
 export interface PackProductCandidate {
@@ -136,6 +151,10 @@ export interface PackCartonDetail extends PackCartonSummary {
   items: PackCartonItem[]
   changedProductCode?: string | null
   candidates?: PackProductCandidate[] | null
+  /** 这只箱现在可以撤销发出（在路上、不在托盘上、发出方启用了库存）。只在可以时为 true，其余不输出。 */
+  canUndoDispatch?: boolean | null
+  /** 这只箱现在可以撤销签收（签收后原样存放、接收方启用了库存）。只在可以时为 true，其余不输出。 */
+  canUndoReceive?: boolean | null
 }
 
 export interface PackCartonList {
@@ -193,6 +212,10 @@ export interface PackPalletDetail extends PackPalletSummary {
   blockedCarton?: PackCartonSummary | null
   /** 签收整托数量对不上时带回托盘上实际还在路上的箱数。 */
   actualInTransitCartonCount?: number | null
+  /** 这个托盘现在可以撤销发出（在路上、还没有箱被签收、发出方启用了库存）。只在可以时为 true。 */
+  canUndoDispatch?: boolean | null
+  /** 这个托盘现在可以撤销签收（整托签收后原样存放、接收方启用了库存）。只在可以时为 true。 */
+  canUndoReceive?: boolean | null
 }
 
 export interface PackPalletList {

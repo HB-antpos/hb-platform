@@ -18,6 +18,8 @@
       "sortByOrderDate": "按订单日期排序",
       "sortByOutboundDate": "按出库日期排序",
       "sortOrderShort": "订单",
+      "hqAllocation": "总部配货",
+      "hqAllocationHint": "这张单是总部在「仓库配货」里生成的，不是分店自己下的",
       "sortOutboundShort": "出库",
       "colQuantityVolume": "件数 · 体积",
       "sortByOrderAmount": "按订货金额排序",
