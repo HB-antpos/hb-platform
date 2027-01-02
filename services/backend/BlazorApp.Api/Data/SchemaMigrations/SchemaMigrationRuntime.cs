@@ -496,6 +496,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyStoreInventoryAsync(CancellationToken cancellationToken);
 
+    Task ApplyStoreReorderAsync(CancellationToken cancellationToken);
+
+    Task VerifyStoreReorderAsync(CancellationToken cancellationToken);
+
     Task ApplyStoreAllocationAsync(CancellationToken cancellationToken);
 
     Task VerifyStoreAllocationAsync(CancellationToken cancellationToken);
@@ -3092,6 +3096,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             StoreInventorySchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyStoreReorderAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreReorderSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 八张新表、索引和权限码通过校验后协调器才登记账本。
+        await VerifyStoreReorderAsync(cancellationToken);
+    }
+
+    public async Task VerifyStoreReorderAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreReorderSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

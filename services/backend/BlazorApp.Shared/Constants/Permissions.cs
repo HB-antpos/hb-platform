@@ -505,6 +505,12 @@ namespace BlazorApp.Shared.Constants
 
             /// <summary>看全部分店的库存，按分店启用或关闭库存、改设置；经 PermissionAliases 自动具备 <see cref="View"/>，不含入库。</summary>
             public const string Manage = "Inventory.Manage";
+
+            /// <summary>
+            /// 第 3 批：看本店的供应商订货推荐、标已下单；别店好卖的商品加入订货或点「不要」。进货价和金额在班店员看不到。
+            /// 改订货参数、门槛、排除和最小订货量要 <see cref="Manage"/>（它经 PermissionAliases 自动具备本权限，能看全部分店）。
+            /// </summary>
+            public const string Reorder = "Inventory.Reorder";
         }
 
         public static class Warehouse
@@ -752,6 +758,8 @@ namespace BlazorApp.Shared.Constants
                 [DomesticPurchase.ViewSupplierName] = [DomesticPurchase.ManageSuppliers],
                 // 管分店库存设置的人要看得到全部分店的库存；反向不成立，也不会因此能替分店点入库。
                 [Inventory.View] = [Inventory.Manage],
+                // 改订货参数和门槛的人要看得到全部分店的订货推荐；反向不成立。
+                [Inventory.Reorder] = [Inventory.Manage],
             };
 
         public static class AustralianSuppliers

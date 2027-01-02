@@ -1357,6 +1357,37 @@ builder.Services.AddScoped<
 >();
 builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.StoreInventoryRefresher>();
 builder.Services.AddHostedService<BlazorApp.Api.Services.Background.StoreInventoryWorker>();
+// 供应商订货推荐（分店库存第 3 批）：只对启用了库存的分店生效。表和权限码 Inventory.Reorder 由迁移 20270102.002 创建。
+// 前三个是给别的功能直接调用的：预计日均销量、最小订货量、别店好卖，都不绑定供应商和每天 05:00 那一次运行。
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.Reorder.IStoreSalesForecastService,
+    BlazorApp.Api.Features.StoreInventory.Reorder.StoreSalesForecastService
+>();
+builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.Reorder.ProductOrderInnerService>();
+builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.Reorder.IProductOrderInnerService>(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.StoreInventory.Reorder.ProductOrderInnerService>());
+builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderOpportunityFinder>();
+builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.Reorder.IStoreReorderOpportunityFinder>(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderOpportunityFinder>());
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.Reorder.IStoreReorderAccessService,
+    BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderAccessService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.IStoreGatedMenuEntry,
+    BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderMenuEntry
+>();
+builder.Services.AddSingleton<BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderRefreshGate>();
+builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderCalculator>();
+builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderSchedule>();
+builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderQueryService>();
+builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.Reorder.IStoreReorderQueryService>(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderQueryService>());
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreInventory.Reorder.IStoreReorderCommandService,
+    BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderCommandService
+>();
+builder.Services.AddHostedService<BlazorApp.Api.Services.Background.StoreReorderWorker>();
 // 通知平台：统一发布入口 + 站内消息收件箱 + SignalR 实时通道（单实例，分组在内存中）。
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<

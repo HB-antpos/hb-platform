@@ -425,6 +425,8 @@ namespace BlazorApp.Api.Tests
                 // 分店的订货账号也管入库（2027-01-01 定）。
                 Permissions.Inventory.View,
                 Permissions.Inventory.Receive,
+                // 订货账号看订货推荐、标已下单。
+                Permissions.Inventory.Reorder,
             };
 
             foreach (var roleName in new[] { "Order", "订货员" })

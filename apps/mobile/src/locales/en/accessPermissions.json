@@ -1061,6 +1061,10 @@
       "name": "Manage store stock",
       "description": "In the app (Stock) and on the web (Store stock), see stock for all stores. On the web, also turn stock on or off for each store and set the start date, new-store mode and automatic receiving rules."
     },
+    "Inventory.Reorder": {
+      "name": "Reorder suggestions",
+      "description": "In the app (Reorder suggestions) and on the web (Supplier reorder suggestions), see what to reorder from each supplier, including cost prices and order amounts, and mark orders as placed. Add products that sell well in other stores to the order, or dismiss them. Limited to the stores the user belongs to. Clocked-in staff get this automatically, without cost prices or amounts."
+    },
     "Warehouse.StoreAllocation": {
       "name": "Warehouse allocation",
       "description": "On the web (Warehouse allocation), see each store's stock, its source and days of cover for warehouse products, enter allocation quantities, then create one submitted warehouse order per store (marked as HQ allocation)."
