@@ -319,7 +319,7 @@
       "saved": "Saved",
       "cleared": "Manual value removed",
       "history": "Quantities ordered in the past",
-      "historyHint": "A quantity counts when it was ordered at least twice and makes up at least a tenth of all order lines. The smallest such quantity is used. If every order was different, the most frequent one is used.",
+      "historyHint": "A quantity counts when it was ordered at least twice and makes up at least a tenth of all order lines. The smallest such quantity is used. If every order was different, the most frequent one is used. Supplier invoices and warehouse orders of 10 or more lines where every quantity is 1 (catalogue set-up lists, for example) are left out entirely.",
       "noHistory": "No order history",
       "columns": {
         "quantity": "Quantity",

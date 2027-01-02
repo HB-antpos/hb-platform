@@ -1,6 +1,9 @@
 using Hbpos.Client.Wpf.Services;
 using Hbpos.Contracts.Catalog;
+using Microsoft.Extensions.Time.Testing;
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
 
 namespace Hbpos.Client.Tests;
 
@@ -392,6 +395,297 @@ public sealed class ShellCatalogServiceTests
     }
 
     [Fact]
+    public async Task SyncCatalogInBackgroundAsync_gives_up_when_a_request_never_gets_an_answer()
+    {
+        // 复现线上的卡死：服务器收下请求后再也不回应（网络半路断掉时，收银机这一侧看到的就是这样），
+        // 而目录接口的 HttpClient 没有超时，这个请求会一直等下去。
+        await using var server = new UnresponsiveServer();
+        using var httpClient = new HttpClient(ApiHttpHandlerFactory.Create(TimeSpan.FromSeconds(4)))
+        {
+            Timeout = Timeout.InfiniteTimeSpan
+        };
+        var clock = new FakeTimeProvider(Timestamp);
+        var syncStatus = new CatalogSyncStatusService(
+            new CatalogSyncStatusServiceTests.InMemoryAppSettingsRepository(),
+            new CatalogSyncStatusServiceTests.MutableTimeProvider(Timestamp));
+        var service = new ShellCatalogService(
+            new LocalSellableItemIndex(),
+            new FakeLocalCatalogRepository(),
+            new UnansweredRequestCatalogSyncService(httpClient, server.Address),
+            new PosCartService(),
+            catalogSyncStatus: syncStatus)
+        {
+            TimeLimitClock = clock
+        };
+
+        var stuckSync = service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false);
+        await server.RequestReceived.Task.WaitUntilCompletedAsync(() => $"sync={stuckSync.Status}");
+        Assert.True(service.IsCatalogSyncActive);
+
+        // 到了时限：放弃这一次，并且明确报成「超时」，而不是一直挂着。
+        clock.Advance(service.BackgroundSyncTimeLimit);
+        var timeout = await Assert.ThrowsAsync<TimeoutException>(
+            () => stuckSync.WaitUntilCompletedAsync(() => "自动同步到时限后应当结束，而不是一直挂着"));
+
+        // 同步锁和「同步进行中」的标记都放开了；设置页记成失败，不是「被取消」。
+        Assert.False(service.IsCatalogSyncActive);
+        Assert.Equal(
+            new CatalogSyncStatus(null, false, Timestamp, timeout.Message),
+            syncStatus.GetStatus("S01"));
+
+        // 下一次自动同步照常进行，没有被上一次卡住。
+        var items = await service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false)
+            .WaitUntilCompletedAsync(() => "上一次超时后同步锁应当已经释放");
+        Assert.Single(items);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SyncCatalogInBackgroundAsync_lets_a_slow_sync_finish_inside_its_time_limit(bool allowFullDownload)
+    {
+        var clock = new FakeTimeProvider(Timestamp);
+        var sync = new CoordinatedCatalogSyncService();
+        var service = new ShellCatalogService(new LocalSellableItemIndex(), new FakeLocalCatalogRepository(), sync, new PosCartService())
+        {
+            TimeLimitClock = clock
+        };
+        // 夜里允许整份下载的那次要久得多，时限也更长。
+        Assert.True(service.BackgroundFullSyncTimeLimit > service.BackgroundSyncTimeLimit);
+        var timeLimit = allowFullDownload ? service.BackgroundFullSyncTimeLimit : service.BackgroundSyncTimeLimit;
+
+        var slowSync = service.SyncCatalogInBackgroundAsync("S01", allowFullDownload);
+        await sync.RegularStarted.Task.WaitUntilCompletedAsync(() => sync.Describe(slowSync));
+
+        // 离时限只差一秒：还不能放弃。随后同步自己做完，结果照常返回。
+        clock.Advance(timeLimit - TimeSpan.FromSeconds(1));
+        sync.ReleaseRegularIfNotCanceled();
+        var items = await slowSync.WaitUntilCompletedAsync(() => sync.Describe(slowSync));
+
+        Assert.Single(items);
+        Assert.False(sync.RegularCanceled);
+    }
+
+    [Fact]
+    public async Task SyncCatalogInBackgroundAsync_gives_up_on_a_full_download_once_its_longer_limit_passes()
+    {
+        var clock = new FakeTimeProvider(Timestamp);
+        var sync = new CoordinatedCatalogSyncService();
+        var service = new ShellCatalogService(new LocalSellableItemIndex(), new FakeLocalCatalogRepository(), sync, new PosCartService())
+        {
+            TimeLimitClock = clock
+        };
+
+        var fullSync = service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: true);
+        await sync.RegularStarted.Task.WaitUntilCompletedAsync(() => sync.Describe(fullSync));
+
+        clock.Advance(service.BackgroundFullSyncTimeLimit);
+        await Assert.ThrowsAsync<TimeoutException>(
+            () => fullSync.WaitUntilCompletedAsync(() => sync.Describe(fullSync)));
+        Assert.True(sync.RegularCanceled);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SyncCatalogAndReloadAsync_is_never_cut_off_by_the_background_time_limit(bool forceFullDownload)
+    {
+        var clock = new FakeTimeProvider(Timestamp);
+        var sync = new SlowToStopCatalogSyncService();
+        var service = new ShellCatalogService(new LocalSellableItemIndex(), new FakeLocalCatalogRepository(), sync, new PosCartService())
+        {
+            TimeLimitClock = clock
+        };
+
+        // 启动、手动同步和数据重置都有人看着进度，首次整份下载也走这里：多久都不打断（与原来一致）。
+        var attendedSync = service.SyncCatalogAndReloadAsync("S01", forceFullDownload);
+        await sync.Started.Task.WaitUntilCompletedAsync(() => $"sync={attendedSync.Status}");
+        clock.Advance(service.BackgroundFullSyncTimeLimit + TimeSpan.FromHours(1));
+
+        // 放行之后假同步才去看令牌：如果时限也管到了这里，令牌已被取消，这一步就会抛出来。
+        sync.Release();
+        var items = await attendedSync.WaitUntilCompletedAsync(() => $"sync={attendedSync.Status}");
+
+        Assert.Single(items);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SyncCatalogInBackgroundAsync_reports_a_requested_stop_as_canceled_not_as_a_timeout(bool stoppedByReset)
+    {
+        var syncStatus = new CatalogSyncStatusService(
+            new CatalogSyncStatusServiceTests.InMemoryAppSettingsRepository(),
+            new CatalogSyncStatusServiceTests.MutableTimeProvider(Timestamp));
+        var sync = new CoordinatedCatalogSyncService();
+        var service = new ShellCatalogService(
+            new LocalSellableItemIndex(),
+            new FakeLocalCatalogRepository(),
+            sync,
+            new PosCartService(),
+            catalogSyncStatus: syncStatus)
+        {
+            TimeLimitClock = new FakeTimeProvider(Timestamp)
+        };
+        // 每一步状态都记下来，不能只看最后：被重置抢占时，重置随后成功会把「失败」擦掉，
+        // 只看最终状态的话，即使中途错记过一笔失败也看不出来。
+        var statusHistory = new ConcurrentQueue<CatalogSyncStatus>();
+        syncStatus.Changed += (_, _) => statusHistory.Enqueue(syncStatus.GetStatus("S01"));
+        using var shutdown = new CancellationTokenSource();
+
+        var backgroundSync = service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false, shutdown.Token);
+        await sync.RegularStarted.Task.WaitUntilCompletedAsync(() => sync.Describe(backgroundSync));
+
+        // 关机，或者被「重置」抢占：都是外面要求停下，不是这次同步自己超时。
+        Task? resetSync = null;
+        if (stoppedByReset)
+        {
+            resetSync = service.SyncCatalogAndReloadAsync("S01", forceFullDownload: true);
+        }
+        else
+        {
+            shutdown.Cancel();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => backgroundSync.WaitUntilCompletedAsync(() => sync.Describe(backgroundSync)));
+        if (resetSync is not null)
+        {
+            await resetSync.WaitUntilCompletedAsync(() => sync.Describe(backgroundSync, resetSync));
+        }
+
+        // 调用方据此不算失败、不退避；设置页也从头到尾没显示过「上次同步失败」。
+        Assert.NotEmpty(statusHistory);
+        Assert.DoesNotContain(statusHistory, status => status.IsLastAttemptFailed);
+        Assert.False(service.IsCatalogSyncActive);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SyncCatalogInBackgroundAsync_reports_a_stop_requested_while_the_time_limit_passes_as_canceled(
+        bool stopRequestedFirst)
+    {
+        var clock = new FakeTimeProvider(Timestamp);
+        var syncStatus = new CatalogSyncStatusService(
+            new CatalogSyncStatusServiceTests.InMemoryAppSettingsRepository(),
+            new CatalogSyncStatusServiceTests.MutableTimeProvider(Timestamp));
+        var sync = new SlowToStopCatalogSyncService();
+        var service = new ShellCatalogService(
+            new LocalSellableItemIndex(),
+            new FakeLocalCatalogRepository(),
+            sync,
+            new PosCartService(),
+            catalogSyncStatus: syncStatus)
+        {
+            TimeLimitClock = clock
+        };
+        using var shutdown = new CancellationTokenSource();
+
+        var backgroundSync = service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false, shutdown.Token);
+        await sync.Started.Task.WaitUntilCompletedAsync(() => $"sync={backgroundSync.Status}");
+
+        // 两件事赶在同一次收尾里：时限到了，外面也要求停下（关机）。哪个先到都一样，
+        // 同步还没退出来的时候两个都已经成立。
+        if (stopRequestedFirst)
+        {
+            shutdown.Cancel();
+            clock.Advance(service.BackgroundSyncTimeLimit);
+        }
+        else
+        {
+            clock.Advance(service.BackgroundSyncTimeLimit);
+            shutdown.Cancel();
+        }
+
+        sync.Release();
+
+        // 只要是外面要求停下，就按「被取消」算：关机时不该再记一笔失败，也不该安排重试。
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => backgroundSync.WaitUntilCompletedAsync(() => $"sync={backgroundSync.Status}"));
+        Assert.False(syncStatus.GetStatus("S01").IsLastAttemptFailed);
+        Assert.False(service.IsCatalogSyncActive);
+    }
+
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("canceled")]
+    [InlineData("abandoned-at-time-limit")]
+    public async Task A_sync_that_stops_half_way_makes_the_next_unchanged_sync_reload_the_scan_index(string howItStopped)
+    {
+        var clock = new FakeTimeProvider(Timestamp);
+        var priceIndex = new LocalSellableItemIndex();
+        var repository = new CountingCatalogRepository { Items = [CreateItem("SKU-001")] };
+        var sync = new FixedResultCatalogSyncService
+        {
+            Result = new LocalCatalogSyncResult("S01", 0, 1, 1, 0, LocalCatalogSyncModes.Full)
+        };
+        var service = new ShellCatalogService(priceIndex, repository, sync, new PosCartService())
+        {
+            TimeLimitClock = clock
+        };
+        await service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false);
+        Assert.Equal("SKU-001", Assert.Single(priceIndex.Items).ProductCode);
+
+        // 这一次同步已经把新目录写进本地库（版本也跟着前进了），却在后面拉附属数据时停下：
+        // 内存里的扫码索引没来得及重建，还是旧的。
+        repository.Items = [CreateItem("SKU-NEW")];
+        switch (howItStopped)
+        {
+            case "failed":
+                sync.Failure = new HttpRequestException("connection reset");
+                await Assert.ThrowsAsync<HttpRequestException>(
+                    () => service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false));
+                break;
+            case "canceled":
+                sync.Failure = new OperationCanceledException();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false));
+                break;
+            default:
+                // 卡住不动，直到时限到点被放弃。
+                sync.HangUntilCanceled = true;
+                var stuckSync = service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false);
+                await sync.Hanging.Task.WaitUntilCompletedAsync(() => $"sync={stuckSync.Status}");
+                clock.Advance(service.BackgroundSyncTimeLimit);
+                await Assert.ThrowsAsync<TimeoutException>(() => stuckSync.WaitUntilCompletedAsync());
+                sync.HangUntilCanceled = false;
+                break;
+        }
+
+        // 下一次服务端说「无变化」（本地版本已经是新的）：不能再沿用旧索引，要从本地库重读。
+        sync.Failure = null;
+        sync.Result = new LocalCatalogSyncResult("S01", 0, 0, 0, 0, LocalCatalogSyncModes.NoChange, CatalogChanged: false, CodeConflictsChanged: false);
+        await service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false);
+
+        Assert.Equal(2, repository.LoadCount);
+        Assert.Equal("SKU-NEW", Assert.Single(priceIndex.Items).ProductCode);
+    }
+
+    [Fact]
+    public async Task A_deferred_full_download_keeps_the_loaded_scan_index()
+    {
+        var priceIndex = new LocalSellableItemIndex();
+        var repository = new CountingCatalogRepository { Items = [CreateItem("SKU-001")] };
+        var sync = new FixedResultCatalogSyncService
+        {
+            Result = new LocalCatalogSyncResult("S01", 0, 1, 1, 0, LocalCatalogSyncModes.Full)
+        };
+        var service = new ShellCatalogService(priceIndex, repository, sync, new PosCartService());
+        await service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false);
+
+        // 白天推迟整份下载时什么都没写：内存索引仍然可信，之后的「无变化」照旧不重读。
+        sync.Failure = new CatalogFullDownloadDeferredException("S01", "plan-full");
+        await Assert.ThrowsAsync<CatalogFullDownloadDeferredException>(
+            () => service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false));
+        sync.Failure = null;
+        sync.Result = new LocalCatalogSyncResult("S01", 0, 0, 0, 0, LocalCatalogSyncModes.NoChange, CatalogChanged: false, CodeConflictsChanged: false);
+        await service.SyncCatalogInBackgroundAsync("S01", allowFullDownload: false);
+
+        Assert.Equal(1, repository.LoadCount);
+    }
+
+    [Fact]
     public async Task Catalog_sync_reapplies_promotion_rules_only_when_they_change()
     {
         var repository = new FakeLocalCatalogRepository { PromotionRules = [CreatePromotionRule("P1")] };
@@ -641,15 +935,110 @@ public sealed class ShellCatalogServiceTests
             Products: [new CatalogPromotionProductDto("HB038-109", 1)]);
     }
 
+    /// <summary>
+    /// 收下连接和请求之后再也不回应、也不断开的本机服务器：
+    /// 网络在半路断掉而两头都没收到通知时，收银机这一侧看到的就是这个样子。
+    /// </summary>
+    private sealed class UnresponsiveServer : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stopped = new();
+        private readonly Task _serving;
+
+        public UnresponsiveServer()
+        {
+            _listener.Start();
+            Address = new Uri($"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/");
+            _serving = ServeAsync();
+        }
+
+        public Uri Address { get; }
+
+        public TaskCompletionSource RequestReceived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private async Task ServeAsync()
+        {
+            using var connection = await _listener.AcceptSocketAsync(_stopped.Token);
+            _ = await connection.ReceiveAsync(new byte[4096].AsMemory(), SocketFlags.None, _stopped.Token);
+            RequestReceived.TrySetResult();
+            // 不回应也不断开，一直拿着连接到测试结束。
+            await Task.Delay(Timeout.Infinite, _stopped.Token);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _stopped.Cancel();
+            await Record.ExceptionAsync(() => _serving);
+            _listener.Dispose();
+            _stopped.Dispose();
+        }
+    }
+
+    /// <summary>第一次同步发一个真实的 HTTP 请求并等它的回应（等不到就一直等）；之后的同步直接成功。</summary>
+    private sealed class UnansweredRequestCatalogSyncService(HttpClient httpClient, Uri requestUri) : ILocalCatalogSyncService
+    {
+        private int _callCount;
+
+        public async Task<LocalCatalogSyncResult> FullSyncAsync(
+            string storeCode,
+            CancellationToken cancellationToken = default,
+            IProgress<CatalogSyncProgress>? progress = null,
+            bool forceFullDownload = false,
+            bool allowFullDownload = true)
+        {
+            if (Interlocked.Increment(ref _callCount) == 1)
+            {
+                // 与目录接口的取数方式一致：只带调用方给的令牌，请求本身没有任何时限。
+                using var response = await httpClient.GetAsync(requestUri, cancellationToken);
+            }
+
+            return new LocalCatalogSyncResult(storeCode, 0, 1, 1, 0);
+        }
+    }
+
+    /// <summary>
+    /// 开始之后一直等测试放行，等的时候不理会取消；放行之后才看一眼令牌。
+    /// 用来把「时限到了」和「外面要求停下」凑到同一刻，也用来证明某条路径上令牌根本没被取消。
+    /// </summary>
+    private sealed class SlowToStopCatalogSyncService : ILocalCatalogSyncService
+    {
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<LocalCatalogSyncResult> FullSyncAsync(
+            string storeCode,
+            CancellationToken cancellationToken = default,
+            IProgress<CatalogSyncProgress>? progress = null,
+            bool forceFullDownload = false,
+            bool allowFullDownload = true)
+        {
+            Started.TrySetResult();
+            await _release.Task;
+            cancellationToken.ThrowIfCancellationRequested();
+            return new LocalCatalogSyncResult(storeCode, 0, 1, 1, 0);
+        }
+
+        public void Release()
+        {
+            _release.TrySetResult();
+        }
+    }
+
     private sealed class FixedResultCatalogSyncService : ILocalCatalogSyncService
     {
         public LocalCatalogSyncResult Result { get; set; } = new("S01", 0, 0, 0, 0);
 
         public Exception? Failure { get; set; }
 
+        /// <summary>为 true 时同步一直不结束，直到它拿到的令牌被取消。</summary>
+        public bool HangUntilCanceled { get; set; }
+
+        public TaskCompletionSource Hanging { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public (bool ForceFullDownload, bool AllowFullDownload, bool ProgressProvided)? LastCall { get; private set; }
 
-        public Task<LocalCatalogSyncResult> FullSyncAsync(
+        public async Task<LocalCatalogSyncResult> FullSyncAsync(
             string storeCode,
             CancellationToken cancellationToken = default,
             IProgress<CatalogSyncProgress>? progress = null,
@@ -657,7 +1046,13 @@ public sealed class ShellCatalogServiceTests
             bool allowFullDownload = true)
         {
             LastCall = (forceFullDownload, allowFullDownload, progress is not null);
-            return Failure is null ? Task.FromResult(Result) : Task.FromException<LocalCatalogSyncResult>(Failure);
+            if (HangUntilCanceled)
+            {
+                Hanging.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            return Failure is null ? Result : throw Failure;
         }
     }
 

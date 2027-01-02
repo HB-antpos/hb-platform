@@ -36,6 +36,66 @@ public sealed class ConversationTests
     }
 
     [Fact]
+    public async Task 内部接口建门店群_和App里建的是同一份规则_建的人必须是管理员_密钥不对404()
+    {
+        // 服务要求内部密钥至少 32 个字符。
+        const string key = "store-groups-internal-key-0123456789";
+        await using var scenario = await ChatScenario.StartAsync(("Chat:Intercom:InternalKey", key));
+        async Task<(HttpStatusCode Status, JsonElement Json)> CreateAsync(object body, string with = key)
+        {
+            using var http = scenario.App.CreateClient();
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/internal/store-groups")
+            {
+                Content = System.Net.Http.Json.JsonContent.Create(body),
+            };
+            request.Headers.TryAddWithoutValidation("X-Chat-Internal-Key", with);
+            using var response = await http.SendAsync(request);
+            var text = await response.Content.ReadAsStringAsync();
+            return (response.StatusCode, text.Length == 0 ? default : JsonSerializer.Deserialize<JsonElement>(text));
+        }
+
+        var body = new { actorGuid = "hq", storeCode = "1002", name = " Glendale ", memberGuids = new[] { "noah", "zoe" } };
+        // 密钥不对：和别的内部接口一样回 404，不透露有这个接口。
+        Assert.Equal(HttpStatusCode.NotFound, (await CreateAsync(body, key + "x")).Status);
+        // 没说是谁建的。
+        Assert.Equal(HttpStatusCode.BadRequest, (await CreateAsync(new { storeCode = "1002", name = "Glendale", memberGuids = new[] { "noah" } })).Status);
+        // 店长不行，必须是管理员。
+        var (status, json) = await CreateAsync(body with { actorGuid = "noah" });
+        Assert.Equal(HttpStatusCode.Forbidden, status);
+        Assert.Equal(ChatErrorCodes.Forbidden, json.GetProperty("errorCode").GetString());
+        // 一个人都没选、分店不存在：由建群那份规则拦下。
+        Assert.Equal(HttpStatusCode.BadRequest, (await CreateAsync(body with { memberGuids = [] })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await CreateAsync(body with { storeCode = "9999" })).Status);
+        Assert.Equal(0, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM conversation WHERE kind = 'store'"));
+
+        (status, json) = await CreateAsync(body);
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(2, json.GetProperty("memberCount").GetInt64());
+        var id = json.GetProperty("id").GetString();
+
+        // 群里的人在 App 里看到的和管理员亲手建的一样：群名去掉首尾空格、本店的人默认置顶、建的人没选自己就不在群里。
+        var mine = (await scenario.As("noah").GetAsync($"conversations/{id}")).GetProperty("conversation");
+        Assert.Equal("Glendale", mine.GetProperty("name").GetString());
+        Assert.Equal("1002", mine.GetProperty("storeCode").GetString());
+        Assert.True(mine.GetProperty("pinned").GetBoolean());
+        Assert.False((await scenario.As("hq").GetAsync($"conversations/{id}")).GetProperty("conversation").GetProperty("isMember").GetBoolean());
+        Assert.Equal(
+            "hq|created|2",
+            await scenario.Database.ScalarAsync<string>(
+                "SELECT (payload -> 'actor' ->> 'userGuid') || '|' || (payload ->> 'event') || '|' || jsonb_array_length(payload -> 'targets') "
+                + $"FROM message WHERE conversation_id = '{id}' AND kind = 'system'"));
+        Assert.Equal(
+            "hq|conversation_created",
+            await scenario.Database.ScalarAsync<string>("SELECT actor_guid || '|' || action FROM audit_log"));
+
+        // 这家店已经有群了：再建一次回 409，不会多出一个。
+        (status, json) = await CreateAsync(body);
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(ChatErrorCodes.StoreGroupExists, json.GetProperty("errorCode").GetString());
+        Assert.Equal(1, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM conversation WHERE kind = 'store'"));
+    }
+
+    [Fact]
     public async Task 两个人同时建同一家店的群_只成功一个()
     {
         await using var scenario = await ChatScenario.StartAsync();
