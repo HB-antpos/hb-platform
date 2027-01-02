@@ -79,12 +79,36 @@ public static class StoreReorderErrorCodes
     /// <summary>库存还没算出来（刚启用），订货推荐要等它。</summary>
     public const string StockNotReady = "REORDER_STOCK_NOT_READY";
 
+    /// <summary>销量全量刷新正在跑，这会儿不重算。</summary>
+    public const string SalesRefreshing = "REORDER_SALES_REFRESHING";
+
+    /// <summary>这家店刚重算过，过几分钟才能再点「重新计算」。页面收到后重新取一次总览即可。</summary>
+    public const string JustRefreshed = "REORDER_JUST_REFRESHED";
+
     /// <summary>仓库商品走订货购物车，订单会自动算进已订未到，不用标「已下单」。</summary>
     public const string WarehouseSupplier = "REORDER_WAREHOUSE_SUPPLIER";
     public const string OrderNotFound = "REORDER_ORDER_NOT_FOUND";
     public const string OrderClosed = "REORDER_ORDER_CLOSED";
     public const string OpportunityNotFound = "REORDER_OPPORTUNITY_NOT_FOUND";
     public const string ExclusionNotFound = "REORDER_EXCLUSION_NOT_FOUND";
+}
+
+/// <summary>重算没成功的大类。报错原文可能带表名、键值，只留在重算记录和日志里，不给页面。</summary>
+public static class StoreReorderFailureKinds
+{
+    /// <summary>查询超时：多半是数据库正忙，过一会儿会自动再试。</summary>
+    public const string Timeout = "timeout";
+
+    /// <summary>别的错误，要看服务器日志。</summary>
+    public const string Other = "error";
+
+    public static string Classify(string? message) =>
+        message != null
+        && (message.Contains("timeout", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("timed out", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("超时", StringComparison.Ordinal))
+            ? Timeout
+            : Other;
 }
 
 // ---- 分店和总览 ----
@@ -113,8 +137,11 @@ public sealed record ReorderOverviewDto
     /// <summary>这家店当地的今天。RunDate 比它早 = 今天的还没算出来，看到的是之前那一版。</summary>
     public required DateOnly Today { get; init; }
 
-    /// <summary>今天重算失败的原因；只给能改参数的人看。</summary>
+    /// <summary>最近一次重算没成功时的大类（见 <see cref="StoreReorderFailureKinds"/>）；只给能改参数的人看，成功了为空。</summary>
     public string? LastError { get; init; }
+
+    /// <summary>那次没成功的重算是什么时候（分店当地时间）。</summary>
+    public DateTime? LastFailedAt { get; init; }
     public bool CanSeeCost { get; init; }
     public bool CanManage { get; init; }
     public int DueCount { get; init; }

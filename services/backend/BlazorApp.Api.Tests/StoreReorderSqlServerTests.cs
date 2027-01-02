@@ -227,6 +227,7 @@ public sealed class StoreReorderSqlServerTests : IDisposable
         Assert.Equal((12, 48), (_db.Suggestion("P1")!.MinOrderQuantity, _db.Suggestion("P1")!.SuggestedQuantity));
 
         // ---- 手工「重新计算」：和任务算的记在同一行；参数改过了，这次按新的覆盖天数算 ----
+        _db.Wait();
         var refreshed = Success(await _db.Commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None));
         Assert.Equal(3, refreshed.DueCount);
         var runRow = Data.Db.Queryable<StoreReorderRun>().Single(row => row.StoreCode == StoreCode);
@@ -282,7 +283,6 @@ public sealed class StoreReorderSqlServerTests : IDisposable
     [StoreInventorySqlServerFact]
     public async Task 定时任务_真库上跑一轮_先算最小订货量再逐店重算_同一天不重复_全量刷新在跑时让开()
     {
-        Data.AddScheduledTaskTables();
         await SeedStoreAsync();
         await using var provider = new ServiceCollection()
             .AddLogging()
@@ -331,43 +331,108 @@ public sealed class StoreReorderSqlServerTests : IDisposable
     }
 
     [StoreInventorySqlServerFact]
+    public async Task 重算正在换清单的时候_页面读到的是完整的上一版_不等它也不读到半截()
+    {
+        await SeedStoreAsync();
+        await _db.Inners.RecalculateAsync(CancellationToken.None);
+        await _db.RunAsync();
+
+        async Task<(string[] Items, int Total, int Due, int Opportunities, string[] Elsewhere)> ReadAsync()
+        {
+            var page = Success(await _db.Queries.GetItemsAsync(Manager(), new ReorderItemQuery { StoreCode = StoreCode, All = true }));
+            var overview = Success(await _db.Queries.GetOverviewAsync(Manager(), StoreCode));
+            var elsewhere = Success(await _db.Queries.GetOpportunitiesAsync(Manager(), StoreCode, Supplier, null));
+            return (
+                page.Items.Select(item => item.ProductCode).ToArray(), page.Total, overview.DueCount, overview.OpportunityCount,
+                elsewhere.Items.Select(item => item.ProductCode).ToArray());
+        }
+
+        var before = await ReadAsync();
+        Assert.Equal((3, 3, 3), (before.Items.Length, before.Total, before.Due));
+        Assert.NotEmpty(before.Elsewhere);
+
+        // 另一条连接好比一次正在进行的重算：事务里已经把这家店的两张清单删了，新的一版还没写完、没提交。
+        var recalculating = Data.NewContext().Db;
+        await recalculating.Ado.BeginTranAsync();
+        try
+        {
+            await recalculating.Deleteable<StoreReorderSuggestion>().Where(row => row.StoreCode == StoreCode).ExecuteCommandAsync();
+            await recalculating.Deleteable<StoreReorderOpportunity>().Where(row => row.StoreCode == StoreCode).ExecuteCommandAsync();
+
+            // 页面这时候来读，拿到的是上一版完整的清单：
+            // 带 NOLOCK 读会读到删了一半的（清单是空的、个数对不上）；按已提交读要等那把锁，一直等到超时。
+            var during = await ReadAsync();
+            Assert.Equal(before.Items, during.Items);
+            Assert.Equal(before.Elsewhere, during.Elsewhere);
+            Assert.Equal((before.Total, before.Due, before.Opportunities), (during.Total, during.Due, during.Opportunities));
+        }
+        finally
+        {
+            await recalculating.Ado.RollbackTranAsync();
+        }
+
+        // 读完之后这条连接不留在快照隔离级别上（留着的话后面的普通写入会报 3960）。
+        Assert.Equal(2, Data.Db.Ado.GetInt("SELECT transaction_isolation_level FROM sys.dm_exec_sessions WHERE session_id = @@SPID"));
+    }
+
+    [StoreInventorySqlServerFact]
     public async Task 几个人同时重新计算和标已下单_一个一个来_不写出两版_不丢已订未到()
     {
         await SeedStoreAsync();
         await _db.Inners.RecalculateAsync(CancellationToken.None);
 
-        // 四个人同时点「重新计算」：各用各的连接，拿同一把分店锁排队。
-        var refreshes = await AtOnceAsync(Enumerable.Repeat<Func<StoreReorderCommandService, Task<bool>>>(
-            async commands => (await commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None)).Success, 4).ToArray());
-        Assert.All(refreshes, succeeded => Assert.True(succeeded));
+        // 四个人在同一个进程里同时点「重新计算」：只算一遍，另外三个被告知正在算（或刚算过），不各读一遍全公司销量。
+        var refreshes = await AtOnceAsync(Enumerable.Repeat<Func<StoreReorderCommandService, Task<string?>>>(
+            async commands => (await commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None)).ErrorCode, 4).ToArray());
+        Assert.Single(refreshes, code => code == null);
+        Assert.All(
+            refreshes.Where(code => code != null),
+            code => Assert.Contains(code, new[] { StoreInventoryErrorCodes.Busy, StoreReorderErrorCodes.JustRefreshed }));
         Assert.Equal(3, Data.Db.Queryable<StoreReorderSuggestion>().Count());
         Assert.Equal(2, Data.Db.Queryable<StoreReorderOpportunity>().Count());
-        var run = Data.Db.Queryable<StoreReorderRun>().Single(row => row.StoreCode == StoreCode);
-        Assert.Equal((StoreReorderRunStatuses.Succeeded, 4), (run.Status, run.AttemptCount));
+        Assert.Equal(
+            (StoreReorderRunStatuses.Succeeded, 1),
+            Data.Db.Queryable<StoreReorderRun>().Where(row => row.StoreCode == StoreCode).ToList().Select(row => (row.Status, row.AttemptCount)).Single());
 
-        // 一个人标「已下单」，同时另外两个人点「重新计算」：不管谁先谁后，这 48 件都算进了已订未到。
-        var mixed = await AtOnceAsync(
+        // 四个实例各算各的（各有各的闸，好比多实例，或者任务和人撞在一起）：数据库里的分店锁让它们一个一个写，不写出两版。
+        _db.Wait();
+        var elsewhere = await AtOnceAsync(Enumerable.Repeat<Func<StoreReorderCommandService, Task<string?>>>(
+            async commands => (await commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None)).ErrorCode, 4).ToArray(),
+            sharedGate: false);
+        Assert.All(elsewhere, code => Assert.Contains(code, new[] { null, StoreReorderErrorCodes.JustRefreshed }));
+        Assert.Contains(null, elsewhere);
+        Assert.Equal(3, Data.Db.Queryable<StoreReorderSuggestion>().Count());
+        Assert.Equal(2, Data.Db.Queryable<StoreReorderOpportunity>().Count());
+
+        // 一个人标「已下单」，同时两个实例在重算：不管谁先谁后，这 48 件都算进了已订未到。
+        _db.Wait();
+        var mixed = await AtOnceAsync<string?>(
+        [
             async commands => (await commands.PlaceOrderAsync(Manager(), new PlaceReorderRequest
             {
                 StoreCode = StoreCode,
                 SupplierCode = Supplier,
                 Lines = [new PlaceReorderLine { ProductCode = "P1", Quantity = 48m }],
-            })).Success,
-            async commands => (await commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None)).Success,
-            async commands => (await commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None)).Success);
-        Assert.All(mixed, succeeded => Assert.True(succeeded));
+            })).ErrorCode,
+            async commands => (await commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None)).ErrorCode,
+            async commands => (await commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None)).ErrorCode,
+        ],
+            sharedGate: false);
+        Assert.Null(mixed[0]);
+        Assert.Contains(null, mixed.Skip(1));
         var row = _db.Suggestion("P1")!;
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), (row.Status, row.SuggestedQuantity, row.OnOrderQuantity));
         Assert.Equal(1, Data.Db.Queryable<StoreReorderPlacedOrder>().Count());
     }
 
     /// <summary>几个人同时点：各用各的连接，一起出发。</summary>
-    private Task<T[]> AtOnceAsync<T>(params Func<StoreReorderCommandService, Task<T>>[] actions)
+    /// <param name="sharedGate">true = 同一个进程里的几个请求（共用一把手工重算的闸）；false = 各在各的实例上。</param>
+    private Task<T[]> AtOnceAsync<T>(Func<StoreReorderCommandService, Task<T>>[] actions, bool sharedGate = true)
     {
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var tasks = actions.Select(action => Task.Run(async () =>
         {
-            var commands = NewCommands();
+            var commands = NewCommands(sharedGate ? _db.RefreshGate : new StoreReorderRefreshGate());
             await start.Task;
             return await action(commands);
         })).ToArray();
@@ -376,13 +441,15 @@ public sealed class StoreReorderSqlServerTests : IDisposable
     }
 
     /// <summary>另开一条连接的一整套服务，好比另一个人的请求。</summary>
-    private StoreReorderCommandService NewCommands()
+    private StoreReorderCommandService NewCommands(StoreReorderRefreshGate gate)
     {
         var context = Data.NewContext();
         var inners = new ProductOrderInnerService(context, Data.Clock);
         var calculator = new StoreReorderCalculator(
             context, new StoreSalesForecastService(context), inners, new StoreReorderOpportunityFinder(context, inners),
             Data.Clock, NullLogger<StoreReorderCalculator>.Instance);
-        return new StoreReorderCommandService(context, new StoreReorderQueryService(context, inners, Data.Clock), calculator, inners, Data.Clock);
+        var refresher = new StoreInventoryRefresher(context, Data.PosmContext, Data.Clock, NullLogger<StoreInventoryRefresher>.Instance);
+        return new StoreReorderCommandService(
+            context, new StoreReorderQueryService(context, inners, Data.Clock), calculator, inners, refresher, gate, Data.Clock);
     }
 }

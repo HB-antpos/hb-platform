@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using BlazorApp.Api.Data;
 using BlazorApp.Shared.Models;
 using SqlSugar;
@@ -7,7 +8,10 @@ namespace BlazorApp.Api.Features.StoreInventory.Reorder;
 /// <summary>订货推荐里会改数据的操作。分店范围内的写入都先拿这家店的订货锁，和每日重算排队。</summary>
 public interface IStoreReorderCommandService
 {
-    /// <summary>现在就把这家店重算一遍（页面上的「重新计算」）。</summary>
+    /// <summary>
+    /// 现在就把这家店重算一遍（页面上的「重新计算」）。每次都要读一遍全公司近 28 天的销量，所以有三道闸：
+    /// 销量全量刷新在跑时不算；同一家店已有一次在算时不再开第二次；刚算过（不管成没成）要隔几分钟才能再点。
+    /// </summary>
     Task<StoreInventoryResult<ReorderOverviewDto>> RefreshAsync(StoreReorderOperator op, string? storeCode, CancellationToken cancellationToken);
 
     /// <summary>澳洲供应商：标「已下单」，这些数量从今天起算已订未到，到货入库后自动冲掉，30 天没到自动失效。</summary>
@@ -46,9 +50,14 @@ internal sealed class StoreReorderCommandService(
     StoreReorderQueryService queries,
     StoreReorderCalculator calculator,
     ProductOrderInnerService inners,
+    StoreInventoryRefresher refresher,
+    StoreReorderRefreshGate refreshGate,
     TimeProvider timeProvider
 ) : IStoreReorderCommandService
 {
+    /// <summary>手工「重新计算」两次之间至少隔这么久，不管上一次成没成，也不管上一次是任务跑的还是人点的。</summary>
+    internal static readonly TimeSpan ManualRefreshCooldown = TimeSpan.FromMinutes(2);
+
     private const int MaxLines = 2000;
     private const int RowsPerWrite = 200;
     private const decimal MaxLineQuantity = 100_000m;
@@ -59,6 +68,9 @@ internal sealed class StoreReorderCommandService(
     private const int MaxThresholdStores = 500;
     private const decimal MaxThresholdSales = 100_000m;
     private const int MaxDismissDays = 3650;
+
+    /// <summary>这么短的时间里同一个人给同一家供应商标了一模一样的一笔，当成重复提交。</summary>
+    internal static readonly TimeSpan DuplicateOrderWindow = TimeSpan.FromMinutes(2);
 
     /// <summary>整店重算要读一家店近 28 天和去年同期的销量，给足时间；和夜里的任务用同一个数。</summary>
     private const int RecalculationTimeoutSeconds = 180;
@@ -75,16 +87,35 @@ internal sealed class StoreReorderCommandService(
         {
             return StoreInventoryResult<ReorderOverviewDto>.Fail(error!);
         }
+        // 每晚的销量全量刷新在跑时不算：销量正在变，也不去抢数据库。每天的定时重算同样让开。
+        if (await refresher.IsSalesFullRefreshRunningAsync())
+        {
+            return StoreInventoryResult<ReorderOverviewDto>.Fail(
+                409, StoreReorderErrorCodes.SalesRefreshing, "销量统计正在更新，请过一会儿再重新计算");
+        }
+        var code = scope.StoreCode;
+        // 重的读在拿分店锁之前（不让几秒钟的读占着锁），所以要在这里先挡：同一家店并发点几次，只算一遍。
+        if (!refreshGate.TryEnter(code))
+        {
+            return Busy<ReorderOverviewDto>();
+        }
         var previousTimeout = _db.Ado.CommandTimeOut;
-        _db.Ado.CommandTimeOut = Math.Max(previousTimeout, RecalculationTimeoutSeconds);
         StoreReorderRunResult result;
         try
         {
-            result = await calculator.RunAsync(scope.StoreCode, StoreReorderRunTriggers.Manual, op.Name, cancellationToken);
+            // 进了闸再看是不是刚算过：先看再进闸的话，两个请求会先后各算一遍。
+            if (await GetCooldownMinutesAsync(code) is { } minutes)
+            {
+                return StoreInventoryResult<ReorderOverviewDto>.Fail(
+                    409, StoreReorderErrorCodes.JustRefreshed, $"这家店刚重新计算过，请 {minutes} 分钟后再试");
+            }
+            _db.Ado.CommandTimeOut = Math.Max(previousTimeout, RecalculationTimeoutSeconds);
+            result = await calculator.RunAsync(code, StoreReorderRunTriggers.Manual, op.Name, cancellationToken);
         }
         finally
         {
             _db.Ado.CommandTimeOut = previousTimeout;
+            refreshGate.Exit(code);
         }
         return result.Outcome switch
         {
@@ -93,6 +124,26 @@ internal sealed class StoreReorderCommandService(
             StoreReorderRunOutcome.Busy => Busy<ReorderOverviewDto>(),
             _ => StoreInventoryResult<ReorderOverviewDto>.Ok(await queries.BuildOverviewAsync(op, scope)),
         };
+    }
+
+    /// <summary>这家店上一次重算（成没成都算）还在冷却期里时，返回还要等几分钟；否则为空。</summary>
+    private async Task<int?> GetCooldownMinutesAsync(string storeCode)
+    {
+        var completed = await _db.Queryable<StoreReorderRun>()
+            .Where(run => run.StoreCode == storeCode)
+            .OrderBy(run => run.CompletedAtUtc, OrderByType.Desc)
+            .Take(1)
+            .Select(run => run.CompletedAtUtc)
+            .ToListAsync();
+        if (completed.Count == 0)
+        {
+            return null;
+        }
+        var remaining = ManualRefreshCooldown - (timeProvider.GetUtcNow().UtcDateTime - completed[0]);
+        // 时钟往回拨过（记录在「将来」）的不算，免得一直点不了。
+        return remaining > TimeSpan.Zero && remaining <= ManualRefreshCooldown
+            ? (int)Math.Ceiling(remaining.TotalMinutes)
+            : null;
     }
 
     public async Task<StoreInventoryResult<ReorderPlacedOrderDto>> PlaceOrderAsync(StoreReorderOperator op, PlaceReorderRequest request)
@@ -111,22 +162,25 @@ internal sealed class StoreReorderCommandService(
         {
             return Invalid<ReorderPlacedOrderDto>($"备注最多 {MaxNoteLength} 个字");
         }
-        // 同一个商品填了两行的合成一行。
-        var quantities = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
-        foreach (var line in request.Lines ?? [])
+        var lines = request.Lines ?? [];
+        // 先按原始行数拦：合并之后再数的话，同一个商品拆成几万行也进得来。
+        if (lines.Count is 0 or > MaxLines)
         {
-            if (Normalize(line.ProductCode) is not { } productCode
+            return Invalid<ReorderPlacedOrderDto>(lines.Count == 0 ? "请至少选一个商品" : $"一次最多 {MaxLines} 个商品");
+        }
+        // 同一个商品填了两行的合成一行；合起来的数量也不能超过单行上限。
+        var quantities = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in lines)
+        {
+            if (line == null
+                || Normalize(line.ProductCode) is not { } productCode
                 || line.Quantity <= 0
-                || line.Quantity > MaxLineQuantity
-                || line.Quantity != Math.Round(line.Quantity, 2))
+                || line.Quantity != Math.Round(line.Quantity, 2)
+                || quantities.GetValueOrDefault(productCode) + line.Quantity > MaxLineQuantity)
             {
                 return Invalid<ReorderPlacedOrderDto>("订货数量要大于 0，最多两位小数");
             }
             quantities[productCode] = quantities.GetValueOrDefault(productCode) + line.Quantity;
-        }
-        if (quantities.Count is 0 or > MaxLines)
-        {
-            return Invalid<ReorderPlacedOrderDto>(quantities.Count == 0 ? "请至少选一个商品" : $"一次最多 {MaxLines} 个商品");
         }
         var (scope, error) = await queries.ResolveAsync(op, request.StoreCode);
         if (scope == null)
@@ -149,6 +203,12 @@ internal sealed class StoreReorderCommandService(
         var now = timeProvider.GetUtcNow().UtcDateTime;
         return await WithStoreLockAsync(storeCode, async () =>
         {
+            // 连点了两下、网络不好又发了一遍：同一个人刚给这家供应商标过一模一样的一笔，就当是同一笔，把那一笔还给他。
+            // 记成两笔的话，货到只冲掉先下的那笔，另一笔要挂满 30 天，这些商品的已订未到一直多算一份。
+            if (await FindJustPlacedAsync(storeCode, supplierCode, op.UserGuid, quantities, now) is { } duplicate)
+            {
+                return StoreInventoryResult<ReorderPlacedOrderDto>.Ok((await queries.BuildPlacedOrdersAsync(scope, [duplicate])).Single());
+            }
             var order = new StoreReorderPlacedOrder
             {
                 PlacedOrderGuid = Guid.NewGuid().ToString("N"),
@@ -186,6 +246,31 @@ internal sealed class StoreReorderCommandService(
             await calculator.RefreshOnOrderAsync(scope.Setting, today, lines.Select(line => line.ProductCode).ToList());
             return StoreInventoryResult<ReorderPlacedOrderDto>.Ok((await queries.BuildPlacedOrdersAsync(scope, [order])).Single());
         });
+    }
+
+    /// <summary>这个人在这家店刚标过的、还在等货的、和这次一模一样的一笔（供应商、商品、数量都一样）；没有为空。要在拿着分店锁时查。</summary>
+    private async Task<StoreReorderPlacedOrder?> FindJustPlacedAsync(
+        string storeCode, string supplierCode, string? userGuid, IReadOnlyDictionary<string, decimal> quantities, DateTime now)
+    {
+        var since = now - DuplicateOrderWindow;
+        var open = StoreReorderPlacedOrderStatuses.Open;
+        var lineCount = quantities.Count;
+        var recent = await _db.Queryable<StoreReorderPlacedOrder>()
+            .Where(order => order.StoreCode == storeCode && order.SupplierCode == supplierCode && order.Status == open
+                && order.CreatedByUserGuid == userGuid && order.CreatedAtUtc >= since && order.LineCount == lineCount)
+            .OrderBy(order => order.CreatedAtUtc, OrderByType.Desc)
+            .ToListAsync();
+        foreach (var order in recent)
+        {
+            var guid = order.PlacedOrderGuid;
+            var lines = await _db.Queryable<StoreReorderPlacedOrderLine>().Where(line => line.PlacedOrderGuid == guid).ToListAsync();
+            if (lines.Count == lineCount
+                && lines.All(line => quantities.TryGetValue(line.ProductCode.Trim(), out var quantity) && quantity == line.Quantity))
+            {
+                return order;
+            }
+        }
+        return null;
     }
 
     public async Task<StoreInventoryResult<ReorderPlacedOrderDto>> CancelPlacedOrderAsync(StoreReorderOperator op, string? placedOrderGuid)
@@ -464,17 +549,33 @@ internal sealed class StoreReorderCommandService(
             return StoreInventoryResult<bool>.Fail(404, StoreReorderErrorCodes.ExclusionNotFound, "没有找到这条记录");
         }
         // 总部排除的只有总部能撤；分店点的「不要」，这家店的人和总部都能撤。
-        if (row.StoreCode.Length == 0 ? !op.CanManage : op.Inventory.Find(row.StoreCode) == null)
+        if (row.StoreCode.Length == 0)
         {
-            return Denied<bool>("当前账号不能撤销这条记录");
+            if (!op.CanManage)
+            {
+                return Denied<bool>("当前账号不能撤销这条记录");
+            }
+        }
+        else
+        {
+            // 分店的记录和这家店别的操作一样，先过账号范围和启用开关：库存关掉之后，这家店的订货推荐什么都不能动。
+            var (scope, error) = await queries.ResolveAsync(op, row.StoreCode);
+            if (scope == null)
+            {
+                return StoreInventoryResult<bool>.Fail(error!);
+            }
         }
         if (row.IsActive)
         {
-            row.IsActive = false;
-            row.RevokedByName = op.Name;
-            row.RevokedAtUtc = timeProvider.GetUtcNow().UtcDateTime;
-            await _db.Updateable(row)
-                .UpdateColumns(item => new { item.IsActive, item.RevokedByName, item.RevokedAtUtc })
+            // 这家店（或总部）对这个商品生效的记录一起撤。正常只有一条；总部那边没有分店锁，
+            // 两个人同时排除同一个商品会各留一条，只撤点到的这一条的话，另一条还在悄悄生效。
+            var owner = row.StoreCode;
+            var productCode = row.ProductCode;
+            var name = op.Name;
+            var now = timeProvider.GetUtcNow().UtcDateTime;
+            await _db.Updateable<StoreReorderDismissal>()
+                .SetColumns(item => new StoreReorderDismissal { IsActive = false, RevokedByName = name, RevokedAtUtc = now })
+                .Where(item => item.IsActive && item.StoreCode == owner && item.ProductCode == productCode)
                 .ExecuteCommandAsync();
         }
         return StoreInventoryResult<bool>.Ok(true);
@@ -525,7 +626,7 @@ internal sealed class StoreReorderCommandService(
         foreach (var row in opportunities)
         {
             row.MinOrderQuantity = inner;
-            row.FirstOrderQuantity = StoreReorderRules.FirstOrder(row.AverageStoreDailySales, row.StoreScaleFactor, row.CoverDays, inner);
+            row.FirstOrderQuantity = StoreReorderRules.FirstOrder(row.AverageStoreSales28Days, row.StoreScaleFactor, row.CoverDays, inner);
             await _db.Updateable(row).UpdateColumns(item => new { item.MinOrderQuantity, item.FirstOrderQuantity }).ExecuteCommandAsync();
         }
     }
@@ -615,4 +716,16 @@ internal sealed class StoreReorderCommandService(
         StoreInventoryResult<T>.Fail(404, StoreReorderErrorCodes.OpportunityNotFound, "这个商品已经不在推荐里了，刷新后再看");
 
     private static string? Normalize(string? value) => StoreReorderQueryService.Normalize(value);
+}
+
+/// <summary>
+/// 本进程里哪几家店正在手工重算（单例）。只挡重复的读：写的先后仍由数据库里的分店锁排队，多实例时各实例各挡各的。
+/// </summary>
+internal sealed class StoreReorderRefreshGate
+{
+    private readonly ConcurrentDictionary<string, byte> _running = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool TryEnter(string storeCode) => _running.TryAdd(storeCode, 0);
+
+    public void Exit(string storeCode) => _running.TryRemove(storeCode, out _);
 }

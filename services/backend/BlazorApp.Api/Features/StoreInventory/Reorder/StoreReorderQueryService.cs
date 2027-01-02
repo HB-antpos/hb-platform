@@ -1,4 +1,5 @@
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Services.React;
 using BlazorApp.Shared.Models;
 using SqlSugar;
 
@@ -48,6 +49,9 @@ internal sealed class StoreReorderQueryService(
 {
     /// <summary>页面一次几十行；上限放宽是给翻页导出用的，整张表一次取用 All。</summary>
     private const int MaxPageSize = 500;
+
+    /// <summary>页码收个上限：再大也翻不到数据，还会让偏移量（页码 × 每页行数）溢出。</summary>
+    private const int MaxPage = 100_000;
     private const int DefaultOpportunityLimit = 30;
     private const int MaxPlacedOrders = 100;
     private const int PlacedOrderHistoryDays = 60;
@@ -57,6 +61,22 @@ internal sealed class StoreReorderQueryService(
 
     private readonly ISqlSugarClient _db = context.Db;
     private readonly StoreInventoryReader _reader = new(context.Db);
+
+    /// <summary>
+    /// 读建议和机会这两张清单都走这里。重算是在一个事务里「整店先删、再一批批插」，而事务外的查询默认带 NOLOCK：
+    /// 正好撞上的话会读到删了一半、插了一半的清单，导出也会拿到不全的表。
+    /// 放进快照里读，拿到的要么是上一版、要么是新一版，也不用等重算放锁。已经在事务里（拿着分店锁）时按调用方的来。
+    /// </summary>
+    private Task<T> ReadVersionAsync<T>(Func<Task<T>> read) => SqlServerSnapshotRead.ExecuteAsync(_db, read);
+
+    private sealed class OverviewRow
+    {
+        public string SupplierCode { get; set; } = string.Empty;
+        public int Status { get; set; }
+        public int SuggestedQuantity { get; set; }
+        public decimal? PurchasePrice { get; set; }
+        public decimal? DaysOfCover { get; set; }
+    }
 
     public async Task<ReorderStoresDto> GetStoresAsync(StoreReorderOperator op)
     {
@@ -86,25 +106,35 @@ internal sealed class StoreReorderQueryService(
     {
         var code = scope.StoreCode;
         var succeeded = StoreReorderRunStatuses.Succeeded;
-        var lastSuccess = await _db.Queryable<StoreReorderRun>()
-            .Where(run => run.StoreCode == code && run.Status == succeeded)
-            .OrderBy(run => run.RunDate, OrderByType.Desc)
-            .FirstAsync();
-        var latest = await _db.Queryable<StoreReorderRun>()
-            .Where(run => run.StoreCode == code)
-            .OrderBy(run => run.RunDate, OrderByType.Desc)
-            .FirstAsync();
-
-        var suggestions = (await _db.Queryable<StoreReorderSuggestion>()
-            .Where(row => row.StoreCode == code)
-            .Select(row => new { row.SupplierCode, row.Status, row.SuggestedQuantity, row.PurchasePrice, row.DaysOfCover })
-            .ToListAsync())
-            .ToLookup(row => row.SupplierCode.Trim(), StringComparer.OrdinalIgnoreCase);
-        var opportunities = (await _db.Queryable<StoreReorderOpportunity>()
-            .Where(row => row.StoreCode == code)
-            .Select(row => row.SupplierCode)
-            .ToListAsync())
-            .ToLookup(supplierCode => supplierCode.Trim(), StringComparer.OrdinalIgnoreCase);
+        // 这几样是重算在一个事务里一起换掉的，一起在快照里读：看到的要么都是上一版，要么都是新一版。
+        var version = await ReadVersionAsync(async () => (
+            LastSuccess: await _db.Queryable<StoreReorderRun>().With(SqlWith.Null)
+                .Where(run => run.StoreCode == code && run.Status == succeeded)
+                .OrderBy(run => run.RunDate, OrderByType.Desc)
+                .FirstAsync(),
+            Latest: await _db.Queryable<StoreReorderRun>().With(SqlWith.Null)
+                .Where(run => run.StoreCode == code)
+                .OrderBy(run => run.RunDate, OrderByType.Desc)
+                .FirstAsync(),
+            Suggestions: await _db.Queryable<StoreReorderSuggestion>().With(SqlWith.Null)
+                .Where(row => row.StoreCode == code)
+                .Select(row => new OverviewRow
+                {
+                    SupplierCode = row.SupplierCode,
+                    Status = row.Status,
+                    SuggestedQuantity = row.SuggestedQuantity,
+                    PurchasePrice = row.PurchasePrice,
+                    DaysOfCover = row.DaysOfCover,
+                })
+                .ToListAsync(),
+            Opportunities: await _db.Queryable<StoreReorderOpportunity>().With(SqlWith.Null)
+                .Where(row => row.StoreCode == code)
+                .Select(row => row.SupplierCode)
+                .ToListAsync()));
+        var lastSuccess = version.LastSuccess;
+        var latest = version.Latest;
+        var suggestions = version.Suggestions.ToLookup(row => row.SupplierCode.Trim(), StringComparer.OrdinalIgnoreCase);
+        var opportunities = version.Opportunities.ToLookup(supplierCode => supplierCode.Trim(), StringComparer.OrdinalIgnoreCase);
         var open = StoreReorderPlacedOrderStatuses.Open;
         var placed = (await _db.Queryable<StoreReorderPlacedOrder>()
             .Where(order => order.StoreCode == code && order.Status == open)
@@ -168,7 +198,13 @@ internal sealed class StoreReorderQueryService(
             RunDate = ToDateOnly(lastSuccess?.RunDate),
             CalculatedAt = lastSuccess == null ? null : scope.ToLocal(lastSuccess.CompletedAtUtc),
             Today = DateOnly.FromDateTime(scope.LocalNow),
-            LastError = op.CanManage && latest is { Status: StoreReorderRunStatuses.Failed } ? latest.ErrorMessage : null,
+            // 只给大类：报错原文可能带表名、键值，留在重算记录和日志里，不给页面。
+            LastError = op.CanManage && latest is { Status: StoreReorderRunStatuses.Failed }
+                ? StoreReorderFailureKinds.Classify(latest.ErrorMessage)
+                : null,
+            LastFailedAt = op.CanManage && latest is { Status: StoreReorderRunStatuses.Failed }
+                ? scope.ToLocal(latest.CompletedAtUtc)
+                : null,
             CanSeeCost = op.CanSeeCost,
             CanManage = op.CanManage,
             DueCount = suppliers.Sum(supplier => supplier.DueCount),
@@ -197,15 +233,19 @@ internal sealed class StoreReorderQueryService(
         var supplierCode = Normalize(query.SupplierCode);
         var keyword = Normalize(query.Keyword);
         var orderableOnly = query.OrderableOnly;
-        var rows = await _db.Queryable<StoreReorderSuggestion>()
-            .Where(row => row.StoreCode == code)
-            .WhereIF(supplierCode != null, row => row.SupplierCode == supplierCode)
-            .WhereIF(statusValue != null, row => row.Status == statusValue)
-            .WhereIF(orderableOnly, row => row.SuggestedQuantity > 0)
-            .ToListAsync();
-        if (keyword != null)
+        var rows = await ReadVersionAsync(async () =>
         {
-            var matched = (await _db.Queryable<StoreReorderSuggestion>()
+            var found = await _db.Queryable<StoreReorderSuggestion>().With(SqlWith.Null)
+                .Where(row => row.StoreCode == code)
+                .WhereIF(supplierCode != null, row => row.SupplierCode == supplierCode)
+                .WhereIF(statusValue != null, row => row.Status == statusValue)
+                .WhereIF(orderableOnly, row => row.SuggestedQuantity > 0)
+                .ToListAsync();
+            if (keyword == null)
+            {
+                return found;
+            }
+            var matched = (await _db.Queryable<StoreReorderSuggestion>().With(SqlWith.Null)
                 .InnerJoin<Product>((row, product) => row.ProductCode == product.ProductCode)
                 .Where((row, product) => row.StoreCode == code && !product.IsDeleted
                     && (row.ProductCode.Contains(keyword)
@@ -215,8 +255,8 @@ internal sealed class StoreReorderQueryService(
                 .Select((row, product) => row.ProductCode)
                 .ToListAsync())
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            rows = rows.Where(row => matched.Contains(row.ProductCode)).ToList();
-        }
+            return found.Where(row => matched.Contains(row.ProductCode)).ToList();
+        });
 
         // 该订了的在最前、最紧的排第一；已订够了的跟在后面（也是缺货，只是货在路上），然后是可以等、库存没数。
         var ordered = rows
@@ -227,7 +267,7 @@ internal sealed class StoreReorderQueryService(
             .ToList();
         var (page, pageSize) = query.All
             ? (1, Math.Max(1, ordered.Count))
-            : StoreInventoryPaging.Normalize(query.Page, query.PageSize, MaxPageSize);
+            : Paging(query.Page, query.PageSize);
         var shown = ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList();
         var products = await _reader.LoadProductsAsync(shown.Select(row => row.ProductCode));
         var supplierName = supplierCode == null
@@ -256,10 +296,10 @@ internal sealed class StoreReorderQueryService(
             return StoreInventoryResult<ReorderOpportunityListDto>.Fail(error!);
         }
         var code = scope.StoreCode;
-        var rows = await _db.Queryable<StoreReorderOpportunity>()
+        var rows = await ReadVersionAsync(() => _db.Queryable<StoreReorderOpportunity>().With(SqlWith.Null)
             .Where(row => row.StoreCode == code && row.SupplierCode == supplier)
             .OrderBy(row => row.Rank)
-            .ToListAsync();
+            .ToListAsync());
         var take = Math.Clamp(limit ?? DefaultOpportunityLimit, 1, StoreReorderOpportunityFinder.MaxPerSupplier);
         // 已加入订货的一定带上：不然加进去的商品排在后面就看不到、也撤不回来了。
         var shown = rows
@@ -440,7 +480,7 @@ internal sealed class StoreReorderQueryService(
         {
             return StoreInventoryResult<ReorderInnerMismatchPageDto>.Fail(403, StoreInventoryErrorCodes.NotAllowed, "只有总部能核对最小订货量");
         }
-        var (pageNumber, size) = StoreInventoryPaging.Normalize(page, pageSize, MaxPageSize);
+        var (pageNumber, size) = Paging(page, pageSize);
         var word = Normalize(keyword);
         RefAsync<int> total = 0;
         var rows = await _db.Queryable<ProductOrderInner>()
@@ -618,6 +658,12 @@ internal sealed class StoreReorderQueryService(
     private static decimal Round2(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
     private static DateOnly? ToDateOnly(DateTime? value) => value is { } date ? DateOnly.FromDateTime(date) : null;
+
+    private static (int Page, int PageSize) Paging(int page, int pageSize)
+    {
+        var (number, size) = StoreInventoryPaging.Normalize(page, pageSize, MaxPageSize);
+        return (Math.Min(number, MaxPage), size);
+    }
 
     internal static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

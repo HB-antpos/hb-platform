@@ -42,6 +42,8 @@ internal sealed class StoreReorderTestDatabase : IDisposable
             Db.Ado.ExecuteCommand(StoreReorderSchema.VerifySql);
         }
         Db.CodeFirst.InitTables(typeof(HolidayProduct));
+        // 定时任务的几张表：任务要用租约；页面上手工「重新计算」也要先看销量全量刷新是不是在跑（读任务日志）。
+        Data.AddScheduledTaskTables();
         Db.Insertable(new HBLocalSupplier { Guid = "supplier-112", LocalSupplierCode = Supplier, Name = "Aussie Supplier" }).ExecuteCommand();
     }
 
@@ -56,7 +58,13 @@ internal sealed class StoreReorderTestDatabase : IDisposable
         new(Data.Context, Forecasts, Inners, Finder, Data.Clock, NullLogger<StoreReorderCalculator>.Instance);
 
     public StoreReorderQueryService Queries => new(Data.Context, Inners, Data.Clock);
-    public StoreReorderCommandService Commands => new(Data.Context, Queries, Calculator, Inners, Data.Clock);
+    /// <summary>一个测试库一把闸，好比一个进程：各测试类并行跑，互不相干。</summary>
+    public StoreReorderRefreshGate RefreshGate { get; } = new();
+
+    public StoreInventoryRefresher Refresher =>
+        new(Data.Context, Data.PosmContext, Data.Clock, NullLogger<StoreInventoryRefresher>.Instance);
+
+    public StoreReorderCommandService Commands => new(Data.Context, Queries, Calculator, Inners, Refresher, RefreshGate, Data.Clock);
 
     /// <summary>店长：自己的店，能看进货价。</summary>
     public static StoreReorderOperator Manager(string storeCode = StoreCode) => new(Operator(storeCode, canReceive: false), CanSeeCost: true);
@@ -215,6 +223,23 @@ internal sealed class StoreReorderTestDatabase : IDisposable
 
     public Task<StoreReorderRunResult> RunAsync(string storeCode = StoreCode) =>
         Calculator.RunAsync(storeCode, StoreReorderRunTriggers.Scheduled, null, CancellationToken.None);
+
+    /// <summary>
+    /// 整店重算分两段跑，中间插一件事：第一段（不拿锁）读完数之后、第二段拿锁写入之前，店里或总部又做了点什么。
+    /// 用来测重算读数的那几十秒里别人的操作会不会被旧数盖掉。
+    /// </summary>
+    public async Task<StoreReorderRunResult> RunWithAsync(Func<Task> meanwhile, string storeCode = StoreCode)
+    {
+        var calculator = Calculator;
+        var setting = Db.Queryable<StoreStockSetting>().Single(row => row.StoreCode == storeCode);
+        var plan = await calculator.PrepareAsync(setting, CancellationToken.None);
+        await meanwhile();
+        return await calculator.ApplyAsync(
+            plan, StoreReorderRunTriggers.Scheduled, null, Data.Clock.GetUtcNow().UtcDateTime, System.Diagnostics.Stopwatch.StartNew());
+    }
+
+    /// <summary>过了几分钟（默认够过手工重算的冷却期）。</summary>
+    public void Wait(int minutes = 3) => Data.Clock.Now = Data.Clock.Now.AddMinutes(minutes);
 
     /// <summary>到了另一天：时钟拨到那天悉尼 14:30，库存也算到了那天。</summary>
     public void GoTo(DateTime date)

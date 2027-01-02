@@ -101,11 +101,67 @@ public sealed class StoreReorderOpportunityTests : IDisposable
         var found = Assert.Single(await _db.Finder.FindAsync(StoreCode, null, Today));
 
         Assert.Equal(("X1", StoreCode, Supplier, 8, 1.5m, 1.2m, 12, 60), (found.ProductCode, found.StoreCode, found.SupplierCode, found.SellingStoreCount, found.AverageStoreDailySales, found.StoreScaleFactor, found.MinOrderQuantity, found.FirstOrderQuantity));
-        Assert.Equal(found, Assert.Single(await _db.Finder.FindAsync(StoreCode, ["x1", "NO-SUCH"], Today)));
+        // 只问几个商品时全公司的销量只读这几个的，结果和整店查出来的那一条一模一样。
+        Assert.Equal(found, Assert.Single(await _db.Finder.FindAsync(StoreCode, ["X1", "NO-SUCH"], Today)));
+        Assert.Empty(await _db.Finder.FindAsync(StoreCode, [], Today));
         Assert.Empty(await _db.Finder.FindAsync(StoreCode, ["NO-SUCH"], Today));
         // 另一家店没从这个供应商进过货，不推荐给它。
         Assert.Empty(await _db.Finder.FindAsync(OtherStoreCode, ["X1"], Today));
         Assert.Equal(0, Data.Db.Queryable<StoreReorderOpportunity>().Count());
+    }
+
+    [Fact]
+    public async Task 重算读数的时候店里点了不要或者总部排除了_不会被这一版写回清单()
+    {
+        Data.Enable();
+        foreach (var code in new[] { "X1", "X2", "X3" })
+        {
+            Data.AddProduct(code, supplierCode: Supplier);
+            _db.AddSellingStores(code);
+        }
+        AddSupplierHistory();
+        Assert.Equal(["X1", "X2", "X3"], await RecommendedAsync());
+
+        // 重算读完数（三个都在清单上）之后、写入之前：店员对 X1 点了「不要」，总部排除了 X2。
+        await _db.RunWithAsync(async () =>
+        {
+            Success(await _db.Commands.DismissOpportunityAsync(Staff(), Request("X1")));
+            Success(await _db.Commands.AddExclusionAsync(HeadOffice, new AddReorderExclusionRequest { ProductCode = "X2" }));
+        });
+
+        Assert.Equal(["X3"], Data.Db.Queryable<StoreReorderOpportunity>().ToList().Select(row => row.ProductCode));
+
+        // 这期间本店刚进了 X3 的货（有了库存数据）：它不再是「本店没有」。
+        await _db.RunWithAsync(() =>
+        {
+            _db.SetStock("X3", 6m);
+            return Task.CompletedTask;
+        });
+        Assert.Equal(0, Data.Db.Queryable<StoreReorderOpportunity>().Count());
+    }
+
+    [Fact]
+    public async Task 撤销排除_同一个商品万一有两条生效的_一起撤()
+    {
+        Data.AddProduct("X1", supplierCode: Supplier);
+        // 总部排除不拿分店锁：两个人同时排除同一个商品，会各留一条生效的。
+        foreach (var guid in new[] { "d1", "d2" })
+        {
+            Data.Db.Insertable(new StoreReorderDismissal
+            {
+                DismissalGuid = guid,
+                StoreCode = string.Empty,
+                ProductCode = "X1",
+                IsActive = true,
+                CreatedByName = "Amy",
+                CreatedAtUtc = Data.Clock.GetUtcNow().UtcDateTime,
+            }).ExecuteCommand();
+        }
+
+        Assert.True(Success(await _db.Commands.RevokeExclusionAsync(HeadOffice, "d1")));
+
+        // 只撤点到的那一条的话，另一条还在悄悄生效，这个商品照样不推荐。
+        Assert.All(Data.Db.Queryable<StoreReorderDismissal>().ToList(), row => Assert.Equal((false, "Amy"), (row.IsActive, row.RevokedByName)));
     }
 
     [Fact]
@@ -118,7 +174,8 @@ public sealed class StoreReorderOpportunityTests : IDisposable
         AddSupplierHistory();
         _db.AddSellingStores("X1");
         _db.AddSellingStores("X2");
-        string[] asked = ["X1", "x2", "NO-SUCH"];
+        // 只问几个商品时全公司销量按这几个编码去查：大小写由数据库的排序规则管（真库不分大小写，那边的测试用小写查过）。
+        string[] asked = ["X1", "X2", "NO-SUCH"];
 
         var found = await _db.Finder.FindManyAsync([StoreCode, OtherStoreCode, StoreCode], asked, Today);
 
@@ -432,7 +489,13 @@ public sealed class StoreReorderOpportunityTests : IDisposable
 
         // 点错了可以撤：下次重算重新出现。别的店的人撤不了。
         var foreign = await _db.Commands.RevokeExclusionAsync(Manager(OtherStoreCode), again.ExclusionGuid);
-        Assert.Equal((403, StoreInventoryErrorCodes.NotAllowed), (foreign.StatusCode, foreign.ErrorCode));
+        Assert.Equal((403, StoreInventoryErrorCodes.StoreNotAllowed), (foreign.StatusCode, foreign.ErrorCode));
+        // 这家店的库存关掉之后，订货推荐什么都不能动，撤销也一样；重新打开后才能撤。
+        Data.Db.Updateable<StoreStockSetting>().SetColumns(row => row.IsEnabled == false).Where(row => row.StoreCode == StoreCode).ExecuteCommand();
+        var closed = await _db.Commands.RevokeExclusionAsync(Manager(), again.ExclusionGuid);
+        Assert.Equal((409, StoreInventoryErrorCodes.NotEnabled), (closed.StatusCode, closed.ErrorCode));
+        Assert.True(Data.Db.Queryable<StoreReorderDismissal>().Single().IsActive);
+        Data.Db.Updateable<StoreStockSetting>().SetColumns(row => row.IsEnabled == true).Where(row => row.StoreCode == StoreCode).ExecuteCommand();
         Assert.True(Success(await _db.Commands.RevokeExclusionAsync(Manager(), again.ExclusionGuid)));
         Assert.Equal(["X1"], await RecommendedAsync());
         Assert.Equal((404, StoreReorderErrorCodes.ExclusionNotFound), await RevokeMissingAsync());

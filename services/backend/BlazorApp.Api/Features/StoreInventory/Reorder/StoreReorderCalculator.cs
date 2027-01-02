@@ -22,6 +22,8 @@ internal sealed record StoreReorderRunResult(StoreReorderRunOutcome Outcome, int
 /// 算一家店的订货推荐和别店好卖（方案 3.9）。每天开门前由 StoreReorderWorker 逐店调用，页面上点「刷新」也走这里。
 /// 分两段：先在事务外把销量、档案、全公司的数读好算好（慢的都在这里），
 /// 再拿着这家店的锁结算「已下单」、算已订未到、把整店的结果换掉。中途失败不会留下半截结果。
+/// 第一段可能要几十秒，这期间店里照常入库、下单、点「不要」，所以拿到锁之后把会和这些操作撞上的几样重新读一遍
+/// （库存设置、单据清单、库存、排除清单），不拿第一段的旧数往回写。
 /// </summary>
 internal sealed class StoreReorderCalculator(
     SqlSugarContext context,
@@ -33,6 +35,9 @@ internal sealed class StoreReorderCalculator(
 )
 {
     private const int RowsPerWrite = 200;
+
+    /// <summary>写失败记录时等锁等多久：等不到就不记了，不为了一条记录陪着别处的重算等。</summary>
+    private const int FailureLockTimeoutMs = 2_000;
 
     private readonly ISqlSugarClient _db = context.Db;
     private readonly StoreInventoryReader _reader = new(context.Db);
@@ -52,7 +57,7 @@ internal sealed class StoreReorderCalculator(
         var elapsed = Stopwatch.StartNew();
         try
         {
-            var plan = await PrepareAsync(setting, runDate, cancellationToken);
+            var plan = await PrepareAsync(setting, cancellationToken);
             var result = await ApplyAsync(plan, trigger, triggeredByName, startedAt, elapsed);
             logger.LogInformation(
                 "订货推荐已重算: Store={StoreCode}, Date={RunDate:yyyy-MM-dd}, Outcome={Outcome}, Suggestions={Suggestions}, Opportunities={Opportunities}, ElapsedMs={ElapsedMs}",
@@ -61,16 +66,48 @@ internal sealed class StoreReorderCalculator(
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            // 记下失败和次数：任务当天最多再试几次，页面上也看得到上次是什么时候、为什么没算出来。
-            await SaveRunAsync(
-                setting.StoreCode, runDate, StoreReorderRunStatuses.Failed, trigger, triggeredByName, startedAt, elapsed, 0, 0, exception.Message);
+            await SaveFailureAsync(setting.StoreCode, runDate, trigger, triggeredByName, startedAt, elapsed, exception.Message);
             throw;
         }
     }
 
-    private async Task<Plan> PrepareAsync(StoreStockSetting setting, DateTime runDate, CancellationToken cancellationToken)
+    /// <summary>
+    /// 记下失败和次数：任务隔一阵再试、当天最多试几次，页面上也看得到上次是什么时候没算出来。
+    /// 和成功的那条一样拿着这家店的锁写：两处同时算同一家店时，失败的一方不会盖掉另一方刚写的成功，也不会两边抢着插同一行。
+    /// 拿不到锁（别处正在算这家店）就不记了，它算完会写自己的结果。记不上不能盖掉原来的报错。
+    /// </summary>
+    private async Task SaveFailureAsync(
+        string storeCode, DateTime runDate, int trigger, string? triggeredByName, DateTime startedAt, Stopwatch elapsed, string error)
+    {
+        try
+        {
+            await _db.Ado.BeginTranAsync();
+            try
+            {
+                if (await StoreReorderLock.TryAcquireAsync(_db, storeCode, FailureLockTimeoutMs))
+                {
+                    await SaveRunAsync(
+                        storeCode, runDate, StoreReorderRunStatuses.Failed, trigger, triggeredByName, startedAt, elapsed, 0, 0, error);
+                }
+                await _db.Ado.CommitTranAsync();
+            }
+            catch
+            {
+                await _db.Ado.RollbackTranAsync();
+                throw;
+            }
+        }
+        catch (Exception saveError)
+        {
+            logger.LogError(saveError, "订货推荐的失败记录没写上: Store={StoreCode}, Date={RunDate:yyyy-MM-dd}", storeCode, runDate);
+        }
+    }
+
+    /// <summary>第一段：不拿锁、不开事务，把慢的都读好算好。</summary>
+    internal async Task<Plan> PrepareAsync(StoreStockSetting setting, CancellationToken cancellationToken)
     {
         var storeCode = setting.StoreCode;
+        var runDate = setting.StockDate!.Value.Date;
         var settings = await new StoreReorderSettingsReader(_db).LoadAsync(storeCode);
         var stocks = (await _reader.LoadStocksAsync(storeCode)).Where(row => row.IsActive).ToList();
         var documents = await _reader.LoadDocumentsAsync(storeCode);
@@ -96,18 +133,18 @@ internal sealed class StoreReorderCalculator(
             setting,
             runDate,
             settings,
-            documents,
             stockProducts,
             products,
             await _products.LoadPricesAsync(storeCode, products),
             await inners.GetEffectiveAsync(candidates, cancellationToken),
             delisted,
-            stocks.ToLookup(row => row.ProductCode, StringComparer.OrdinalIgnoreCase),
             forecast,
             opportunities);
     }
 
-    private async Task<StoreReorderRunResult> ApplyAsync(Plan plan, int trigger, string? triggeredByName, DateTime startedAt, Stopwatch elapsed)
+    /// <summary>第二段：拿着这家店的锁，把整店的结果换成新的一版。</summary>
+    internal async Task<StoreReorderRunResult> ApplyAsync(
+        Plan plan, int trigger, string? triggeredByName, DateTime startedAt, Stopwatch elapsed)
     {
         var storeCode = plan.Setting.StoreCode;
         await _db.Ado.BeginTranAsync();
@@ -118,14 +155,30 @@ internal sealed class StoreReorderCalculator(
                 await _db.Ado.RollbackTranAsync();
                 return new StoreReorderRunResult(StoreReorderRunOutcome.Busy);
             }
+            // 第一段读数的这段时间里，总部关了这家店的库存、改了启用日（库存要整店重算）或者库存已经算到了另一天：
+            // 手上这一版是按旧库存算的，不能写进去、更不能记成「今天算过了」。等库存算好，下一轮再来。
+            var setting = await _db.Queryable<StoreStockSetting>().FirstAsync(item => item.StoreCode == storeCode);
+            if (setting is not { IsEnabled: true }
+                || setting.StockDate?.Date != plan.RunDate
+                || setting.EnabledDate != plan.Setting.EnabledDate)
+            {
+                await _db.Ado.RollbackTranAsync();
+                return new StoreReorderRunResult(StoreReorderRunOutcome.NotReady);
+            }
             var now = timeProvider.GetUtcNow().UtcDateTime;
             // 先把到货的、过期的「已下单」结掉，再算已订未到：拿着锁算，这时点的「已下单」不会丢。
             await new StoreReorderPlacedOrderSettler(_db).SettleAsync(storeCode, plan.RunDate, now);
-            var onOrder = await _onOrder.LoadAsync(
-                storeCode, plan.RunDate, plan.Setting.EnabledDate.Date, plan.Documents, plan.StockProducts);
+            // 单据清单要现读：第一段之后才完成的仓库订单已经不在「配货中」里，旧清单里又还没有它，
+            // 用旧清单的话这张单两头都找不到，整张单的数量会从已订未到里消失，建议量就多出这么多。
+            var documents = await _reader.LoadDocumentsAsync(storeCode);
+            var onOrder = await _onOrder.LoadAsync(storeCode, plan.RunDate, setting.EnabledDate.Date, documents, plan.StockProducts);
+            // 库存也现读：第一段读数的时候入了库的货，单据已经不算在路上了，库存还用入库前读的话两头都没算它，
+            // 建议量会多出这一批，照着订就是重复订货。排在单据之后读：这中间再有人入库，顶多这批货算重一次（少订一点，
+            // 下次重算就对了），不会两头落空。
+            var stocks = GroupStocks((await _reader.LoadStocksAsync(storeCode)).Where(row => row.IsActive));
 
-            var suggestions = BuildSuggestions(plan, onOrder, now);
-            var opportunities = await BuildOpportunitiesAsync(plan, onOrder, now);
+            var suggestions = BuildSuggestions(plan, stocks, onOrder, now);
+            var opportunities = await BuildOpportunitiesAsync(plan, stocks, onOrder, now);
             await _db.Deleteable<StoreReorderSuggestion>().Where(row => row.StoreCode == storeCode).ExecuteCommandAsync();
             foreach (var chunk in suggestions.Chunk(RowsPerWrite))
             {
@@ -149,7 +202,13 @@ internal sealed class StoreReorderCalculator(
         }
     }
 
-    private static List<StoreReorderSuggestion> BuildSuggestions(Plan plan, IReadOnlyDictionary<string, OnOrder> onOrder, DateTime now)
+    private static Dictionary<string, List<StoreStock>> GroupStocks(IEnumerable<StoreStock> stocks) =>
+        stocks
+            .GroupBy(row => row.ProductCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
+
+    private static List<StoreReorderSuggestion> BuildSuggestions(
+        Plan plan, IReadOnlyDictionary<string, List<StoreStock>> stocks, IReadOnlyDictionary<string, OnOrder> onOrder, DateTime now)
     {
         var rows = new List<StoreReorderSuggestion>();
         foreach (var (code, stockProduct) in plan.StockProducts)
@@ -163,7 +222,7 @@ internal sealed class StoreReorderCalculator(
                 continue;
             }
             // 当前库存和来源只从库存的读取入口拿：套装是各子项合计折成套，来源取子项里最不可信的那种。
-            var stock = StockFigures.BuildItem(stockProduct, plan.Stocks[code], null);
+            var stock = StockFigures.BuildItem(stockProduct, stocks.GetValueOrDefault(code) ?? [], null);
             var hasStock = stock.Source != StoreInventoryCodes.NoStock;
             var forecast = plan.Forecasts.GetValueOrDefault(code) ?? SalesForecast.None;
             if (!hasStock && forecast.RecentQuantity <= 0)
@@ -217,7 +276,8 @@ internal sealed class StoreReorderCalculator(
     }
 
     /// <summary>昨天点过「加入订货」、今天还在清单上的，保留加入的数量；在等货的（点了已下单、加进了订单）不再列。</summary>
-    private async Task<List<StoreReorderOpportunity>> BuildOpportunitiesAsync(Plan plan, IReadOnlyDictionary<string, OnOrder> onOrder, DateTime now)
+    private async Task<List<StoreReorderOpportunity>> BuildOpportunitiesAsync(
+        Plan plan, IReadOnlyDictionary<string, List<StoreStock>> stocks, IReadOnlyDictionary<string, OnOrder> onOrder, DateTime now)
     {
         var storeCode = plan.Setting.StoreCode;
         var added = StoreReorderOpportunityStatuses.Added;
@@ -225,9 +285,12 @@ internal sealed class StoreReorderCalculator(
             .Where(row => row.StoreCode == storeCode && row.Status == added)
             .ToListAsync())
             .ToDictionary(row => row.ProductCode, StringComparer.OrdinalIgnoreCase);
+        // 排除清单现读：第一段读数的时候店里点的「不要」、总部排除的，不能被这一版又写回清单上。
+        // 这期间本店刚进了货的（有了库存数据）也不再算「本店没有」。
+        var excluded = await finder.LoadExcludedAsync(storeCode, plan.RunDate);
         var rows = new List<StoreReorderOpportunity>();
         foreach (var group in plan.Opportunities
-            .Where(item => !onOrder.ContainsKey(item.ProductCode))
+            .Where(item => !onOrder.ContainsKey(item.ProductCode) && !stocks.ContainsKey(item.ProductCode) && !excluded.Contains(item.ProductCode))
             .GroupBy(item => item.SupplierCode, StringComparer.OrdinalIgnoreCase))
         {
             var rank = 0;
@@ -328,17 +391,16 @@ internal sealed class StoreReorderCalculator(
 
     private static decimal? Round2(decimal? value) => value.HasValue ? Round2(value.Value) : null;
 
-    private sealed record Plan(
+    /// <summary>第一段读好算好的东西。库存、已订未到、排除清单不在里面：这几样第二段拿着锁现读。</summary>
+    internal sealed record Plan(
         StoreStockSetting Setting,
         DateTime RunDate,
         StoreReorderSettings Settings,
-        List<StockDocument> Documents,
         Dictionary<string, StockProduct> StockProducts,
         Dictionary<string, ReorderProduct> Products,
         Dictionary<string, ReorderPrice> Prices,
         IReadOnlyDictionary<string, int> Inners,
         IReadOnlySet<string> StoreDelisted,
-        ILookup<string, StoreStock> Stocks,
         IReadOnlyDictionary<string, SalesForecast> Forecasts,
         IReadOnlyList<ReorderOpportunity> Opportunities);
 }

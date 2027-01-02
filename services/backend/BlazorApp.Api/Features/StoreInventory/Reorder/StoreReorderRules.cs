@@ -160,9 +160,16 @@ internal static class StoreReorderRules
             ? Math.Clamp(Math.Round(Math.Max(0, storeTotalSales) / sellingStoresAverageSales, 4, MidpointRounding.AwayFromZero), MinStoreScale, MaxStoreScale)
             : 1m;
 
-    /// <summary>首批建议量 = 在卖的店的店均日销 × 本店规模系数 × 覆盖天数，按最小订货量向上取整。</summary>
-    public static int FirstOrder(decimal averageStoreDaily, decimal storeScale, int coverDays, int minOrderQuantity) =>
-        RoundUp(averageStoreDaily * storeScale * coverDays, minOrderQuantity);
+    /// <summary>
+    /// 首批建议量 = 在卖的店的店均日销 × 本店规模系数 × 覆盖天数，按最小订货量向上取整。
+    /// 传进来的是店均近 28 天销量（两位小数，也就是存下来的那个数），不是除过 28 的日销：先乘后除，取整前先化到两位小数。
+    /// 除不尽的日销连乘回来会带一个极小的尾数（18 ÷ 28 × 28 得到 18.000…01），向上取整就凭空多出一个最小订货量；
+    /// 每天重算和总部改最小订货量后的当场重算都用这一个数，两边算出来才一样。
+    /// </summary>
+    public static int FirstOrder(decimal averageStoreSales28Days, decimal storeScale, int coverDays, int minOrderQuantity) =>
+        RoundUp(
+            Math.Round(Math.Max(0, averageStoreSales28Days) * storeScale * coverDays / SalesWindowDays, 2, MidpointRounding.AwayFromZero),
+            minOrderQuantity);
 
     /// <summary>
     /// 历史上订过的最小数量（方案 3.9 和第 10 节第 14 条）：两种单据的订货行放在一起看，

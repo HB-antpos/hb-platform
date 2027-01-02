@@ -1063,7 +1063,7 @@
     },
     "Inventory.Reorder": {
       "name": "Reorder suggestions",
-      "description": "In the app (Reorder suggestions) and on the web (Supplier reorder suggestions), see what to reorder from each supplier and mark orders as placed. Add products that sell well in other stores to the order, or dismiss them. Limited to the stores the user belongs to."
+      "description": "In the app (Reorder suggestions) and on the web (Supplier reorder suggestions), see what to reorder from each supplier, including cost prices and order amounts, and mark orders as placed. Add products that sell well in other stores to the order, or dismiss them. Limited to the stores the user belongs to. Clocked-in staff get this automatically, without cost prices or amounts."
     },
     "Warehouse.StartPicking": {
       "name": "Start picking on print",

@@ -50,7 +50,8 @@ public interface IStoreReorderOpportunityFinder
 
     /// <summary>
     /// 一批分店 × 一批商品一次查完（配货矩阵这类「一页商品、所有分店」的页面用）。
-    /// 结果和逐家店调 <see cref="FindAsync"/> 一样（每条带着是哪家店），只是全公司销量只读一遍，各店的事实只查这几个商品。
+    /// 结果和逐家店调 <see cref="FindAsync"/> 一样（每条带着是哪家店），只是全公司的销量只读这几个商品的、整批只读一遍，
+    /// 各店的事实也只查这几个商品。
     /// </summary>
     /// <param name="storeCodes">哪几家店；重复的只算一次。</param>
     /// <param name="productCodes">看哪几个商品；必须给，整店的清单请逐店调 <see cref="FindAsync"/>。</param>
@@ -91,9 +92,44 @@ internal sealed class StoreReorderOpportunityFinder(SqlSugarContext context, IPr
         DateTime today,
         CancellationToken cancellationToken = default)
     {
-        var code = storeCode.Trim();
-        // 只问几个商品时，这家店的事实也只查这几个：整店半年的销量和单据行不用都读出来。
+        // 只问几个商品时，全公司的销量和这家店的事实都只查这几个：不为了几个商品把全公司 28 天的销量整读一遍。
         var wanted = productCodes == null ? null : StoreInventoryReader.DistinctCodes(productCodes);
+        if (wanted is { Count: 0 })
+        {
+            return [];
+        }
+        var company = await LoadCompanySalesAsync(today, wanted, cancellationToken);
+        return await FindForStoreAsync(storeCode.Trim(), wanted, today, company, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ReorderOpportunity>> FindManyAsync(
+        IReadOnlyCollection<string> storeCodes,
+        IReadOnlyCollection<string> productCodes,
+        DateTime today,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new List<ReorderOpportunity>();
+        var wanted = StoreInventoryReader.DistinctCodes(productCodes);
+        if (wanted.Count == 0)
+        {
+            return result;
+        }
+        // 全公司的数整批只读一遍；各店的事实逐店查，和单店调用走同一条路，规则只有一份。
+        var company = await LoadCompanySalesAsync(today, wanted, cancellationToken);
+        foreach (var storeCode in StoreInventoryReader.DistinctCodes(storeCodes))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            result.AddRange(await FindForStoreAsync(storeCode, wanted, today, company, cancellationToken));
+        }
+        return result;
+    }
+
+    /// <summary>把全公司近 28 天的销量（整店重算用的那一份）先读进来。读不出来会抛出来，调用方决定这一轮还做不做。</summary>
+    public Task WarmUpAsync(DateTime today, CancellationToken cancellationToken) => LoadCompanySalesAsync(today, null, cancellationToken);
+
+    private async Task<IReadOnlyList<ReorderOpportunity>> FindForStoreAsync(
+        string code, IReadOnlyCollection<string>? wanted, DateTime today, CompanySales company, CancellationToken cancellationToken)
+    {
         var documents = await _reader.LoadDocumentsAsync(code);
         var stocked = new List<string>();
         foreach (var codes in CodeChunks(wanted))
@@ -109,27 +145,7 @@ internal sealed class StoreReorderOpportunityFinder(SqlSugarContext context, IPr
         var onOrder = await new StoreReorderOnOrderReader(_db).LoadAsync(
             code, today, null, documents, new Dictionary<string, StockProduct>(), wanted);
         var facts = await LoadFactsAsync(code, today, documents, stocked.Concat(onOrder.Keys), wanted);
-        return await FindAsync(facts, await new StoreReorderSettingsReader(_db).LoadAsync(code), wanted, cancellationToken);
-    }
-
-    public async Task<IReadOnlyList<ReorderOpportunity>> FindManyAsync(
-        IReadOnlyCollection<string> storeCodes,
-        IReadOnlyCollection<string> productCodes,
-        DateTime today,
-        CancellationToken cancellationToken = default)
-    {
-        var result = new List<ReorderOpportunity>();
-        if (StoreInventoryReader.DistinctCodes(productCodes).Count == 0)
-        {
-            return result;
-        }
-        // 和逐店调用走同一条路，规则只有一份；全公司销量按日期缓存在这个实例里，这里只读一遍。
-        foreach (var storeCode in StoreInventoryReader.DistinctCodes(storeCodes))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            result.AddRange(await FindAsync(storeCode, productCodes, today, cancellationToken));
-        }
-        return result;
+        return await FindAsync(facts, await new StoreReorderSettingsReader(_db).LoadAsync(code), wanted, company, cancellationToken);
     }
 
     /// <param name="knownProducts">已经知道本店有的商品（有库存数据的、有已订未到的），调用方手上有就不用再查。</param>
@@ -169,22 +185,36 @@ internal sealed class StoreReorderOpportunityFinder(SqlSugarContext context, IPr
             .Select(document => document.SupplierCode!.Trim())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var excluded = (await _db.Queryable<StoreReorderDismissal>()
+        return new StoreReorderStoreFacts(storeCode, today.Date, owned, suppliers, await LoadExcludedAsync(storeCode, today));
+    }
+
+    /// <summary>这家店现在不推荐的商品：本店点过「不要」还没到期的，和总部排除的。</summary>
+    public async Task<IReadOnlySet<string>> LoadExcludedAsync(string storeCode, DateTime today)
+    {
+        var day = today.Date;
+        return (await _db.Queryable<StoreReorderDismissal>()
             .Where(row => row.IsActive && (row.StoreCode == storeCode || row.StoreCode == "")
-                && (row.ExpiresDate == null || row.ExpiresDate >= today.Date))
+                && (row.ExpiresDate == null || row.ExpiresDate >= day))
             .Select(row => row.ProductCode)
             .ToListAsync())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return new StoreReorderStoreFacts(storeCode, today.Date, owned, suppliers, excluded);
     }
 
+    /// <summary>整店的清单（每天重算用）：全公司的销量读整份，一轮任务里只读一遍。</summary>
     public async Task<IReadOnlyList<ReorderOpportunity>> FindAsync(
         StoreReorderStoreFacts facts,
         StoreReorderSettings settings,
         IReadOnlyCollection<string>? productCodes,
+        CancellationToken cancellationToken) =>
+        await FindAsync(facts, settings, productCodes, await LoadCompanySalesAsync(facts.Today, null, cancellationToken), cancellationToken);
+
+    private async Task<IReadOnlyList<ReorderOpportunity>> FindAsync(
+        StoreReorderStoreFacts facts,
+        StoreReorderSettings settings,
+        IReadOnlyCollection<string>? productCodes,
+        CompanySales company,
         CancellationToken cancellationToken)
     {
-        var company = await LoadCompanySalesAsync(facts.Today, cancellationToken);
         var thresholds = settings.Thresholds;
         var wanted = productCodes == null ? null : StoreInventoryReader.DistinctCodes(productCodes).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -244,7 +274,8 @@ internal sealed class StoreReorderOpportunityFinder(SqlSugarContext context, IPr
             var sellers = selling[product.ProductCode];
             // 套装的销量是各子项合计的件数，折成套。
             var unit = Math.Max(1, childCounts.GetValueOrDefault(product.ProductCode));
-            var averageSales = (decimal)sellers.Average(store => store.Quantity) / unit;
+            // 店均先化到两位小数再往下算：存下来的就是这个数，以后当场重算（总部改了最小订货量）用它才和今天算的一样。
+            var averageSales = Math.Round((decimal)sellers.Average(store => store.Quantity) / unit, 2, MidpointRounding.AwayFromZero);
             var averageDaily = averageSales / StoreReorderRules.SalesWindowDays;
             var scale = StoreReorderRules.StoreScale(
                 storeTotal, sellers.Average(store => company.StoreTotals.GetValueOrDefault(store.StoreCode)));
@@ -255,12 +286,12 @@ internal sealed class StoreReorderOpportunityFinder(SqlSugarContext context, IPr
                 product.ProductCode,
                 product.SupplierCode,
                 sellers.Count,
-                Math.Round(averageSales, 2, MidpointRounding.AwayFromZero),
+                averageSales,
                 Math.Round(averageDaily, 4, MidpointRounding.AwayFromZero),
                 scale,
                 coverDays,
                 inner,
-                StoreReorderRules.FirstOrder(averageDaily, scale, coverDays, inner),
+                StoreReorderRules.FirstOrder(averageSales, scale, coverDays, inner),
                 isNew,
                 ratio));
         }
@@ -318,8 +349,13 @@ internal sealed class StoreReorderOpportunityFinder(SqlSugarContext context, IPr
         return result;
     }
 
-    /// <summary>全公司近 28 天各店各商品的销量，和去年同期往后 28 天各商品的销量。一次请求（一轮任务）里只读一遍。</summary>
-    private async Task<CompanySales> LoadCompanySalesAsync(DateTime today, CancellationToken cancellationToken)
+    /// <summary>
+    /// 全公司近 28 天各店各商品的销量，和去年同期往后 28 天各商品的销量。
+    /// 不给商品清单 = 整份（几十万行），一次请求（一轮任务）里只读一遍、留在这个实例里；
+    /// 给了清单只读这几个商品的，各店的总销量另外按分店汇总一次，不留（整份的已经在手上就直接用它）。
+    /// </summary>
+    private async Task<CompanySales> LoadCompanySalesAsync(
+        DateTime today, IReadOnlyCollection<string>? productCodes, CancellationToken cancellationToken)
     {
         if (_companySales is { } cached && cached.Today == today.Date)
         {
@@ -340,31 +376,50 @@ internal sealed class StoreReorderOpportunityFinder(SqlSugarContext context, IPr
             _db.Ado.CancellationToken = cancellationToken;
             try
             {
-                var recent = await _db.Queryable<ProductStoreDailySalesStatistic>().With(SqlWith.Null)
-                    .Where(sale => sale.Date >= windows.RecentFrom && sale.Date <= windows.RecentThrough)
-                    .GroupBy(sale => new { sale.BranchCode, sale.ProductCode })
-                    .Select(sale => new ProductQuantityRow
-                    {
-                        StoreCode = sale.BranchCode,
-                        ProductCode = sale.ProductCode,
-                        Quantity = SqlFunc.AggregateSum(sale.TotalQuantity),
-                    })
-                    .ToListAsync();
-                var lastYear = await _db.Queryable<ProductStoreDailySalesStatistic>().With(SqlWith.Null)
-                    .Where(sale => sale.Date >= windows.LastYearForwardFrom && sale.Date <= windows.LastYearForwardThrough)
-                    .GroupBy(sale => sale.ProductCode)
-                    .Select(sale => new ProductQuantityRow
-                    {
-                        ProductCode = sale.ProductCode,
-                        Quantity = SqlFunc.AggregateSum(sale.TotalQuantity),
-                    })
-                    .ToListAsync();
+                var recent = new List<ProductQuantityRow>();
+                var lastYear = new List<ProductQuantityRow>();
+                foreach (var codes in CodeChunks(productCodes))
+                {
+                    recent.AddRange(await _db.Queryable<ProductStoreDailySalesStatistic>().With(SqlWith.Null)
+                        .Where(sale => sale.Date >= windows.RecentFrom && sale.Date <= windows.RecentThrough)
+                        .WhereIF(codes != null, sale => codes!.Contains(sale.ProductCode))
+                        .GroupBy(sale => new { sale.BranchCode, sale.ProductCode })
+                        .Select(sale => new ProductQuantityRow
+                        {
+                            StoreCode = sale.BranchCode,
+                            ProductCode = sale.ProductCode,
+                            Quantity = SqlFunc.AggregateSum(sale.TotalQuantity),
+                        })
+                        .ToListAsync());
+                    lastYear.AddRange(await _db.Queryable<ProductStoreDailySalesStatistic>().With(SqlWith.Null)
+                        .Where(sale => sale.Date >= windows.LastYearForwardFrom && sale.Date <= windows.LastYearForwardThrough)
+                        .WhereIF(codes != null, sale => codes!.Contains(sale.ProductCode))
+                        .GroupBy(sale => sale.ProductCode)
+                        .Select(sale => new ProductQuantityRow
+                        {
+                            ProductCode = sale.ProductCode,
+                            Quantity = SqlFunc.AggregateSum(sale.TotalQuantity),
+                        })
+                        .ToListAsync());
+                }
+                // 只读了几个商品时，各店的总销量（算规模系数用）不能从上面的行里加，另外按分店汇总一次。
+                var totals = productCodes == null
+                    ? null
+                    : await _db.Queryable<ProductStoreDailySalesStatistic>().With(SqlWith.Null)
+                        .Where(sale => sale.Date >= windows.RecentFrom && sale.Date <= windows.RecentThrough)
+                        .GroupBy(sale => sale.BranchCode)
+                        .Select(sale => new ProductQuantityRow
+                        {
+                            StoreCode = sale.BranchCode,
+                            Quantity = SqlFunc.AggregateSum(sale.TotalQuantity),
+                        })
+                        .ToListAsync();
                 var lastYearDays = await _db.Queryable<ProductStoreDailySalesStatistic>().With(SqlWith.Null)
                     .Where(sale => sale.Date >= windows.LastYearForwardFrom && sale.Date <= windows.LastYearForwardThrough)
                     .GroupBy(sale => sale.Date)
                     .Select(sale => sale.Date)
                     .ToListAsync();
-                return (recent, lastYear, lastYearDays.Count);
+                return (recent, lastYear, totals, lastYearDays.Count);
             }
             finally
             {
@@ -388,7 +443,18 @@ internal sealed class StoreReorderOpportunityFinder(SqlSugarContext context, IPr
                 byProduct[productCode] = stores = [];
             }
             stores.Add(new StoreQuantity(storeCode, row.Quantity));
-            storeTotals[storeCode] = storeTotals.GetValueOrDefault(storeCode) + row.Quantity;
+            if (loaded.totals == null)
+            {
+                storeTotals[storeCode] = storeTotals.GetValueOrDefault(storeCode) + row.Quantity;
+            }
+        }
+        foreach (var row in loaded.totals ?? [])
+        {
+            var storeCode = row.StoreCode.Trim();
+            if (activeStores.Contains(storeCode))
+            {
+                storeTotals[storeCode] = storeTotals.GetValueOrDefault(storeCode) + row.Quantity;
+            }
         }
         var lastYearForward = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in loaded.lastYear)
@@ -396,7 +462,12 @@ internal sealed class StoreReorderOpportunityFinder(SqlSugarContext context, IPr
             var productCode = row.ProductCode.Trim();
             lastYearForward[productCode] = lastYearForward.GetValueOrDefault(productCode) + row.Quantity;
         }
-        return _companySales = new CompanySales(today.Date, byProduct, storeTotals, lastYearForward, loaded.Count);
+        var sales = new CompanySales(today.Date, byProduct, storeTotals, lastYearForward, loaded.Count);
+        if (productCodes == null)
+        {
+            _companySales = sales;
+        }
+        return sales;
     }
 
     private sealed record StoreQuantity(string StoreCode, int Quantity);

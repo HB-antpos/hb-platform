@@ -1,6 +1,7 @@
 using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Api.Features.StoreInventory.Reorder;
 using BlazorApp.Shared.Models;
+using BlazorApp.Shared.Models.HBweb;
 using Xunit;
 using static BlazorApp.Api.Tests.StoreInventoryTestDatabase;
 using static BlazorApp.Api.Tests.StoreReorderTestDatabase;
@@ -220,11 +221,64 @@ public sealed class StoreReorderCalculationTests : IDisposable
         Assert.Equal(2, Data.Db.Queryable<StoreReorderRun>().Count(run => run.StoreCode == StoreCode));
 
         // 页面上点「重新计算」：同一天再算一次，记在同一行上。
+        _db.Wait();
         var overview = Success(await _db.Commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None));
         Assert.Equal(1, overview.DueCount);
         var tomorrow = Today.AddDays(1);
         var run = Data.Db.Queryable<StoreReorderRun>().Single(item => item.StoreCode == StoreCode && item.RunDate == tomorrow);
         Assert.Equal((2, StoreReorderRunTriggers.Manual, "Lily"), (run.AttemptCount, run.Trigger, run.TriggeredByName));
+    }
+
+    [Fact]
+    public async Task 重新计算_刚算过的两分钟内不再算_同一家店已有一次在算时不开第二次_销量全量刷新在跑时让开()
+    {
+        Data.Enable();
+        Data.AddProduct("P1", supplierCode: Supplier);
+        _db.SetStock("P1", 4m);
+        _db.AddRecentSales("P1", 42);
+        int Attempts() => Data.Db.Queryable<StoreReorderRun>().Where(run => run.StoreCode == StoreCode).ToList().Sum(run => run.AttemptCount);
+        Task<StoreInventoryResult<ReorderOverviewDto>> RefreshAsync() =>
+            _db.Commands.RefreshAsync(Staff(), StoreCode, CancellationToken.None);
+
+        // 每次都要读一遍全公司近 28 天的销量：刚算过（任务跑的也算）就不再算，告诉他等几分钟。
+        await _db.RunAsync();
+        var tooSoon = await RefreshAsync();
+        Assert.Equal((409, StoreReorderErrorCodes.JustRefreshed), (tooSoon.StatusCode, tooSoon.ErrorCode));
+        Assert.Contains("2 分钟", tooSoon.Message);
+        _db.Wait(1);
+        Assert.Contains("1 分钟", (await RefreshAsync()).Message);
+        Assert.Equal(1, Attempts());
+
+        // 过了两分钟可以再点。
+        _db.Wait(1);
+        Success(await RefreshAsync());
+        Assert.Equal(2, Attempts());
+
+        // 同一家店已经有一次在算（另一个人刚点的，还没算完）：不开第二次。
+        _db.Wait();
+        Assert.True(_db.RefreshGate.TryEnter(StoreCode));
+        var busy = await RefreshAsync();
+        Assert.Equal((409, StoreInventoryErrorCodes.Busy), (busy.StatusCode, busy.ErrorCode));
+        // 别的店不受影响；那一次算完之后又可以点了。
+        Assert.True(_db.RefreshGate.TryEnter(OtherStoreCode));
+        _db.RefreshGate.Exit(StoreCode);
+        Success(await RefreshAsync());
+        Assert.Equal(3, Attempts());
+
+        // 每晚的销量全量刷新在跑：销量正在变，不算，也不占着闸。
+        _db.Wait();
+        Data.Db.Insertable(new ScheduledTaskLog
+        {
+            TaskType = TaskType.FullRefreshPreviousDay,
+            Status = BlazorApp.Shared.Models.HBweb.TaskStatus.Running,
+            StartedAt = Data.Clock.Now.UtcDateTime.AddMinutes(-10),
+        }).ExecuteCommand();
+        var refreshing = await RefreshAsync();
+        Assert.Equal((409, StoreReorderErrorCodes.SalesRefreshing), (refreshing.StatusCode, refreshing.ErrorCode));
+        Assert.Equal(3, Attempts());
+        Data.Db.Deleteable<ScheduledTaskLog>().Where(log => log.TaskType == TaskType.FullRefreshPreviousDay).ExecuteCommand();
+        Success(await RefreshAsync());
+        Assert.Equal(4, Attempts());
     }
 
     // ---- 预计日均 ----
@@ -562,6 +616,231 @@ public sealed class StoreReorderCalculationTests : IDisposable
         int Status(string guid) => Data.Db.Queryable<StoreReorderPlacedOrder>().Single(order => order.PlacedOrderGuid == guid).Status;
     }
 
+    /// <summary>
+    /// 新店模式的一家店（库存 = 入库的 − 启用之后卖的）：P1 按 12 个订，近 28 天日均 1.5（启用之后没再卖），已经入库了 4 件。
+    /// 目标库存 42，缺 38，该订 48。
+    /// </summary>
+    private async Task SeedNewStoreAsync()
+    {
+        Data.Enable(new DateTime(2026, 12, 28), isNewStore: true);
+        Data.AddProduct("P1", supplierCode: Supplier);
+        _db.SetInner("P1", 12);
+        _db.AddSales("P1", new DateTime(2026, 12, 6), new DateTime(2026, 12, 26), _ => 2);
+        // 另一个已经停用的商品天天在卖，只为让这家店每天都有销量统计（近 28 天才按 28 天算）。
+        Data.AddProduct("DAILY", supplierCode: Supplier);
+        Data.Db.Updateable<Product>().SetColumns(product => product.IsActive == false).Where(product => product.ProductCode == "DAILY").ExecuteCommand();
+        _db.AddSales("DAILY", new DateTime(2026, 11, 25), new DateTime(2027, 1, 10), _ => 1);
+        Success(await Data.ReceiveAsync("invoice", Data.AddInvoice(new DateTime(2026, 12, 29), [("P1", 4m)])));
+        Assert.Equal(4m, Data.Stock("P1")!.Quantity);
+    }
+
+    private async Task ReceiveAsync(DateTime documentDate, decimal quantity) =>
+        Success(await Data.ReceiveAsync("invoice", Data.AddInvoice(documentDate, [("P1", quantity)])));
+
+    private (int Status, decimal Arrived) Placed(string guid) =>
+        (Data.Db.Queryable<StoreReorderPlacedOrder>().Single(order => order.PlacedOrderGuid == guid).Status,
+            Data.Db.Queryable<StoreReorderPlacedOrderLine>().Single(line => line.PlacedOrderGuid == guid).ArrivedQuantity);
+
+    [Fact]
+    public async Task 已下单_只到了一部分之后又订了一单_后到的货冲后下的那一单()
+    {
+        await SeedNewStoreAsync();
+        await _db.RunAsync();
+        // 订了 48，只到了 12：到了一部分也算到了，这一单不再等货，缺口按实际库存重新推荐。
+        var first = Success(await PlaceAsync("P1", 48m)).PlacedOrderGuid;
+        _db.GoTo(Today.AddDays(1));
+        await ReceiveAsync(Today.AddDays(1), 12m);
+        _db.GoTo(Today.AddDays(2));
+        await _db.RunAsync();
+        Assert.Equal((StoreReorderPlacedOrderStatuses.Arrived, 12m), Placed(first));
+        var row = _db.Suggestion("P1")!;
+        Assert.Equal((StoreReorderStatuses.Due, 36, 0m), (row.Status, row.SuggestedQuantity, row.OnOrderQuantity));
+
+        // 照着推荐又订了 36，过两天 36 件到了。
+        var second = Success(await PlaceAsync("P1", 36m)).PlacedOrderGuid;
+        _db.GoTo(Today.AddDays(4));
+        await ReceiveAsync(Today.AddDays(4), 36m);
+        _db.GoTo(Today.AddDays(5));
+        await _db.RunAsync();
+
+        // 这 36 件冲的是后下的那一单，不是去补头一单没到齐的那 36 件：
+        // 不然后下的那一单永远冲不掉，要挂满 30 天，这个商品一直显示「已订够了」。
+        Assert.Equal((StoreReorderPlacedOrderStatuses.Arrived, 36m), Placed(second));
+        Assert.Equal((StoreReorderPlacedOrderStatuses.Arrived, 12m), Placed(first));
+        Assert.Equal(52m, Data.Stock("P1")!.Quantity);
+        Assert.Null(_db.Suggestion("P1"));
+    }
+
+    [Fact]
+    public async Task 已下单_同一天到的几张进货单当一批货_接着冲同一单_过后再到的才轮到下一单()
+    {
+        await SeedNewStoreAsync();
+        await _db.RunAsync();
+        var first = Success(await PlaceAsync("P1", 48m)).PlacedOrderGuid;
+        _db.GoTo(Today.AddDays(1));
+        var second = Success(await PlaceAsync("P1", 24m)).PlacedOrderGuid;
+
+        // 同一天分两张进货单到了 12 + 12：都是头一单的货，后下的那一单还在等。
+        _db.GoTo(Today.AddDays(2));
+        await ReceiveAsync(Today.AddDays(2), 12m);
+        await ReceiveAsync(Today.AddDays(2), 12m);
+        _db.GoTo(Today.AddDays(3));
+        await _db.RunAsync();
+        Assert.Equal((StoreReorderPlacedOrderStatuses.Arrived, 24m), Placed(first));
+        Assert.Equal((StoreReorderPlacedOrderStatuses.Open, 0m), Placed(second));
+
+        // 过两天又到 24：头一单已经算到了，这批是后下的那一单的。
+        _db.GoTo(Today.AddDays(4));
+        await ReceiveAsync(Today.AddDays(4), 24m);
+        _db.GoTo(Today.AddDays(5));
+        await _db.RunAsync();
+        Assert.Equal((StoreReorderPlacedOrderStatuses.Arrived, 24m), Placed(first));
+        Assert.Equal((StoreReorderPlacedOrderStatuses.Arrived, 24m), Placed(second));
+    }
+
+    [Fact]
+    public async Task 已下单_当天早上已经入库的货不冲下午才下的单_下单之后才入库的算到了()
+    {
+        await SeedNewStoreAsync();
+        await _db.RunAsync();
+        // 早上到了一批货，入库了；下午照着推荐订了下一批（上一批没标过「已下单」，刚上线时都是这样）。
+        await ReceiveAsync(Today, 12m);
+        _db.Wait(120);
+        var order = Success(await PlaceAsync("P1", 36m)).PlacedOrderGuid;
+
+        _db.GoTo(Today.AddDays(1));
+        await _db.RunAsync();
+
+        // 早上那批不是这一单订的：这一单还在等。被它冲掉的话，第二天又会催着把同一批货再订一遍。
+        Assert.Equal((StoreReorderPlacedOrderStatuses.Open, 0m), Placed(order));
+        var row = _db.Suggestion("P1")!;
+        Assert.Equal((StoreReorderStatuses.Ordered, 0, 36m), (row.Status, row.SuggestedQuantity, row.OnOrderQuantity));
+
+        // 供应商的进货单写的是下单那天的日期，下单之后才入库：是这一单的货。只算这 36 件，早上那 12 件不算。
+        await ReceiveAsync(Today, 36m);
+        _db.GoTo(Today.AddDays(2));
+        await _db.RunAsync();
+        Assert.Equal((StoreReorderPlacedOrderStatuses.Arrived, 36m), Placed(order));
+        Assert.Null(_db.Suggestion("P1"));
+    }
+
+    [Fact]
+    public async Task 已下单_连点两下或者网络重发_只记一笔()
+    {
+        Data.Enable();
+        Data.AddProduct("P1", supplierCode: Supplier);
+        _db.SetStock("P1", 4m);
+        _db.SetInner("P1", 12);
+        _db.AddRecentSales("P1", 42);
+        await _db.RunAsync();
+
+        var first = Success(await PlaceAsync("P1", 48m));
+        _db.Wait(1);
+        var again = Success(await PlaceAsync("P1", 48m));
+
+        // 同一个人刚给这家供应商标过一模一样的一笔：还给他的是头一笔，已订未到只算一份。
+        Assert.Equal(first.PlacedOrderGuid, again.PlacedOrderGuid);
+        Assert.Equal(1, Data.Db.Queryable<StoreReorderPlacedOrder>().Count());
+        Assert.Equal(1, Data.Db.Queryable<StoreReorderPlacedOrderLine>().Count());
+        Assert.Equal(48m, _db.Suggestion("P1")!.OnOrderQuantity);
+
+        // 数量不一样的、别人标的、隔了两分钟以上的，都是新的一笔。
+        Success(await PlaceAsync("P1", 24m));
+        Success(await _db.Commands.PlaceOrderAsync(HeadOffice, new PlaceReorderRequest
+        {
+            StoreCode = StoreCode,
+            SupplierCode = Supplier,
+            Lines = [new PlaceReorderLine { ProductCode = "P1", Quantity = 48m }],
+        }));
+        _db.Wait(2);
+        Success(await PlaceAsync("P1", 48m));
+        Assert.Equal(4, Data.Db.Queryable<StoreReorderPlacedOrder>().Count());
+        Assert.Equal(168m, _db.Suggestion("P1")!.OnOrderQuantity);
+    }
+
+    // ---- 重算读数的那段时间里，店里和总部的操作不会被旧数盖掉 ----
+
+    [Fact]
+    public async Task 重算读数的时候有人点了入库_这批货不会既不算在路上又没进库存()
+    {
+        await SeedNewStoreAsync();
+        // 订的 48 件到了，进货单录了还没点入库：算已订未到。
+        var arrival = Data.AddInvoice(Today, [("P1", 48m)]);
+        await _db.RunAsync();
+        Assert.Equal((StoreReorderStatuses.Ordered, 48m), (_db.Suggestion("P1")!.Status, _db.Suggestion("P1")!.OnOrderQuantity));
+
+        // 重算读完库存（4 件）之后、写入之前，同事点了入库：库存变成 52，这批货不再算在路上。
+        var result = await _db.RunWithAsync(async () => Success(await Data.ReceiveAsync("invoice", arrival)));
+
+        // 按入库之后的库存算，够卖了，不列。拿读数时的 4 件来算的话，会催着再订 48 件。
+        Assert.Equal(StoreReorderRunOutcome.Calculated, result.Outcome);
+        Assert.Equal(52m, Data.Stock("P1")!.Quantity);
+        Assert.Null(_db.Suggestion("P1"));
+    }
+
+    [Fact]
+    public async Task 重算读数的时候才录进来就点了入库的进货单_库存按入库之后的算()
+    {
+        await SeedNewStoreAsync();
+
+        // 读数的时候还没有这张单（它从头到尾没算过在路上）；写入之前同事录了单、点了入库，库存从 4 变成 16。
+        await _db.RunWithAsync(() => ReceiveAsync(Today, 12m));
+
+        // 目标 42，缺 26，按 12 取整订 36。按读数时的 4 件算的话是 48，多订一箱。
+        var row = _db.Suggestion("P1")!;
+        Assert.Equal(16m, row.StockQuantity);
+        Assert.Equal((36, StoreReorderStatuses.Due), (row.SuggestedQuantity, row.Status));
+    }
+
+    [Fact]
+    public async Task 重算读数的时候仓库订单配完了_这张单不会从已订未到里消失()
+    {
+        Data.Enable();
+        Data.AddProduct("W1");
+        _db.AddWarehouseProduct("W1");
+        _db.SetStock("W1", 4m);
+        _db.AddRecentSales("W1", 42);
+        var order = Data.AddOrder(Today, [("W1", 48m, null)], flowStatus: 1);
+
+        // 读数的时候订单还在配货；写入之前仓库配完发出了（已完成、还没入库，按实发的 48 件算）。
+        await _db.RunWithAsync(() =>
+        {
+            Data.Db.Updateable<WareHouseOrder>().SetColumns(row => row.FlowStatus == 2).Where(row => row.OrderGUID == order).ExecuteCommand();
+            Data.Db.Updateable<WareHouseOrderDetails>().SetColumns(row => row.AllocQuantity == 48m).Where(row => row.OrderGUID == order).ExecuteCommand();
+            return Task.CompletedTask;
+        });
+
+        // 它已经不在「配货中」里，读数时的单据清单里又还没有它：单据清单不现读的话，这 48 件两头都找不到。
+        var row = _db.Suggestion("W1")!;
+        Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), (row.Status, row.SuggestedQuantity, row.OnOrderQuantity));
+    }
+
+    [Fact]
+    public async Task 重算读数的时候库存设置变了_这一版不写进去_也不记成今天算过()
+    {
+        var setting = Data.Enable();
+        Data.AddProduct("P1", supplierCode: Supplier);
+        _db.SetStock("P1", 4m);
+        _db.AddSales("P1", Today.AddDays(-40), Today.AddDays(10), OneAndAHalf);
+        var enabledDate = setting.EnabledDate.AddDays(-1);
+        var tomorrow = Today.AddDays(1);
+
+        // 总部改了启用日（库存要整店重算）；库存已经算到了另一天；总部把这家店的库存关了。
+        var changed = await _db.RunWithAsync(() => Change(row => row.EnabledDate == enabledDate));
+        var moved = await _db.RunWithAsync(() => Change(row => row.StockDate == tomorrow));
+        var closed = await _db.RunWithAsync(() => Change(row => row.IsEnabled == false));
+
+        Assert.All(new[] { changed, moved, closed }, result => Assert.Equal(StoreReorderRunOutcome.NotReady, result.Outcome));
+        Assert.Equal(0, Data.Db.Queryable<StoreReorderSuggestion>().Count());
+        Assert.Equal(0, Data.Db.Queryable<StoreReorderRun>().Count());
+
+        Task Change(System.Linq.Expressions.Expression<Func<StoreStockSetting, bool>> column)
+        {
+            Data.Db.Updateable<StoreStockSetting>().SetColumns(column).Where(row => row.StoreCode == StoreCode).ExecuteCommand();
+            return Task.CompletedTask;
+        }
+    }
+
     [Fact]
     public async Task 已下单_取消后重新推荐_已经结掉的不能再取消()
     {
@@ -599,7 +878,19 @@ public sealed class StoreReorderCalculationTests : IDisposable
         Assert.Equal(400, (await PlaceAsync("P1", 12m, "no-such-supplier")).StatusCode);
         var unknown = await PlaceAsync("NO-SUCH", 12m);
         Assert.Equal((404, StoreInventoryErrorCodes.ProductNotFound), (unknown.StatusCode, unknown.ErrorCode));
+        // 行里夹着空的、行数太多、同一个商品拆成几行合起来超过单行上限：都按填错拒绝，不报 500。
+        Assert.Equal(400, (await PlaceLinesAsync([null!])).StatusCode);
+        Assert.Equal(400, (await PlaceLinesAsync([])).StatusCode);
+        Assert.Equal(400, (await PlaceLinesAsync(Enumerable.Repeat(new PlaceReorderLine { ProductCode = "P1", Quantity = 1m }, 2001).ToList())).StatusCode);
+        Assert.Equal(400, (await PlaceLinesAsync(
+        [
+            new PlaceReorderLine { ProductCode = "P1", Quantity = 60_000m },
+            new PlaceReorderLine { ProductCode = "p1", Quantity = 60_000m },
+        ])).StatusCode);
         Assert.Equal(0, Data.Db.Queryable<StoreReorderPlacedOrder>().Count());
+
+        Task<StoreInventoryResult<ReorderPlacedOrderDto>> PlaceLinesAsync(List<PlaceReorderLine> lines) =>
+            _db.Commands.PlaceOrderAsync(Manager(), new PlaceReorderRequest { StoreCode = StoreCode, SupplierCode = Supplier, Lines = lines });
 
         // 别的店的不能替它标；没启用库存的店标不了。
         var other = await _db.Commands.PlaceOrderAsync(Manager(), new PlaceReorderRequest
@@ -616,6 +907,23 @@ public sealed class StoreReorderCalculationTests : IDisposable
             Lines = [new PlaceReorderLine { ProductCode = "P1", Quantity = 12m }],
         });
         Assert.Equal((409, StoreInventoryErrorCodes.NotEnabled), (disabled.StatusCode, disabled.ErrorCode));
+    }
+
+    [Fact]
+    public async Task 页码大得离谱_返回空的一页_不溢出也不报错()
+    {
+        Data.Enable();
+        Data.AddProduct("P1", supplierCode: Supplier);
+        _db.SetStock("P1", 4m);
+        _db.AddRecentSales("P1", 42);
+        _db.SetInner("P1", 12);
+        await _db.RunAsync();
+
+        var items = Success(await _db.Queries.GetItemsAsync(
+            Manager(), new ReorderItemQuery { StoreCode = StoreCode, Page = int.MaxValue, PageSize = 500 }));
+        Assert.Equal((0, 1, 100_000, 500), (items.Items.Count, items.Total, items.Page, items.PageSize));
+        var mismatches = Success(await _db.Queries.GetInnerMismatchesAsync(HeadOffice, null, int.MaxValue, int.MaxValue));
+        Assert.Equal((0, 100_000, 500), (mismatches.Items.Count, mismatches.Page, mismatches.PageSize));
     }
 
     // ---- 供应商参数 ----

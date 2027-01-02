@@ -202,10 +202,28 @@ public sealed class StoreReorderRulesTests
     [Fact]
     public void 首批建议量_店均日销1点5规模系数1点2覆盖28天最小订货量12_首批60()
     {
-        // 1.5 × 1.2 × 28 = 50.4，按 12 向上取整是 60。
+        // 店均近 28 天 42 件（日销 1.5）：1.5 × 1.2 × 28 = 50.4，按 12 向上取整是 60。
         Assert.Equal(1.2m, StoreReorderRules.StoreScale(120m, 100m));
-        Assert.Equal(60, StoreReorderRules.FirstOrder(1.5m, 1.2m, 28, 12));
-        Assert.Equal(51, StoreReorderRules.FirstOrder(1.5m, 1.2m, 28, 1));
+        Assert.Equal(60, StoreReorderRules.FirstOrder(42m, 1.2m, 28, 12));
+        Assert.Equal(51, StoreReorderRules.FirstOrder(42m, 1.2m, 28, 1));
+    }
+
+    [Theory]
+    // 正好是最小订货量的整数倍：÷28 除不尽的那点尾数不能让它多出一个最小订货量。
+    [InlineData(24, 0.5, 28, 12, 12)]
+    [InlineData(18, 1, 28, 6, 18)]
+    [InlineData(20, 1, 28, 10, 20)]
+    [InlineData(36, 1.5, 28, 6, 54)]
+    [InlineData(20, 1, 42, 10, 30)]
+    [InlineData(18, 1, 14, 3, 9)]
+    [InlineData(17, 1.3, 35, 1, 28)]
+    // 真的多出一点的照常向上取整；没销量的不订。
+    [InlineData(20.01, 1, 28, 10, 30)]
+    [InlineData(18.5, 1, 28, 6, 24)]
+    [InlineData(0, 1, 28, 12, 0)]
+    public void 首批建议量_正好是整数倍时不多订一个最小订货量(double averageSales, double scale, int coverDays, int inner, int expected)
+    {
+        Assert.Equal(expected, StoreReorderRules.FirstOrder((decimal)averageSales, (decimal)scale, coverDays, inner));
     }
 
     [Theory]
@@ -342,5 +360,16 @@ public sealed class StoreReorderRulesTests
         Assert.True(StoreReorderRules.IsWarehouse(" 200 "));
         Assert.False(StoreReorderRules.IsWarehouse("112"));
         Assert.False(StoreReorderRules.IsWarehouse(null));
+    }
+
+    [Theory]
+    [InlineData("Execution Timeout Expired. The timeout period elapsed prior to completion of the operation.", StoreReorderFailureKinds.Timeout)]
+    [InlineData("The wait operation timed out.", StoreReorderFailureKinds.Timeout)]
+    [InlineData("查询超时", StoreReorderFailureKinds.Timeout)]
+    [InlineData("Violation of PRIMARY KEY constraint 'PK_StoreReorderSuggestion'. Cannot insert duplicate key in object 'dbo.StoreReorderSuggestion'.", StoreReorderFailureKinds.Other)]
+    [InlineData(null, StoreReorderFailureKinds.Other)]
+    public void 重算没成功_页面只拿到大类_不带报错原文(string? message, string expected)
+    {
+        Assert.Equal(expected, StoreReorderFailureKinds.Classify(message));
     }
 }

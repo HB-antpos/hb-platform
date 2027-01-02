@@ -212,7 +212,7 @@ BEGIN TRY
                SYSUTCDATETIME(), N'SchemaMigration', SYSUTCDATETIME(), N'SchemaMigration', 0
         FROM (VALUES
             (N'Inventory.Reorder', N'分店订货推荐',
-             N'移动端「订货推荐」与 Web「供应商订货推荐」- 查看本店各供应商的订货推荐、标记已下单；把别店好卖的商品加入订货或点「不要」；只能操作自己所属的分店')
+             N'移动端「订货推荐」与 Web「供应商订货推荐」- 查看本店各供应商的订货推荐（含进货价和订货金额）、标记已下单；把别店好卖的商品加入订货或点「不要」；只能操作自己所属的分店。店员打卡上班后自动可用，那时不显示进货价和金额')
         ) seed([Code], [Name], [Description])
         WHERE NOT EXISTS (SELECT 1 FROM [dbo].[HbwebSysPermissions] existing WHERE existing.[Code] = seed.[Code]);
     END;

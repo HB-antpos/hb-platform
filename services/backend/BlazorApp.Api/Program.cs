@@ -1358,6 +1358,7 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.StoreInventory.IStoreGatedMenuEntry,
     BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderMenuEntry
 >();
+builder.Services.AddSingleton<BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderRefreshGate>();
 builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderCalculator>();
 builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderSchedule>();
 builder.Services.AddScoped<BlazorApp.Api.Features.StoreInventory.Reorder.StoreReorderQueryService>();
