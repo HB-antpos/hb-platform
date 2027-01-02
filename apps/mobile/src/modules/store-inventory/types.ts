@@ -94,8 +94,37 @@ export interface StockSummary {
   untrackedCount: number;
 }
 
-/** start 新店从 0 开始 / receipt 进货 / sales 卖出 / out 返仓等其它减少 */
-export type StockStepKind = "start" | "receipt" | "sales" | "out";
+/** 盘点时，同一个商品在别的区域上次盘到的，减掉之后卖的，还剩几件。 */
+export interface OtherAreaCount {
+  areaGuid: string;
+  areaName?: string;
+  countedAt: string;
+  countedQuantity: number;
+  soldQuantity: number;
+  /** 不为 0 = 其间另有进出，不知道放在哪个区域，没算进来 */
+  movedQuantity: number;
+  remaining: number;
+}
+
+/** 盘点那一步：实盘数怎么加出来的，和当时的预测差多少。 */
+export interface StockCountInfo {
+  countGuid?: string;
+  /** 没有 = 单品盘点 */
+  areaName?: string;
+  countedAt: string;
+  countedByName?: string;
+  shelfQuantity: number;
+  boxQuantity: number;
+  otherAreas: OtherAreaCount[];
+  countedQuantity: number;
+  /** 盘点当天、盘点之前卖的：已经不在货架上，不再扣 */
+  soldBefore: number;
+  /** 盘点那一刻照预测口径算的数；新店、半年内没有进货的没有 */
+  predictedQuantity?: number;
+}
+
+/** start 新店从 0 开始 / count 盘点，从这一刻起以实盘数为准 / receipt 进货 / sales 卖出 / out 返仓等其它增减 */
+export type StockStepKind = "start" | "count" | "receipt" | "sales" | "out";
 
 export interface StockStep {
   kind: StockStepKind;
@@ -106,6 +135,8 @@ export interface StockStep {
   balance: number;
   /** 这一段卖超了，从 0 接着往后算 */
   resetToZero: boolean;
+  /** 盘点那一步才有 */
+  count?: StockCountInfo;
 }
 
 export interface StockExplanation {
@@ -136,8 +167,31 @@ export interface StockQueryResult {
 
 export type ReceiptDocumentType = "invoice" | "order";
 export type ReceiveMethod = "manual" | "on-sign" | "overdue";
-/** document-removed 不能选，是单据删除、退回或换了分店时系统替它撤的。 */
-export type UndoReason = "wrong-document" | "wrong-quantity" | "goods-returned" | "document-removed" | "other";
+/** document-removed 不能选，是单据删除、退回或换了分店时系统替它撤的；transfer-* 是调货那边撤销发出、撤销签收时记的。 */
+export type UndoReason =
+  | "wrong-document"
+  | "wrong-quantity"
+  | "goods-returned"
+  | "document-removed"
+  | "transfer-dispatch-undone"
+  | "transfer-receive-undone"
+  | "other";
+
+/** 手工登记的四种：自用、损耗、其它入库、其它出库；只有 other-in 是加库存。 */
+export type AdjustmentKind = "store-use" | "write-off" | "other-in" | "other-out";
+
+/** 自用 cleaning、display、office / 损耗 damaged、expired、stolen / 其它入库 gift、no-document / 其它出库 return-to-supplier；每种都有 other。 */
+export type AdjustmentReason =
+  | "cleaning"
+  | "display"
+  | "office"
+  | "damaged"
+  | "expired"
+  | "stolen"
+  | "gift"
+  | "no-document"
+  | "return-to-supplier"
+  | "other";
 
 export type StockMovementKind =
   | "invoice"
@@ -146,10 +200,7 @@ export type StockMovementKind =
   | "unresolved-sale"
   | "transfer-in"
   | "transfer-out"
-  | "other-in"
-  | "other-out"
-  | "store-use"
-  | "write-off"
+  | AdjustmentKind
   | "count";
 
 export interface StockMovement {
@@ -161,14 +212,16 @@ export interface StockMovement {
   effectiveDate?: string;
   quantity: number;
   documentType?: ReceiptDocumentType;
-  /** 单据后来删了就没有 */
+  /** 单据后来删了就没有；盘点的是盘点单 */
   documentGuid?: string;
+  /** 盘点的是区域名，单品盘点没有 */
   documentNo?: string;
   supplierName?: string;
   method?: ReceiveMethod;
   operatorName?: string;
   isReversal: boolean;
-  reason?: UndoReason;
+  /** 单据的是撤销原因，自用、损耗、其它出入库的是登记原因 */
+  reason?: UndoReason | AdjustmentReason;
   note?: string;
   isReversed: boolean;
   /** 启用日之前的单据：没有入库，只参与预测 */
@@ -306,6 +359,10 @@ export interface InventoryStore {
   storeName: string;
   /** 这个账号能不能在这家店入库、撤销 */
   canReceive: boolean;
+  /** 能不能盘点 */
+  canCount: boolean;
+  /** 能不能登记自用、损耗和其它出入库 */
+  canAdjust: boolean;
   isEnabled: boolean;
   /** 仓库订单签收后自动入库 */
   autoReceiveOnSign: boolean;

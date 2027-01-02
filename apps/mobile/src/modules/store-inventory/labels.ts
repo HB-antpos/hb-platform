@@ -1,10 +1,13 @@
 import {
   coverOf,
   EMPTY_CELL,
+  forecastGapOf,
   formatAverage,
   formatQuantity,
   formatStock,
+  isAdjustmentKind,
   isAutoReceived,
+  isOpeningStep,
   isReceivedOnSign,
   isSameDay,
   needsYear,
@@ -13,13 +16,17 @@ import {
   type ReceiptAction,
   type StockListFilter,
 } from "./logic";
+import type { PhotoProblem } from "./photos";
 import type {
+  AdjustmentKind,
+  AdjustmentReason,
   InventoryStore,
   ReceiptDocument,
   ReceiptDocumentType,
   ReceiptStatus,
   ReceiveMethod,
   StockChild,
+  StockCountInfo,
   StockFigures,
   StockItem,
   StockMovement,
@@ -56,10 +63,14 @@ export function momentLabel(value: string, today: string, tr: Tr): string {
   return `${dayLabel(value, today, tr)} ${timeOf(value)}`;
 }
 
-/** 截至 14:30：销量统计到几点，不是今天的才写日期。刚启用、还没算完时为空。 */
+/** 14:30 / 12-28 14:30：今天的只写几点。 */
+export function timeLabel(value: string, today: string, tr: Tr): string {
+  return isSameDay(value, today) ? timeOf(value) : momentLabel(value, today, tr);
+}
+
+/** 截至 14:30：销量统计到几点。刚启用、还没算完时为空。 */
 export function asOfLabel(salesSyncedAt: string | undefined, today: string, tr: Tr): string | null {
-  if (!salesSyncedAt) return null;
-  return tr("asOf", { time: isSameDay(salesSyncedAt, today) ? timeOf(salesSyncedAt) : momentLabel(salesSyncedAt, today, tr) });
+  return salesSyncedAt ? tr("asOf", { time: timeLabel(salesSyncedAt, today, tr) }) : null;
 }
 
 // ---- 商品 ----
@@ -172,10 +183,14 @@ export function stepLabel(step: StockStep, today: string, tr: Tr): string {
   switch (step.kind) {
     case "start":
       return tr("calc.start", { date });
+    case "count":
+      // 这一步接口一定带着盘点的明细。
+      return countStepLabel(step.count as StockCountInfo, today, tr);
     case "receipt":
       return tr("calc.receipt", { date });
     case "out":
-      return tr("calc.out", { date });
+      // 进货、销售之外的都合在这一步，多数是减；其它入库多的那天是加。
+      return step.quantity > 0 ? tr("calc.in", { date }) : tr("calc.out", { date });
     case "sales": {
       const through = step.through ?? step.date;
       if (step.date === today) return tr("calc.soldToday");
@@ -186,20 +201,45 @@ export function stepLabel(step: StockStep, today: string, tr: Tr): string {
   }
 }
 
+/** 14:32 盘点：货架 10 ＋ 存放的箱 24 ＋ 其它区域 5。没有的那几项不写。 */
+function countStepLabel(count: StockCountInfo, today: string, tr: Tr): string {
+  const other = count.otherAreas.reduce((sum, area) => sum + area.remaining, 0);
+  const parts = [
+    tr("calc.shelf", { quantity: formatQuantity(count.shelfQuantity) }),
+    count.boxQuantity !== 0 && tr("calc.boxes", { quantity: formatQuantity(count.boxQuantity) }),
+    other !== 0 && tr("calc.otherAreas", { quantity: formatQuantity(other) }),
+  ];
+  return tr("calc.counted", { time: timeLabel(count.countedAt, today, tr), parts: parts.filter(Boolean).join(tr("calc.plus")) });
+}
+
 /** 结余写在卖出、减少的后面，方便接着往下看；卖超的那一段写明从 0 接着算。预测的结余也是估的，一样带「≈」。 */
 export function stepNote(step: StockStep, isLast: boolean, source: StockSource, tr: Tr): string | null {
   const balance = formatStock(source, step.balance);
   if (step.resetToZero) return tr("calc.reset", { balance });
-  return isLast || step.kind === "start" || step.kind === "receipt" ? null : tr("calc.balance", { balance });
+  // 开头那一步右边写的就是结余。
+  return isLast || isOpeningStep(step) || step.kind === "receipt" ? null : tr("calc.balance", { balance });
 }
 
-/** 合计下面那句话：这个数有多可信。 */
+/** 合计下面那句话：这个数有多可信；盘过的说清楚盘点之前卖掉的为什么没扣，不然会以为漏了。 */
 export function totalNote(figures: StockFigures, steps: readonly StockStep[], tr: Tr): string | null {
+  if (figures.source === "counted") {
+    const soldBefore = steps.find((step) => step.count)?.count?.soldBefore;
+    return soldBefore ? tr("calc.soldBefore", { quantity: formatQuantity(soldBefore) }) : null;
+  }
   if (figures.source === "accumulated") return tr("calc.accumulatedNote");
   if (figures.source !== "predicted") return null;
   return figures.confidence === "credible"
     ? tr("calc.credibleNote", { total: steps.filter((step) => step.kind === "receipt").length })
     : tr("calc.referenceNote");
+}
+
+/** 多估 4 / 少估 2 / 和实盘一样。 */
+export function forecastGapLabel(predicted: number, counted: number, tr: Tr): string {
+  const { difference } = forecastGapOf(predicted, counted);
+  if (difference === 0) return tr("calc.sameAsCounted");
+  return difference > 0
+    ? tr("calc.overestimated", { quantity: formatQuantity(difference) })
+    : tr("calc.underestimated", { quantity: formatQuantity(-difference) });
 }
 
 /** 已停用的子项：库存留着、不再计算，只列出来。 */
@@ -211,27 +251,105 @@ export function retiredLabel(children: readonly StockChild[], tr: Tr): string | 
   });
 }
 
+// ---- 自用、损耗、其它出入库 ----
+
+export function adjustKindLabel(kind: AdjustmentKind, tr: Tr): string {
+  switch (kind) {
+    case "store-use":
+      return tr("adjustKind.storeUse");
+    case "write-off":
+      return tr("adjustKind.writeOff");
+    case "other-in":
+      return tr("adjustKind.otherIn");
+    case "other-out":
+      return tr("adjustKind.otherOut");
+  }
+}
+
+export function adjustReasonLabel(reason: AdjustmentReason, tr: Tr): string {
+  switch (reason) {
+    case "cleaning":
+      return tr("adjustReason.cleaning");
+    case "display":
+      return tr("adjustReason.display");
+    case "office":
+      return tr("adjustReason.office");
+    case "damaged":
+      return tr("adjustReason.damaged");
+    case "expired":
+      return tr("adjustReason.expired");
+    case "stolen":
+      return tr("adjustReason.stolen");
+    case "gift":
+      return tr("adjustReason.gift");
+    case "no-document":
+      return tr("adjustReason.noDocument");
+    case "return-to-supplier":
+      return tr("adjustReason.returnToSupplier");
+    case "other":
+      return tr("adjustReason.other");
+  }
+}
+
+/** 照片没拿到是因为什么。 */
+export function photoProblemLabel(problem: PhotoProblem, tr: Tr): string {
+  switch (problem) {
+    case "camera-permission":
+      return tr("photo.cameraPermission");
+    case "library-permission":
+      return tr("photo.libraryPermission");
+    case "failed":
+      return tr("photo.failed");
+  }
+}
+
 // ---- 流水 ----
 
-export function movementLabel(movement: StockMovement, tr: Tr): string {
-  if (movement.isReversal) return tr("movements.kind.undo");
-  switch (movement.kind) {
+export function movementLabel({ kind, isReversal, isBeforeEnabled }: StockMovement, tr: Tr): string {
+  if (isAdjustmentKind(kind)) {
+    const label = adjustKindLabel(kind, tr);
+    return isReversal ? tr("movements.kind.undoAdjustment", { kind: label }) : label;
+  }
+  switch (kind) {
     case "invoice":
     case "order":
-      if (movement.isBeforeEnabled) return documentTypeLabel(movement.kind, tr);
-      return movement.kind === "invoice" ? tr("movements.kind.invoice") : tr("movements.kind.order");
+      if (isReversal) return tr("movements.kind.undo");
+      if (isBeforeEnabled) return documentTypeLabel(kind, tr);
+      return kind === "invoice" ? tr("movements.kind.invoice") : tr("movements.kind.order");
     case "sale":
       return tr("movements.kind.sale");
     case "unresolved-sale":
       return tr("movements.kind.unresolvedSale");
+    case "count":
+      return isReversal ? tr("movements.kind.voidCount") : tr("movements.kind.count");
     default:
       return tr("movements.kind.other");
   }
 }
 
-/** 进货单写供应商和单据号，仓库订单只写单据号。 */
-export function movementDocumentLabel(movement: StockMovement): string | null {
+/** 后来撤掉了的，原来那条跟着标一下；盘点单是作废，别的是撤销。 */
+export function reversedLabel({ kind, isReversed }: StockMovement, tr: Tr): string | null {
+  if (!isReversed) return null;
+  return kind === "count" ? tr("movements.voided") : tr("movements.reversed");
+}
+
+/** 进货单写供应商和单据号，仓库订单只写单据号，盘点写哪个区域。 */
+export function movementDocumentLabel(movement: StockMovement, tr: Tr): string | null {
+  if (movement.kind === "count") return movement.documentNo || tr("movements.singleCount");
   return joinParts(movement.documentType === "invoice" && movement.supplierName, movement.documentNo) || null;
+}
+
+/**
+ * 原因和备注。同一个代码在不同类型里意思不一样，按类型选文案；
+ * 作废盘点、撤销登记的时候没有原因可选，接口一律给 other，不写出来。
+ */
+export function movementReasonLabel({ kind, isReversal, reason, note }: StockMovement, tr: Tr): string | null {
+  const isAdjustment = isAdjustmentKind(kind);
+  const isUnexplained = !reason || (isReversal && (isAdjustment || kind === "count"));
+  return joinParts(
+    !isUnexplained && (isAdjustment ? adjustReasonLabel(reason as AdjustmentReason, tr) : undoReasonLabel(reason as UndoReason, tr)),
+    note,
+  ) || null;
 }
 
 /** 谁、怎么入的：Emma / 系统 · 签收时自动。销售和启用前的单据没有操作人。 */
@@ -301,6 +419,10 @@ export function undoReasonLabel(reason: UndoReason, tr: Tr): string {
       return tr("undoReason.goodsReturned");
     case "document-removed":
       return tr("undoReason.documentRemoved");
+    case "transfer-dispatch-undone":
+      return tr("undoReason.transferDispatchUndone");
+    case "transfer-receive-undone":
+      return tr("undoReason.transferReceiveUndone");
     case "other":
       return tr("undoReason.other");
   }

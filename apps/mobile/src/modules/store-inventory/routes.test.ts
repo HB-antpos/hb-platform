@@ -7,8 +7,14 @@ import { fileURLToPath } from "node:url";
 import { TAB_PATHS } from "../navigation/default-route";
 import { shouldHidePrimaryTabBar } from "../navigation/primary-navigation";
 import {
+  adjustHref,
+  countHref,
+  countRecordHref,
+  countRecordsHref,
+  countReviewHref,
   firstParam,
   movementsHref,
+  nextSingleCountHref,
   parseDocumentType,
   productHref,
   receiptHref,
@@ -16,6 +22,7 @@ import {
   STORE_INVENTORY_ROUTE_NAME,
   STORE_INVENTORY_ROUTES,
   stocksHref,
+  stocktakeHref,
 } from "./routes";
 
 const routeDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../../app/(shell)/store-inventory");
@@ -31,6 +38,22 @@ test("参数都编码，空的不写进地址", () => {
     receiptHref("1013", "order", "{guid}/1"),
     "/store-inventory/receipt?storeCode=1013&documentType=order&documentGuid=%7Bguid%7D%2F1",
   );
+});
+
+test("盘点和登记的路径：带商品进来直接选中；重数要说明是重数", () => {
+  assert.equal(stocktakeHref("1013"), "/store-inventory/stocktake?storeCode=1013");
+  assert.equal(countHref("1013"), "/store-inventory/count?storeCode=1013");
+  assert.equal(countHref("1013", undefined, { productCode: "P", setCodeId: "c1" }), "/store-inventory/count?storeCode=1013&productCode=P&setCodeId=c1");
+  assert.equal(
+    countHref("1013", "g1", { productCode: "P", setCodeId: "", recount: true }),
+    "/store-inventory/count?storeCode=1013&countGuid=g1&productCode=P&mode=set",
+  );
+  assert.equal(nextSingleCountHref("1013", "g1"), "/store-inventory/count?storeCode=1013&submitted=g1");
+  assert.equal(countReviewHref("1013", "g1"), "/store-inventory/count-review?storeCode=1013&countGuid=g1");
+  assert.equal(countRecordsHref("1013"), "/store-inventory/count-records?storeCode=1013");
+  assert.equal(countRecordHref("1013", "g1"), "/store-inventory/count-record?storeCode=1013&countGuid=g1");
+  assert.equal(adjustHref("1013", "other-in"), "/store-inventory/adjust?storeCode=1013&kind=other-in");
+  assert.equal(adjustHref("1013", "write-off", "P", "c1"), "/store-inventory/adjust?storeCode=1013&kind=write-off&productCode=P&setCodeId=c1");
 });
 
 test("路由参数：数组取第一个，不认识的单据类型当没有", () => {
@@ -53,9 +76,9 @@ test("每个路径都有路由文件，而且只做转发", () => {
   }
 });
 
-test("菜单名和入口路径对得上；只有核对实收那页不显示底栏", () => {
+test("菜单名和入口路径对得上；底部有固定操作栏的几页不显示底栏", () => {
   assert.equal(TAB_PATHS[STORE_INVENTORY_ROUTE_NAME], "/(shell)/store-inventory");
-  for (const path of Object.values(STORE_INVENTORY_ROUTES)) {
-    assert.equal(shouldHidePrimaryTabBar(path), path === STORE_INVENTORY_ROUTES.receipt, path);
-  }
+  const { receipt, count, countReview, adjust } = STORE_INVENTORY_ROUTES;
+  const hidden = Object.values(STORE_INVENTORY_ROUTES).filter((path) => shouldHidePrimaryTabBar(path));
+  assert.deepEqual(hidden.sort(), [receipt, count, countReview, adjust].sort());
 });

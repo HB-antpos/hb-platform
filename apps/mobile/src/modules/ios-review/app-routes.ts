@@ -5,7 +5,9 @@ import {
 } from "./identity";
 import { IOS_REVIEW_SAMPLE_BARCODE } from "./helpers";
 import { IOS_REVIEW_MENU_ITEMS } from "./menu";
+import { registerStoreAdjustmentRoutes } from "./store-adjustment-routes";
 import { registerStoreInventoryRoutes } from "./store-inventory-routes";
+import { registerStoreStocktakeRoutes, seedStocktake } from "./store-stocktake-routes";
 import type { IosReviewDomainName, ReviewDataStore } from "./data-store";
 import {
   type ReviewTransport,
@@ -3555,7 +3557,9 @@ export function registerIosReviewAppRoutes(
   registerEmployeeProfileRoutes(transport, dataStore, holder);
   registerDeviceRoutes(transport, dataStore, holder);
   registerReportRoutes(transport, holder);
-  registerStoreInventoryRoutes(transport, state, () => dataStore.getNow());
+  const inventoryRoute = registerStoreInventoryRoutes(transport, state, () => dataStore.getNow(), seedStocktake);
+  registerStoreStocktakeRoutes(inventoryRoute);
+  registerStoreAdjustmentRoutes(inventoryRoute);
 }
 
 // /local-suppliers/active 与贺卡填报共用；第三家不在贺卡任务里，供「添加其他供应商」选择。

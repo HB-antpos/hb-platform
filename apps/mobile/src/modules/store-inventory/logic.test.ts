@@ -9,6 +9,7 @@ import {
   createReceiveDraft,
   draftOf,
   effectiveSort,
+  forecastGapOf,
   formatAverage,
   formatQuantity,
   formatSigned,
@@ -65,6 +66,12 @@ test("还能卖几天：满 7 天不算低库存，和接口同一条线", () =>
   assert.deepEqual(coverOf({ quantity: 9 }), { kind: "unknown" }, "近 28 天没卖过，算不出天数");
   assert.deepEqual(coverOf({ quantity: 9, daysOfCover: 6.8 }), { kind: "days", days: 6, isLow: true });
   assert.deepEqual(coverOf({ quantity: 9, daysOfCover: 7 }), { kind: "days", days: 7, isLow: false });
+});
+
+test("预测差多少：按实盘算百分比；实盘是 0 的没有百分比", () => {
+  assert.deepEqual(forecastGapOf(38, 34), { difference: 4, percent: 12 });
+  assert.deepEqual(forecastGapOf(30.1, 34.4), { difference: -4.3, percent: 13 });
+  assert.deepEqual(forecastGapOf(5, 0), { difference: 5, percent: null });
 });
 
 test("离今天快一年的日期要带年份", () => {

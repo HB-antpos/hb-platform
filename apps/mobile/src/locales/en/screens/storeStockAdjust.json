@@ -1,0 +1,66 @@
+{
+  "title": {
+    "leaving": "Store use and write-offs",
+    "other": "Other stock in or out"
+  },
+  "kindLabel": "What to record",
+  "placeholder": "Scan, or type item no. or barcode",
+  "scanHint": "Scan the product, enter how many and why, and it is recorded.",
+  "notFound": "No product with this item no. or barcode: {{code}}",
+  "notTracked": "Stock is not kept for open items, so there is nothing to record",
+  "stockNow": "In stock now",
+  "quantity": "Qty",
+  "quantityOf": "Quantity of {{item}}",
+  "decrease": "{{item}}, one less",
+  "increase": "{{item}}, one more",
+  "reason": "Reason",
+  "note": "Note",
+  "notePlaceholder": "Optional",
+  "photos": "Photos",
+  "photosHint": "Up to {{total}}, optional",
+  "camera": "Take photo",
+  "library": "Choose from photos",
+  "photo": "Photo {{index}}",
+  "photoFailed": "This photo did not upload.",
+  "removePhoto": "Remove photo",
+  "after": "Stock after this",
+  "statsOnly": "No stock figure for this product: recorded in the totals only, stock does not change",
+  "startsStock": "No stock figure for this product yet: it will have one after this",
+  "submit": "Submit {{kind}}",
+  "missing": {
+    "product": "Find the product first",
+    "quantity": "Enter a quantity",
+    "reason": "Choose a reason",
+    "photos": "Photos are still uploading",
+    "failedPhotos": "A photo was not saved. Try again or remove it"
+  },
+  "done": "Recorded: {{kind}}, {{product}}, {{quantity}} pcs",
+  "earlier": "Your last attempt had already been recorded as it was then: {{reason}}, {{quantity}} pcs. What you changed after that is not recorded. To change it, undo that record and enter it again.",
+  "undone": "Your last attempt had been recorded and was then undone, so nothing was recorded this time. To record it, press submit again.",
+  "unknown": "There was no reply, so this may or may not be recorded. Pressing submit again will not record it twice. Before you leave, check whether it is listed below.",
+  "conflict": "Your last attempt had already been recorded and is listed below. What you have now is not recorded yet, so press submit again.",
+  "today": "Recorded today",
+  "todayTotal_one": "{{count}} record",
+  "todayTotal_other": "{{count}} records",
+  "empty": "Nothing recorded today",
+  "reversed": "Undone",
+  "photoCount_one": "{{count}} photo",
+  "photoCount_other": "{{count}} photos",
+  "undo": {
+    "button": "Undo",
+    "label": "Undo {{product}}",
+    "title": "Undo this record?",
+    "message": "{{product}}, {{quantity}} pcs: this comes out of the totals and stock is put back. A reverse entry stays in the history.",
+    "done": "Undone"
+  },
+  "switch": {
+    "title": "{{product}} is not submitted yet",
+    "message": "If you switch to {{product}}, what you entered is lost.",
+    "confirm": "Switch"
+  },
+  "leave": {
+    "title": "Not submitted yet",
+    "message": "If you leave now, what you entered is lost.",
+    "stay": "Keep editing"
+  }
+}

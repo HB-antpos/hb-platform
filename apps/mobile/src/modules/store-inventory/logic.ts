@@ -1,5 +1,7 @@
 import { getLookupFallbackBarcodes } from "@/modules/scanner/barcode-variants";
 import type {
+  AdjustmentKind,
+  AdjustmentReason,
   InventoryStore,
   ReceiptDetail,
   ReceiptDocument,
@@ -12,9 +14,11 @@ import type {
   StockItem,
   StockListQuery,
   StockMovement,
+  StockMovementKind,
   StockSort,
   StockSource,
   StockStatusFilter,
+  StockStep,
   StockSummary,
 } from "./types";
 
@@ -248,10 +252,35 @@ export async function lookupStock(
   return null;
 }
 
+// ---- 盘点时的预测准不准 ----
+
+/** 盘点那一刻的预测比实盘多几件（负数是少几件）、差占实盘的百分之几；实盘是 0 的算不出百分比。 */
+export function forecastGapOf(predicted: number, counted: number): { difference: number; percent: number | null } {
+  const difference = round2(predicted - counted);
+  return { difference, percent: counted > 0 ? Math.round((Math.abs(difference) / counted) * 100) : null };
+}
+
+/** 「怎么算出来的」从哪里起头：启用那天的 0，或者盘到的数。这一步写的是剩几件，不是加减了几件。 */
+export function isOpeningStep({ kind }: Pick<StockStep, "kind">): boolean {
+  return kind === "start" || kind === "count";
+}
+
 // ---- 流水 ----
 
 export function isSaleMovement(movement: Pick<StockMovement, "kind">): boolean {
   return movement.kind === "sale" || movement.kind === "unresolved-sale";
+}
+
+/** 手工登记的四种，和各自能选的原因（接口只收这几个）。 */
+export const ADJUSTMENT_REASONS: Readonly<Record<AdjustmentKind, readonly AdjustmentReason[]>> = {
+  "store-use": ["cleaning", "display", "office", "other"],
+  "write-off": ["damaged", "expired", "stolen", "other"],
+  "other-in": ["gift", "no-document", "other"],
+  "other-out": ["return-to-supplier", "other"],
+};
+
+export function isAdjustmentKind(kind: StockMovementKind): kind is AdjustmentKind {
+  return kind in ADJUSTMENT_REASONS;
 }
 
 // ---- 入库单据 ----

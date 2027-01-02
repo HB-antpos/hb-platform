@@ -1,3 +1,4 @@
+import { isAxiosError } from "axios";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import type { Tr } from "./labels";
 
@@ -16,6 +17,21 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   DOCUMENT_NOT_RECEIVED: "errors.notReceived",
   ORDER_NOT_COMPLETED: "errors.orderNotCompleted",
   NOTHING_TO_RECEIVE: "errors.nothingToReceive",
+  UNDO_DISPATCH_FIRST: "errors.undoDispatchFirst",
+  INVENTORY_NOT_READY: "errors.notReady",
+  COUNT_AREA_NOT_FOUND: "errors.areaNotFound",
+  COUNT_AREA_NAME_EXISTS: "errors.areaNameExists",
+  COUNT_AREA_IN_USE: "errors.areaInUse",
+  COUNT_NOT_FOUND: "errors.countNotFound",
+  COUNT_NOT_OPEN: "errors.countNotOpen",
+  COUNT_CHANGED: "errors.countChanged",
+  COUNT_EMPTY: "errors.countEmpty",
+  COUNT_MISSING_UNDECIDED: "errors.countUndecided",
+  COUNT_LINE_INVALID: "errors.countLineInvalid",
+  ADJUSTMENT_NOT_FOUND: "errors.adjustmentNotFound",
+  ADJUSTMENT_CONFLICT: "errors.adjustmentConflict",
+  PHOTO_INVALID: "errors.photoInvalid",
+  PHOTO_STORAGE_FAILED: "errors.photoStorageFailed",
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -49,6 +65,11 @@ const CHANGED_ELSEWHERE: ReadonlySet<string> = new Set([
 export function isChangedElsewhere(error: unknown): boolean {
   const code = inventoryErrorCode(error);
   return code !== null && CHANGED_ELSEWHERE.has(code);
+}
+
+/** 请求发出去了，没等到准话（断网、超时、网关报错）：记没记上说不准。有错误码的、4xx 的是明确没记上。 */
+export function isUnanswered(error: unknown): boolean {
+  return isAxiosError(error) && inventoryErrorCode(error) === null && (!error.response || error.response.status >= 500);
 }
 
 /** 网络、登录失效这类通用错误交给公用的说法。 */

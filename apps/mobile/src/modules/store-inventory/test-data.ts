@@ -25,6 +25,8 @@ export function storeOf(storeCode: string, patch: Partial<InventoryStore> = {}):
     storeCode,
     storeName: `店${storeCode}`,
     canReceive: true,
+    canCount: true,
+    canAdjust: true,
     isEnabled: true,
     autoReceiveOnSign: true,
     stockDate: TODAY,

@@ -35,9 +35,16 @@
     "unit_one": "product",
     "unit_other": "products",
     "untracked": "Selling, no data",
+    "view": "View",
+    "stocktake": "Stocktake",
     "stocks": "Stock list",
     "receipts": "Receive",
     "todo": "To do",
+    "progressTitle": "Stocktake progress",
+    "progress": "{{counted}} of {{total}} areas done this month",
+    "counting": "{{areas}} in progress",
+    "areaSeparator": ", ",
+    "noAreas": "No areas yet. Add one to start",
     "watch": "Needs attention",
     "pendingTitle": "To receive",
     "pendingInvoices_one": "{{count}} supplier invoice",
@@ -112,13 +119,20 @@
     "children": "Stock by set item",
     "setHint": "Deliveries count as whole sets: 1 set adds 1 of every item. A sale takes off the item whose barcode was scanned.",
     "viewSet": "View the whole set",
-    "notInSet": "This item is no longer in the set. Showing the whole set."
+    "notInSet": "This item is no longer in the set. Showing the whole set.",
+    "count": "Count this"
   },
   "calc": {
     "title": "How this is worked out",
     "start": "Turned on {{date}}, starting from 0",
+    "counted": "Counted {{time}}: {{parts}}",
+    "plus": " + ",
+    "shelf": "shelf {{quantity}}",
+    "boxes": "stored cartons {{quantity}}",
+    "otherAreas": "other areas {{quantity}}",
     "receipt": "Received {{date}}",
     "out": "Returns and other reductions {{date}}",
+    "in": "Other stock in {{date}}",
     "sold": "Sold {{from}} to {{to}}",
     "soldOn": "Sold {{date}}",
     "soldToday": "Sold today",
@@ -131,8 +145,17 @@
     "referenceNote": "Only 1 delivery in 6 months: a rough guide",
     "accumulatedNote": "Added up from the day stock was turned on",
     "oversoldNote": "Sold more than received, needs checking",
-    "none": "No deliveries in the last 6 months, so there is no stock figure.",
-    "retired": "Discontinued set items, stock kept but no longer updated: {{items}}"
+    "soldBefore": "{{quantity}} sold earlier that day had already left the shelf, so not taken off again",
+    "none": "No deliveries in the last 6 months and never counted, so there is no stock figure.",
+    "retired": "Discontinued set items, stock kept but no longer updated: {{items}}",
+    "comparison": "Estimate vs count",
+    "predictedAtCount": "Estimate at the count",
+    "countedQuantity": "Counted",
+    "overestimated": "{{quantity}} too high",
+    "underestimated": "{{quantity}} too low",
+    "sameAsCounted": "Spot on",
+    "gapPercent": "{{percent}}% off",
+    "comparisonNote": "The count is used from now on. The gap helps check estimates for products not counted yet."
   },
   "movements": {
     "title": "History",
@@ -143,10 +166,15 @@
       "sale": "Sales",
       "unresolvedSale": "Sales, item unknown",
       "undo": "Receive undone",
+      "count": "Stocktake",
+      "voidCount": "Stocktake voided",
+      "undoAdjustment": "{{kind}} undone",
       "other": "Other"
     },
     "beforeEnabled": "Before stock was on, estimate only",
     "reversed": "Undone",
+    "voided": "Voided",
+    "singleCount": "Single-item count",
     "effectiveFrom": "Counts from {{date}}",
     "empty": "No stock history yet"
   },
@@ -176,7 +204,32 @@
     "wrongQuantity": "Wrong quantity, will redo",
     "goodsReturned": "Goods sent back",
     "documentRemoved": "Document deleted, reopened or moved to another store",
+    "transferDispatchUndone": "Dispatch undone",
+    "transferReceiveUndone": "Sign-off undone",
     "other": "Other"
+  },
+  "adjustKind": {
+    "storeUse": "Store use",
+    "writeOff": "Write-off",
+    "otherIn": "Other stock in",
+    "otherOut": "Other stock out"
+  },
+  "adjustReason": {
+    "cleaning": "Cleaning",
+    "display": "Display",
+    "office": "Office",
+    "damaged": "Damaged",
+    "expired": "Expired",
+    "stolen": "Stolen",
+    "gift": "Free goods",
+    "noDocument": "Delivery without paperwork",
+    "returnToSupplier": "Returned to supplier",
+    "other": "Other"
+  },
+  "photo": {
+    "cameraPermission": "No camera access. Turn it on in your phone settings.",
+    "libraryPermission": "No photo access. Turn it on in your phone settings.",
+    "failed": "Could not get the photo. Please try again."
   },
   "receipts": {
     "title": "Receive stock",
@@ -208,7 +261,8 @@
     "searchPlaceholder": "Document no. or supplier",
     "empty": "No matching documents",
     "emptyOpen": "Nothing to receive",
-    "emptyReceived": "Nothing has been received yet"
+    "emptyReceived": "Nothing has been received yet",
+    "otherIn": "Other stock in (free goods, no paperwork)"
   },
   "receive": {
     "product": "Product",
@@ -286,6 +340,21 @@
     "notReceived": "This document has not been received.",
     "orderNotCompleted": "This order is not completed yet.",
     "nothingToReceive": "There is nothing to receive.",
+    "undoDispatchFirst": "A carton from this order has already left the store, and stock went down when it did. Undo the dispatch in Packing first. If only the quantity is wrong, choose “Wrong quantity, will redo”.",
+    "notReady": "Stock for this store is still being worked out. Check again in a few minutes. Your counts are safe.",
+    "areaNotFound": "This area is no longer in use. Turn it back on in Manage areas, or void this count.",
+    "areaNameExists": "There is already an area with this name. If it is turned off, turn it back on.",
+    "areaInUse": "This area has a count that has not been submitted. Submit or void it first.",
+    "countNotFound": "Stocktake not found.",
+    "countNotOpen": "This stocktake has already been submitted or voided.",
+    "countChanged": "This stocktake has just changed. Please check it again.",
+    "countEmpty": "Nothing has been counted yet, so there is nothing to submit.",
+    "countUndecided": "Some items counted here last time still need a choice.",
+    "countLineInvalid": "Some items have been deleted or their set has changed. Remove them from the count first.",
+    "adjustmentNotFound": "Record not found.",
+    "adjustmentConflict": "This record number has already been used. Please start again.",
+    "photoInvalid": "This photo could not be opened. Take it again.",
+    "photoStorageFailed": "The photo was not saved. Try again shortly.",
     "unknown": "That did not work. Try again."
   }
 }

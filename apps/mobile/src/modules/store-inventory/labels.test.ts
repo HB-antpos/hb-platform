@@ -7,6 +7,8 @@ import en from "@/locales/en/screens/storeInventory.json";
 import commonZh from "@/locales/zh/common.json";
 import zh from "@/locales/zh/screens/storeInventory.json";
 import {
+  adjustKindLabel,
+  adjustReasonLabel,
   asOfLabel,
   cartonsLabel,
   childName,
@@ -16,12 +18,14 @@ import {
   documentDateLabel,
   documentLine,
   documentTitle,
+  forecastGapLabel,
   itemLine,
   methodLabel,
   momentLabel,
   movementDocumentLabel,
   movementLabel,
   movementOperatorLabel,
+  movementReasonLabel,
   paceLine,
   receiptActionLabel,
   receiptHint,
@@ -29,6 +33,7 @@ import {
   receivedCardLine,
   receivedLine,
   retiredLabel,
+  reversedLabel,
   sourceLabel,
   stepLabel,
   stepNote,
@@ -42,9 +47,9 @@ import {
   undoReasonLabel,
   type Tr,
 } from "./labels";
-import { STOCK_LIST_FILTERS, STOCK_SORTS } from "./logic";
+import { ADJUSTMENT_REASONS, STOCK_LIST_FILTERS, STOCK_SORTS } from "./logic";
 import { childOf, documentOf, itemOf, TODAY } from "./test-data";
-import type { StockMovement, StockStep } from "./types";
+import type { AdjustmentKind, StockCountInfo, StockMovement, StockStep } from "./types";
 
 function translateOf(lng: "zh" | "en"): Tr {
   const i18n = createInstance();
@@ -132,6 +137,7 @@ test("怎么算出来的：每一步的说法和结余", () => {
   assert.equal(label({ kind: "start" }), "11-02 启用，从 0 开始");
   assert.equal(label({ kind: "receipt" }), "11-02 进货");
   assert.equal(label({ kind: "out" }), "11-02 退货等减少");
+  assert.equal(label({ kind: "out", quantity: 6 }), "11-02 其它入库等增加", "这一步是净数，其它入库多的那天是加");
   assert.equal(label({ through: "2026-12-01" }), "11-02 到 12-01 卖出");
   assert.equal(label({ through: "2026-11-02" }), "11-02 卖出");
   assert.equal(label({}), "11-02 卖出", "接口没给到哪天就按当天");
@@ -146,6 +152,29 @@ test("怎么算出来的：每一步的说法和结余", () => {
     "结余 ≈−4，按 0 接着算",
     "卖超归零的最后一步也要写清楚",
   );
+});
+
+test("盘过的从盘点那一步算起：写清楚这个数是怎么凑出来的", () => {
+  const count: StockCountInfo = {
+    countGuid: "c", areaName: "过道 3", countedAt: `${TODAY}T14:32:08.123`, countedByName: "Emma",
+    shelfQuantity: 10, boxQuantity: 24, otherAreas: [], countedQuantity: 34, soldBefore: 1,
+  };
+  const step = (patch: Partial<StockCountInfo> = {}): StockStep =>
+    ({ kind: "count", date: TODAY, quantity: 34, balance: 34, resetToZero: false, count: { ...count, ...patch } });
+  const area = (remaining: number) => ({ areaGuid: "a", countedAt: TODAY, countedQuantity: 9, soldQuantity: 0, movedQuantity: 0, remaining });
+  assert.equal(stepLabel(step(), TODAY, t), "14:32 盘点：货架 10 ＋ 存放的箱 24");
+  assert.equal(stepLabel(step({ boxQuantity: 0, otherAreas: [area(3), area(2)] }), TODAY, t), "14:32 盘点：货架 10 ＋ 其它区域 5");
+  assert.equal(stepLabel(step({ shelfQuantity: 0, boxQuantity: 0, otherAreas: [area(0)] }), TODAY, t), "14:32 盘点：货架 0", "没有的那几项不写");
+  assert.equal(stepLabel(step({ countedAt: "2026-12-28T09:05:00", boxQuantity: 0 }), TODAY, t), "12-28 09:05 盘点：货架 10");
+  assert.equal(stepLabel(step(), TODAY, tEn), "Counted 14:32: shelf 10 + stored cartons 24");
+  assert.equal(stepNote(step(), false, "counted", t), null, "右边写的就是结余");
+
+  const counted = itemOf("P", { source: "counted" });
+  assert.equal(totalNote(counted, [step()], t), "盘点之前当天卖过 1 件，已经不在货架上，不再扣");
+  assert.equal(totalNote(counted, [step({ soldBefore: 0 })], t), null);
+  assert.equal(forecastGapLabel(38, 34, t), "多估 4");
+  assert.equal(forecastGapLabel(30.5, 34, t), "少估 3.5");
+  assert.equal(forecastGapLabel(34, 34, t), "和实盘一样");
 });
 
 test("合计下面那句：预测有几次进货、多可信", () => {
@@ -176,15 +205,43 @@ test("流水：单据、销售、撤销，谁入的", () => {
   assert.equal(movementLabel(movement({ kind: "sale", quantity: -20 }), t), "销售");
   assert.equal(movementLabel(movement({ kind: "unresolved-sale", quantity: -1 }), t), "销售，没分出子项");
   assert.equal(movementLabel(movement({ isReversal: true, quantity: -24 }), t), "撤销入库");
-  assert.equal(movementLabel(movement({ kind: "count" }), t), "其它");
+  assert.equal(movementLabel(movement({ kind: "transfer-in" }), t), "其它");
   const invoice = { documentType: "invoice", documentNo: "B-1", supplierName: "Demo Supplier" } as const;
-  assert.equal(movementDocumentLabel(movement(invoice)), "Demo Supplier · B-1");
-  assert.equal(movementDocumentLabel(movement({ ...invoice, documentType: "order" })), "B-1");
-  assert.equal(movementDocumentLabel(movement({ kind: "sale" })), null);
+  assert.equal(movementDocumentLabel(movement(invoice), t), "Demo Supplier · B-1");
+  assert.equal(movementDocumentLabel(movement({ ...invoice, documentType: "order" }), t), "B-1");
+  assert.equal(movementDocumentLabel(movement({ kind: "sale" }), t), null);
+  assert.equal(movementReasonLabel(movement({ isReversal: true, reason: "other", note: "送错店" }), t), "其它 · 送错店");
+  assert.equal(reversedLabel(movement({ isReversed: true }), t), "已撤销");
+  assert.equal(reversedLabel(movement({}), t), null);
   assert.equal(movementOperatorLabel(movement({ method: "manual", operatorName: "Emma" }), t), "Emma");
   assert.equal(movementOperatorLabel(movement({ method: "on-sign" }), t), "系统 · 签收时自动");
   assert.equal(movementOperatorLabel(movement({ method: "overdue" }), t), "系统 · 自动 · 超期没点");
   assert.equal(movementOperatorLabel(movement({ kind: "sale" }), t), null);
+});
+
+test("流水：盘点和登记；作废、撤销没有原因可选，接口给的 other 不写出来", () => {
+  const movement = (patch: Partial<StockMovement>): StockMovement =>
+    ({ id: "1", kind: "count", at: `${TODAY}T14:32:00`, quantity: -4, isReversal: false, isReversed: false, isBeforeEnabled: false, ...patch });
+  assert.equal(movementLabel(movement({}), t), "盘点");
+  assert.equal(movementDocumentLabel(movement({ documentNo: "过道 3" }), t), "过道 3");
+  assert.equal(movementDocumentLabel(movement({}), t), "单品盘点", "没有区域的就是单品盘点");
+  assert.equal(reversedLabel(movement({ isReversed: true }), t), "已作废");
+  const voided = movement({ isReversal: true, reason: "other", note: "数错了" });
+  assert.equal(movementLabel(voided, t), "作废盘点");
+  assert.equal(movementReasonLabel(voided, t), "数错了");
+
+  const use = movement({ kind: "store-use", reason: "cleaning", note: "擦玻璃" });
+  assert.equal(movementLabel(use, t), "自用");
+  assert.equal(movementDocumentLabel(use, t), null);
+  assert.equal(movementReasonLabel(use, t), "清洁用 · 擦玻璃");
+  assert.equal(movementReasonLabel(movement({ kind: "write-off", reason: "other" }), t), "其它");
+  const undone = movement({ kind: "store-use", isReversal: true, reason: "other" });
+  assert.equal(movementLabel(undone, t), "撤销自用");
+  assert.equal(movementLabel(undone, tEn), "Store use undone");
+  assert.equal(movementReasonLabel(undone, t), null);
+  assert.equal(reversedLabel(movement({ kind: "store-use", isReversed: true }), t), "已撤销");
+  // 第 4 批的调货撤销先把说法配上。
+  assert.equal(movementReasonLabel(movement({ kind: "transfer-in", isReversal: true, reason: "transfer-receive-undone" }), t), "撤销签收");
 });
 
 test("小票上卖的是哪一个：不是套装的不写", () => {
@@ -244,7 +301,11 @@ test("每个筛选、排序、状态、方式、原因、按钮都有中英文�
     ...STOCK_SORTS.map((sort) => stockSortLabel(sort, tr)),
     ...(["pending", "partial", "received"] as const).map((status) => receiptStatusLabel(status, tr)),
     ...(["manual", "on-sign", "overdue"] as const).map((method) => methodLabel(method, tr)),
-    ...(["wrong-document", "wrong-quantity", "goods-returned", "document-removed", "other"] as const).map((reason) => undoReasonLabel(reason, tr)),
+    ...([
+      "wrong-document", "wrong-quantity", "goods-returned", "document-removed", "transfer-dispatch-undone", "transfer-receive-undone", "other",
+    ] as const).map((reason) => undoReasonLabel(reason, tr)),
+    ...(Object.keys(ADJUSTMENT_REASONS) as AdjustmentKind[])
+      .flatMap((kind) => [adjustKindLabel(kind, tr), ...ADJUSTMENT_REASONS[kind].map((reason) => adjustReasonLabel(reason, tr))]),
     ...(["sign", "receive", "receiveRest", "view"] as const).map((action) => receiptActionLabel(action, tr)),
   ];
   for (const label of [...labels(t), ...labels(tEn)]) {

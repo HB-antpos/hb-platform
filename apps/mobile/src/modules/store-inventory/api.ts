@@ -16,6 +16,7 @@ import type {
   StockMovementPage,
   StockPage,
   StockQueryResult,
+  StockStep,
   StockSummary,
   StockTicket,
   UndoReason,
@@ -29,22 +30,46 @@ async function getApiClient() {
   return apiClient;
 }
 
-async function get<T>(path: string, params?: object, signal?: AbortSignal): Promise<T> {
+// 下面几个也给盘点（stocktake/api.ts）和登记（adjustments/api.ts）用。
+export async function get<T>(path: string, params?: object, signal?: AbortSignal): Promise<T> {
   const client = await getApiClient();
   return (await client.get<T>(`${BASE_PATH}/${path}`, { params, signal })).data;
 }
 
-async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+export async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const client = await getApiClient();
   return (await client.post<T>(`${BASE_PATH}/${path}`, body, { signal })).data;
 }
 
-function arrayOf<T>(value: T[] | null | undefined): T[] {
+export async function put<T>(path: string, body: unknown): Promise<T> {
+  const client = await getApiClient();
+  return (await client.put<T>(`${BASE_PATH}/${path}`, body)).data;
+}
+
+export async function remove<T>(path: string): Promise<T> {
+  const client = await getApiClient();
+  return (await client.delete<T>(`${BASE_PATH}/${path}`)).data;
+}
+
+export function arrayOf<T>(value: T[] | null | undefined): T[] {
   return Array.isArray(value) ? value : [];
 }
 
-function withChildren(item: StockItem): StockItem {
+export function withChildren(item: StockItem): StockItem {
   return { ...item, children: arrayOf(item.children) };
+}
+
+/** 登记和待认领的照片先单独传，拿到编号再随记录提交。请求体就是图片本身，不是表单；手机网络慢，给的时间比别的接口长。 */
+export async function uploadPhoto(storeCode: string, image: ArrayBuffer): Promise<{ photoKey: string }> {
+  const client = await getApiClient();
+  const response = await client.post<{ photoKey: string }>(`${BASE_PATH}/photos`, image, {
+    params: { storeCode },
+    headers: { "Content-Type": "image/jpeg" },
+    timeout: 60_000,
+    // 默认的转换会把二进制当成普通对象处理，原样发出去。
+    transformRequest: [(data: unknown) => data],
+  });
+  return response.data;
 }
 
 /** 账号能看哪几家店、各店启用了没有。 */
@@ -69,8 +94,12 @@ export async function fetchStockDetail(storeCode: string, productCode: string, s
   return {
     ...raw,
     item: withChildren(raw.item),
-    explanations: arrayOf(raw.explanations).map((explanation) => ({ ...explanation, steps: arrayOf(explanation.steps) })),
+    explanations: arrayOf(raw.explanations).map((explanation) => ({ ...explanation, steps: arrayOf(explanation.steps).map(toStep) })),
   };
+}
+
+function toStep(step: StockStep): StockStep {
+  return step.count ? { ...step, count: { ...step.count, otherAreas: arrayOf(step.count.otherAreas) } } : step;
 }
 
 export async function fetchStockMovements(

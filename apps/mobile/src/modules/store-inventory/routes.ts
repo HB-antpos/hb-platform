@@ -1,4 +1,4 @@
-import type { ReceiptDocumentType } from "./types";
+import type { AdjustmentKind, ReceiptDocumentType } from "./types";
 
 // 库存管理各页的路径和参数。纯字符串拼装，不依赖 expo-router，方便单测。
 
@@ -11,8 +11,18 @@ export const STORE_INVENTORY_ROUTES = {
   product: "/store-inventory/product",
   movements: "/store-inventory/movements",
   receipts: "/store-inventory/receipts",
-  /** 核对实收：底部有固定操作栏，外壳里登记成不显示全局底栏（primary-navigation.ts）。 */
+  /** 核对实收：底部有固定操作栏，外壳里登记成不显示全局底栏（primary-navigation.ts）。下面注明「隐藏底栏」的同理。 */
   receipt: "/store-inventory/receipt",
+  /** 盘点：选区域 */
+  stocktake: "/store-inventory/stocktake",
+  /** 录数量，隐藏底栏 */
+  count: "/store-inventory/count",
+  /** 提交前核对，隐藏底栏 */
+  countReview: "/store-inventory/count-review",
+  countRecords: "/store-inventory/count-records",
+  countRecord: "/store-inventory/count-record",
+  /** 自用、损耗、其它出入库，隐藏底栏 */
+  adjust: "/store-inventory/adjust",
 } as const;
 
 function withQuery(path: string, params: Record<string, string | null | undefined>): string {
@@ -42,6 +52,49 @@ export function receiptsHref(storeCode: string): string {
 
 export function receiptHref(storeCode: string, documentType: ReceiptDocumentType, documentGuid: string): string {
   return withQuery(STORE_INVENTORY_ROUTES.receipt, { storeCode, documentType, documentGuid });
+}
+
+export function stocktakeHref(storeCode: string): string {
+  return withQuery(STORE_INVENTORY_ROUTES.stocktake, { storeCode });
+}
+
+/** 进录数量页时直接选中这个商品。recount：这张单里录过的，重新数。 */
+export interface CountProductParams {
+  productCode: string;
+  setCodeId?: string;
+  recount?: boolean;
+}
+
+/** countGuid 空着 = 单品盘点。 */
+export function countHref(storeCode: string, countGuid?: string, product?: CountProductParams): string {
+  return withQuery(STORE_INVENTORY_ROUTES.count, {
+    storeCode,
+    countGuid,
+    productCode: product?.productCode,
+    setCodeId: product?.setCodeId,
+    mode: product?.recount ? "set" : null,
+  });
+}
+
+/** 单品盘点交了一张，回去扫下一个：那一页写明刚才交的那张改成了几件。 */
+export function nextSingleCountHref(storeCode: string, submitted: string): string {
+  return withQuery(STORE_INVENTORY_ROUTES.count, { storeCode, submitted });
+}
+
+export function countReviewHref(storeCode: string, countGuid: string): string {
+  return withQuery(STORE_INVENTORY_ROUTES.countReview, { storeCode, countGuid });
+}
+
+export function countRecordsHref(storeCode: string): string {
+  return withQuery(STORE_INVENTORY_ROUTES.countRecords, { storeCode });
+}
+
+export function countRecordHref(storeCode: string, countGuid: string): string {
+  return withQuery(STORE_INVENTORY_ROUTES.countRecord, { storeCode, countGuid });
+}
+
+export function adjustHref(storeCode: string, kind: AdjustmentKind, productCode?: string, setCodeId?: string | null): string {
+  return withQuery(STORE_INVENTORY_ROUTES.adjust, { storeCode, kind, productCode, setCodeId });
 }
 
 /** expo-router 的参数可能是 string | string[] | undefined，统一取第一个。 */

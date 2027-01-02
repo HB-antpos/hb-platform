@@ -39,6 +39,8 @@ export const IOS_REVIEW_PERMISSION_CODES = [
   "LocalPurchase.PushToHq",
   "Inventory.View",
   "Inventory.Receive",
+  "Inventory.Count",
+  "Inventory.Adjust",
   "InstallmentOrders.View",
   "Advertisements.View",
   "Advertisements.Edit",

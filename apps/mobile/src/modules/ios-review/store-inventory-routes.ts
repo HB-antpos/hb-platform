@@ -1,6 +1,9 @@
 // 审核模式里「库存管理」的演示数据。只有 Demo Brisbane 启用了库存；入库、撤销会真的改这里的数字，退出审核后复原。
-// 库存不写死，按进货和每天卖多少往后算：「怎么算的」、流水、小票各页的数字才对得上。
+// 库存不写死，按进货、盘点、登记和每天卖多少往后算：「怎么算的」、流水、小票各页的数字才对得上。
+// 盘点（store-stocktake-routes.ts）和自用损耗（store-adjustment-routes.ts）用的是同一份商品和库存。
 import type {
+  AdjustmentKind,
+  AdjustmentReason,
   InventoryStores,
   ReceiptDetail,
   ReceiptDocument,
@@ -11,6 +14,7 @@ import type {
   ReceiptSummary,
   ReceiveLineInput,
   ReceiveMethod,
+  StockCountInfo,
   StockDetail,
   StockFigures,
   StockItem,
@@ -26,10 +30,10 @@ import { IOS_REVIEW_SAMPLE_BARCODE } from "./helpers";
 import { IOS_REVIEW_STORES } from "./identity";
 import type { ReviewTransport, ReviewTransportRequest } from "./transport";
 
-const BASE_PATH = "/react/v1/store-inventory";
-const STORE_CODE = "REV001";
-const STORE_NAME = "Demo Brisbane";
-const OPERATOR = "App Review Demo";
+export const BASE_PATH = "/react/v1/store-inventory";
+export const STORE_CODE = "REV001";
+export const STORE_NAME = "Demo Brisbane";
+export const OPERATOR = "App Review Demo";
 const LOCAL_SUPPLIER = { supplierCode: "REV-SUP-001", supplierName: "Demo Local Supplier" };
 const WAREHOUSE = { supplierCode: "200", supplierName: "Demo Warehouse" };
 const DAY_MS = 86_400_000;
@@ -38,10 +42,15 @@ const STORE_OFFSET_MS = 10 * 3_600_000;
 const HISTORY_DAYS = 55;
 const ENABLED_DAYS_AGO = 45;
 
-/** 一次进货。 */
-interface Delivery {
+/** 库存上发生的一件事。先按哪天，同一天里按 order：演示的时间不走，同一刻的也要分得出先后。 */
+export interface StockEvent {
   daysAgo: number;
   at: string;
+  order: number;
+}
+
+/** 一次进货。 */
+interface Delivery extends StockEvent {
   quantity: number;
   documentType: ReceiptDocumentType;
   /** 演示里能点开的单据才有 */
@@ -51,8 +60,30 @@ interface Delivery {
   method?: ReceiveMethod;
 }
 
+/** 一次盘点盘到的：从这一刻起以实盘数为准。作废了的只留在流水里。 */
+export interface UnitCount extends StockEvent {
+  countGuid: string;
+  areaGuid?: string;
+  info: StockCountInfo;
+  /** 比当时系统里的多几件；原来没有库存数据的没有 */
+  difference?: number;
+  voided?: { at: string; note?: string };
+}
+
+/** 自用、损耗、其它出入库；quantity 是加进库存的件数，减少的是负数。 */
+export interface UnitAdjustment extends StockEvent {
+  adjustmentGuid: string;
+  requestId: string;
+  kind: AdjustmentKind;
+  quantity: number;
+  reason: AdjustmentReason;
+  note?: string;
+  photoUrls: string[];
+  undoneAt?: string;
+}
+
 /** 单独管库存的最小单位：普通商品一个，套装一个子项一个。每隔 every 天卖 each 件。 */
-interface Unit {
+export interface Unit {
   setCodeId: string;
   itemNumber: string;
   barcode: string;
@@ -60,17 +91,21 @@ interface Unit {
   each: number;
   deliveries: Delivery[];
   undone: { delivery: Delivery; at: string; reason: UndoReason; note?: string }[];
+  counts: UnitCount[];
+  adjustments: UnitAdjustment[];
 }
 
-interface Product {
+export interface Product {
   productCode: string;
   itemNumber: string;
   barcode: string;
   productName: string;
   supplierCode: string;
   supplierName: string;
+  /** 没盘过时库存是怎么来的 */
   source: StockSource;
-  barcodeCount: number;
+  /** 主条码以外的码，都算这一个库存 */
+  otherBarcodes: string[];
   units: Unit[];
 }
 
@@ -103,7 +138,7 @@ interface ReviewReceipt {
   undoReason?: UndoReason;
 }
 
-function sum<T>(items: readonly T[], value: (item: T) => number): number {
+export function sum<T>(items: readonly T[], value: (item: T) => number): number {
   return items.reduce((total, item) => total + value(item), 0);
 }
 
@@ -111,12 +146,12 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function soldOn(unit: Unit, daysAgo: number): number {
+export function soldOn(unit: Unit, daysAgo: number): number {
   return daysAgo % unit.every === 0 ? unit.each : 0;
 }
 
 /** 从 from 天前到 to 天前一共卖了几件，含两头。 */
-function soldBetween(unit: Unit, from: number, to: number): number {
+export function soldBetween(unit: Unit, from: number, to: number): number {
   let total = 0;
   for (let daysAgo = from; daysAgo >= to; daysAgo -= 1) total += soldOn(unit, daysAgo);
   return total;
@@ -126,15 +161,18 @@ function createState(now: Date) {
   const local = (daysAgo: number) => new Date(now.getTime() + STORE_OFFSET_MS - daysAgo * DAY_MS).toISOString();
   const day = (daysAgo: number) => local(daysAgo).slice(0, 10);
   const nowText = local(0).slice(0, 19);
-  const stamp = (daysAgo: number) => (daysAgo === 0 ? nowText : `${day(daysAgo)}T10:15:00`);
+  let order = 0;
+  /** 那天发生了一件事；今天的就是现在。 */
+  const happen = (daysAgo: number): StockEvent =>
+    ({ daysAgo, at: daysAgo === 0 ? nowText : `${day(daysAgo)}T10:15:00`, order: (order += 1) });
 
   const unit = (setCodeId: string, itemNumber: string, barcode: string, every: number, each: number): Unit =>
-    ({ setCodeId, itemNumber, barcode, every, each, deliveries: [], undone: [] });
+    ({ setCodeId, itemNumber, barcode, every, each, deliveries: [], undone: [], counts: [], adjustments: [] });
   /** 已经发生过的进货：[几天前, 几件]。启用库存之前的只有日期。 */
   const stocked = (item: Product, ...history: [number, number][]): Product => {
     history.forEach(([daysAgo, quantity], index) => item.units.forEach((target) => target.deliveries.push({
-      daysAgo,
-      at: daysAgo > ENABLED_DAYS_AGO ? `${day(daysAgo)}T00:00:00` : stamp(daysAgo),
+      ...happen(daysAgo),
+      ...(daysAgo > ENABLED_DAYS_AGO ? { at: `${day(daysAgo)}T00:00:00` } : {}),
       quantity,
       documentType: item.supplierCode === WAREHOUSE.supplierCode ? "order" : "invoice",
       documentNo: `REV-PAST-${item.productCode.slice(-3)}${index + 1}`,
@@ -147,7 +185,7 @@ function createState(now: Date) {
     number: string, itemNumber: string, barcode: string, productName: string,
     supplier: typeof LOCAL_SUPPLIER, source: StockSource, [every, each]: [number, number],
   ): Product => ({
-    productCode: `REV-PROD-${number}`, itemNumber, barcode, productName, ...supplier, source, barcodeCount: 1,
+    productCode: `REV-PROD-${number}`, itemNumber, barcode, productName, ...supplier, source, otherBarcodes: [],
     units: [unit("", itemNumber, barcode, every, each)],
   });
 
@@ -172,7 +210,7 @@ function createState(now: Date) {
     product("005", "REV-PARTY-005", "9330000000055", "Demo Party Balloon Pack", WAREHOUSE, "accumulated", [3, 2]), [20, 12]);
   const card = stocked({
     ...product("006", "REV-CARD-006", "9330000000062", "Demo Greeting Card", LOCAL_SUPPLIER, "accumulated", [1, 2]),
-    barcodeCount: 3,
+    otherBarcodes: ["9330000000161", "9330000000178"],
   }, [10, 60]);
   const box = product("007", "REV-BOX-007", "9330000000079", "Demo Storage Box", WAREHOUSE, "none", [4, 1]);
 
@@ -211,12 +249,13 @@ function createState(now: Date) {
 
   /** 把一行（或它的一个子项）的实收记进库存。 */
   const book = (receipt: ReviewReceipt, target: ReviewReceiptLine, stockUnit: Unit, quantity: number, method: ReceiveMethod, daysAgo: number) => {
+    const event = happen(daysAgo);
     target.received[stockUnit.setCodeId] = (target.received[stockUnit.setCodeId] ?? 0) + quantity;
-    receipt.receivedAt = stamp(daysAgo);
+    receipt.receivedAt = event.at;
     receipt.method = method;
     if (quantity !== 0) {
       stockUnit.deliveries.push({
-        daysAgo, at: stamp(daysAgo), quantity, method,
+        ...event, quantity, method,
         documentType: receipt.documentType, documentGuid: receipt.documentGuid, documentNo: receipt.documentNo,
         supplierName: receipt.documentType === "invoice" ? receipt.supplierName : undefined,
       });
@@ -230,57 +269,113 @@ function createState(now: Date) {
   book(signedOrder, signedOrder.lines[0], mug.units[0], 2, "on-sign", 0);
   book(partOrder, partOrder.lines[0], mug.units[0], 8, "on-sign", 0);
 
-  return { day, nowText, products: [mug, towel, candles, vase, party, card, box], receipts, book };
+  return { day, nowText, happen, products: [mug, towel, candles, vase, party, card, box], receipts, book };
 }
 
-type ReviewState = ReturnType<typeof createState>;
+export type ReviewState = ReturnType<typeof createState>;
 
 // ---- 库存 ----
 
-/** 从最早一次进货往后滚着算；预测的卖超归零，入库累计的照实写成负数。 */
-function rollForward(state: ReviewState, source: StockSource, unit: Unit): { steps: StockStep[]; quantity: number } {
-  const deliveries = [...unit.deliveries].sort((a, b) => b.daysAgo - a.daysAgo);
+type Moment = Pick<StockEvent, "daysAgo" | "order">;
+
+const NOW: Moment = { daysAgo: 0, order: Infinity };
+
+export function isBefore(left: Moment, right: Moment): boolean {
+  return left.daysAgo === right.daysAgo ? left.order < right.order : left.daysAgo > right.daysAgo;
+}
+
+/** 到 at 为止还算数的盘点，新的在前。 */
+export function countsBefore(unit: Unit, at: Moment = NOW): UnitCount[] {
+  return unit.counts.filter((count) => !count.voided && isBefore(count, at)).sort((a, b) => (isBefore(a, b) ? 1 : -1));
+}
+
+/** 没盘过的一格库存是怎么来的。原来没有库存数据的，登记过「其它入库」就从那批货开始估。 */
+export function sourceOf(product: Product, unit: Unit): StockSource {
+  const isStarted = unit.adjustments.some(({ kind, undoneAt }) => kind === "other-in" && !undoneAt);
+  return product.source === "none" && isStarted ? "predicted" : product.source;
+}
+
+/**
+ * 推算到 at 那一刻的库存。盘过的从最近一次盘点算起，没盘过的从最早一次进货算起；count 传空是只看预测。
+ * 预测的卖超归零，其余的照实写成负数。
+ */
+export function rollForward(
+  state: ReviewState,
+  product: Product,
+  unit: Unit,
+  at: Moment = NOW,
+  count: UnitCount | null = countsBefore(unit, at)[0] ?? null,
+): { steps: StockStep[]; quantity: number } {
+  const source = sourceOf(product, unit);
+  const flows = [
+    ...unit.deliveries.map((delivery) => ({ ...delivery, step: "receipt" as const })),
+    ...unit.adjustments
+      .filter((adjustment) => !adjustment.undoneAt)
+      .map((adjustment) => ({ ...adjustment, step: adjustment.kind === "other-in" ? "receipt" as const : "out" as const })),
+  ]
+    .filter((flow) => isBefore(flow, at) && (!count || isBefore(count, flow)))
+    .sort((a, b) => (isBefore(a, b) ? -1 : 1));
+  const first = flows.findIndex((flow) => flow.step === "receipt");
   const steps: StockStep[] = [];
-  let balance = 0;
-  deliveries.forEach((delivery, index) => {
-    balance += delivery.quantity;
-    const date = state.day(delivery.daysAgo);
-    steps.push({ kind: "receipt", date, quantity: delivery.quantity, balance, resetToZero: false });
-    const until = index + 1 < deliveries.length ? deliveries[index + 1].daysAgo + 1 : 0;
-    const sold = soldBetween(unit, delivery.daysAgo, until);
-    if (sold === 0) return;
-    balance -= sold;
-    const resetToZero = source === "predicted" && balance < 0;
-    steps.push({ kind: "sales", date, through: state.day(until), quantity: -sold, balance, resetToZero });
-    if (resetToZero) balance = 0;
+  if (!count && first < 0) return { steps, quantity: 0 };
+  // 没盘过的从第一次进货算起：在那之前登记的损耗发生在有数之前，不扣。
+  const counted = count ? flows : flows.slice(first);
+
+  let balance = count?.info.countedQuantity ?? 0;
+  // 从哪天起的销量还没扣。盘点当天卖的都在盘点之前，已经不在货架上了。
+  let unsold = count ? count.daysAgo - 1 : counted[0].daysAgo;
+  if (count) {
+    steps.push({ kind: "count", date: state.day(count.daysAgo), quantity: balance, balance, resetToZero: false, count: count.info });
+  }
+  const sell = (until: number) => {
+    const sold = soldBetween(unit, unsold, until);
+    if (sold > 0) {
+      balance -= sold;
+      const resetToZero = !count && source === "predicted" && balance < 0;
+      steps.push({ kind: "sales", date: state.day(unsold), through: state.day(until), quantity: -sold, balance, resetToZero });
+      if (resetToZero) balance = 0;
+    }
+    unsold = Math.min(unsold, until - 1);
+  };
+  counted.forEach(({ step, daysAgo, quantity }) => {
+    sell(daysAgo + 1);
+    balance += quantity;
+    steps.push({ kind: step, date: state.day(daysAgo), quantity, balance, resetToZero: false });
   });
+  sell(at.daysAgo);
   return { steps, quantity: balance };
 }
 
-function figuresOf(state: ReviewState, { source }: Product, units: readonly Unit[]): StockFigures {
+/** 越往后越不可信：只要有一个子项是预测的，合计就只能当预测看。 */
+const SOURCES: readonly StockSource[] = ["counted", "accumulated", "predicted", "none"];
+
+function figuresOf(state: ReviewState, product: Product, units: readonly Unit[]): StockFigures {
   const sales28Days = sum(units, (unit) => soldBetween(unit, 28, 1));
   const averageDailySales = sales28Days / 28;
+  const counts = units.map((unit) => countsBefore(unit)[0]);
+  const source = SOURCES[Math.max(...counts.map((count, index) => SOURCES.indexOf(count ? "counted" : sourceOf(product, units[index]))))];
   const figures = {
     source, isOversold: false, unresolvedSalesQuantity: 0,
     salesToday: sum(units, (unit) => soldOn(unit, 0)), sales28Days, averageDailySales,
   };
   if (source === "none") return figures;
-  const quantities = units.map((unit) => rollForward(state, source, unit).quantity);
+  const quantities = units.map((unit) => rollForward(state, product, unit).quantity);
   const quantity = sum(quantities, (value) => value);
-  const last = units.flatMap((unit) => unit.deliveries).reduce((latest, item) => (item.at > latest.at ? item : latest));
+  const last = units.flatMap((unit) => unit.deliveries).sort((a, b) => b.at.localeCompare(a.at))[0];
   return {
     ...figures,
     confidence: source === "predicted" ? (units.every((unit) => unit.deliveries.length > 1) ? "credible" : "reference") : undefined,
     quantity,
     isOversold: quantities.some((value) => value < 0),
     daysOfCover: averageDailySales > 0 ? Math.max(0, quantity) / averageDailySales : undefined,
-    lastReceivedAt: last.at,
-    lastReceivedQuantity: last.quantity,
+    lastCountedAt: counts.map((count) => count?.at ?? "").sort().pop() || undefined,
+    lastReceivedAt: last?.at,
+    lastReceivedQuantity: last?.quantity,
   };
 }
 
-function itemOf(state: ReviewState, product: Product): StockItem {
-  const { productCode, itemNumber, barcode, productName, supplierCode, supplierName, barcodeCount, units } = product;
+export function itemOf(state: ReviewState, product: Product): StockItem {
+  const { productCode, itemNumber, barcode, productName, supplierCode, supplierName, otherBarcodes, units } = product;
   const children = units.length > 1
     ? units.map((unit) => ({
       ...figuresOf(state, product, [unit]),
@@ -289,7 +384,8 @@ function itemOf(state: ReviewState, product: Product): StockItem {
     : [];
   const figures = figuresOf(state, product, units);
   return {
-    ...figures, productCode, itemNumber, barcode, productName, supplierCode, supplierName, barcodeCount, children,
+    ...figures, productCode, itemNumber, barcode, productName, supplierCode, supplierName, children,
+    barcodeCount: otherBarcodes.length + 1,
     setQuantity: children.length > 0 ? round2((figures.quantity ?? 0) / children.length) : undefined,
     outOfStockChildCount: children.filter((child) => (child.quantity ?? 0) <= 0).length,
   };
@@ -349,14 +445,26 @@ function movementsOf(state: ReviewState, units: readonly Unit[]): StockMovement[
     operatorName: delivery.method === "manual" ? OPERATOR : undefined,
     isReversal: false, isReversed: false, isBeforeEnabled: delivery.daysAgo > ENABLED_DAYS_AGO,
   });
+  const addWithReversal = (original: StockMovement, reversal?: Pick<StockMovement, "at" | "reason" | "note">) => {
+    add({ ...original, isReversed: reversal !== undefined });
+    if (reversal) {
+      add({ ...original, ...reversal, id: `${original.id}-reversal`, quantity: -original.quantity, method: "manual", operatorName: OPERATOR,
+        isReversal: true });
+    }
+  };
   units.forEach((unit) => {
     unit.deliveries.forEach((delivery) => add(receiptMovement(delivery)));
-    unit.undone.forEach(({ delivery, at, reason, note }, index) => {
-      const original = { ...receiptMovement(delivery), id: `${delivery.documentNo}-undone-${index}`, isReversed: true };
-      add(original);
-      add({ ...original, id: `${original.id}-reversal`, at, quantity: -delivery.quantity, method: "manual", operatorName: OPERATOR,
-        isReversal: true, isReversed: false, reason, note });
-    });
+    unit.undone.forEach(({ delivery, at, reason, note }, index) =>
+      addWithReversal({ ...receiptMovement(delivery), id: `${delivery.documentNo}-undone-${index}` }, { at, reason, note }));
+    unit.counts.forEach(({ countGuid, at, info, difference, voided }) => addWithReversal({
+      id: countGuid, kind: "count", at, quantity: difference ?? info.countedQuantity,
+      documentGuid: countGuid, documentNo: info.areaName, method: "manual", operatorName: info.countedByName,
+      isReversal: false, isReversed: false, isBeforeEnabled: false,
+    }, voided && { ...voided, reason: "other" }));
+    unit.adjustments.forEach(({ adjustmentGuid, kind, at, quantity, reason, note, undoneAt }) => addWithReversal({
+      id: adjustmentGuid, kind, at, quantity, reason, note, method: "manual", operatorName: OPERATOR,
+      isReversal: false, isReversed: false, isBeforeEnabled: false,
+    }, undoneAt ? { at: undoneAt, reason: "other" } : undefined));
   });
   for (let daysAgo = 0; daysAgo <= HISTORY_DAYS; daysAgo += 1) {
     const sold = sum(units, (unit) => soldOn(unit, daysAgo));
@@ -369,14 +477,16 @@ function movementsOf(state: ReviewState, units: readonly Unit[]): StockMovement[
   return [...entries.values()].sort((a, b) => (order(a) < order(b) ? 1 : -1));
 }
 
-function ticketsOf(state: ReviewState, product: Product, units: readonly Unit[], date: string): StockTicket[] {
+/** 某一天的小票，新的在前。今天的都在现在之前。 */
+export function ticketsOf(state: ReviewState, product: Product, units: readonly Unit[], date: string): StockTicket[] {
   const daysAgo = Array.from({ length: HISTORY_DAYS + 1 }, (_, index) => index).find((index) => state.day(index) === date);
   if (daysAgo === undefined) return [];
+  const lastHour = daysAgo === 0 ? Number(state.nowText.slice(11, 13)) - 1 : 16;
   return units
     .flatMap((unit) => Array.from({ length: soldOn(unit, daysAgo) }, () => unit))
     .map((unit, index): StockTicket => ({
       orderGuid: `review-ticket-${date}-${unit.itemNumber}-${index}`,
-      soldAt: `${date}T${String(16 - index).padStart(2, "0")}:2${index % 10}:00`,
+      soldAt: `${date}T${String(Math.max(0, lastHour - index)).padStart(2, "0")}:2${index % 10}:00`,
       quantity: 1,
       barcode: unit.barcode,
       ...(product.units.length > 1 ? { kind: "child", setCodeId: unit.setCodeId, itemNumber: unit.itemNumber } : {}),
@@ -488,29 +598,56 @@ function undo(state: ReviewState, receipt: ReviewReceipt, reason: UndoReason, no
 
 // ---- 登记 ----
 
-function paged<T>(items: readonly T[], query: URLSearchParams) {
+export function paged<T>(items: readonly T[], query: URLSearchParams) {
   const page = Math.max(1, Number(query.get("page")) || 1);
   const pageSize = Math.max(1, Number(query.get("pageSize")) || 20);
   return { items: items.slice((page - 1) * pageSize, page * pageSize), total: items.length, page, pageSize };
 }
 
-/** owner 是审核模式当前那份状态：退出、重新登录会换一份，这里的演示数据跟着重来。 */
-export function registerStoreInventoryRoutes(transport: ReviewTransport, owner: () => object, getNow: () => Date) {
+/** 后端不收这个操作时的答复。 */
+export class ReviewRejection extends Error {
+  constructor(readonly errorCode: string, message: string) {
+    super(message);
+  }
+}
+
+export type InventoryRoute = (
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string | RegExp,
+  handle: (state: ReviewState, request: ReviewTransportRequest) => unknown,
+) => void;
+
+/**
+ * owner 是审核模式当前那份状态：退出、重新登录会换一份，这里的演示数据跟着重来。
+ * seed 在数据刚建好时往里放已经盘过的单子；返回的 route 给盘点和登记的接口用，它们和这里共用一份数据。
+ */
+export function registerStoreInventoryRoutes(
+  transport: ReviewTransport,
+  owner: () => object,
+  getNow: () => Date,
+  seed: (state: ReviewState) => void,
+): InventoryRoute {
   const states = new WeakMap<object, ReviewState>();
   const current = (): ReviewState => {
     const key = owner();
-    const state = states.get(key) ?? createState(getNow());
+    const existing = states.get(key);
+    if (existing) return existing;
+    const state = createState(getNow());
+    seed(state);
     states.set(key, state);
     return state;
   };
-  const route = (
-    method: "GET" | "POST",
-    path: string | RegExp,
-    handle: (state: ReviewState, request: ReviewTransportRequest) => unknown,
-  ) => transport.register({
+  const route: InventoryRoute = (method, path, handle) => transport.register({
     method,
     path: typeof path === "string" ? `${BASE_PATH}/${path}` : path,
-    handle: (request) => ({ data: handle(current(), request) }),
+    handle: (request) => {
+      try {
+        return { data: handle(current(), request) };
+      } catch (error) {
+        if (!(error instanceof ReviewRejection)) throw error;
+        return { data: { success: false, errorCode: error.errorCode, message: error.message } };
+      }
+    },
   });
   const findProduct = (state: ReviewState, query: URLSearchParams) => {
     const productCode = query.get("productCode");
@@ -531,8 +668,8 @@ export function registerStoreInventoryRoutes(transport: ReviewTransport, owner: 
     stores: IOS_REVIEW_STORES.map(({ storeCode, storeName }) => {
       const isEnabled = storeCode === STORE_CODE;
       return {
-        storeCode: storeCode ?? "", storeName: storeName ?? "", canReceive: true, isEnabled, autoReceiveOnSign: true,
-        stockDate: isEnabled ? state.day(0) : undefined, today: state.day(0),
+        storeCode: storeCode ?? "", storeName: storeName ?? "", canReceive: true, canCount: true, canAdjust: true,
+        isEnabled, autoReceiveOnSign: true, stockDate: isEnabled ? state.day(0) : undefined, today: state.day(0),
       };
     }),
   }));
@@ -544,7 +681,7 @@ export function registerStoreInventoryRoutes(transport: ReviewTransport, owner: 
     return {
       ...header(state), storeName: STORE_NAME, enabledDate: state.day(ENABLED_DAYS_AGO), isNewStoreMode: false,
       item: itemOf(state, product),
-      explanations: product.units.map((unit) => ({ setCodeId: unit.setCodeId, steps: rollForward(state, product.source, unit).steps })),
+      explanations: product.units.map((unit) => ({ setCodeId: unit.setCodeId, steps: rollForward(state, product, unit).steps })),
     };
   });
   route("GET", "stocks/movements", (state, { query }) =>
@@ -559,7 +696,10 @@ export function registerStoreInventoryRoutes(transport: ReviewTransport, owner: 
     return {
       ...header(state), storeCode: storeCode ?? "", enabled,
       items: enabled
-        ? state.products.filter((item) => item.source !== "none" && productCodes.includes(item.productCode)).map((item) => itemOf(state, item))
+        ? state.products
+          .filter((item) => productCodes.includes(item.productCode))
+          .map((item) => itemOf(state, item))
+          .filter((item) => item.source !== "none")
         : [],
     };
   });
@@ -597,12 +737,13 @@ export function registerStoreInventoryRoutes(transport: ReviewTransport, owner: 
   route("POST", /^\/react\/v1\/store-inventory\/receipts\/(invoice|order)\/([^/]+)\/receive$/, (state, { match, body }) => {
     const receipt = findReceipt(state, match);
     const { version, lines = [] } = body as { version?: string; lines?: ReceiveLineInput[] };
-    return version === versionOf(receipt)
-      ? receive(state, receipt, lines)
-      : { success: false, errorCode: "DOCUMENT_CHANGED", message: "核对之后这张单有变化，请再核对一遍" };
+    if (version !== versionOf(receipt)) throw new ReviewRejection("DOCUMENT_CHANGED", "核对之后这张单有变化，请再核对一遍");
+    return receive(state, receipt, lines);
   });
   route("POST", /^\/react\/v1\/store-inventory\/receipts\/(invoice|order)\/([^/]+)\/undo$/, (state, { match, body }) => {
     const { reason, note } = body as { reason: UndoReason; note?: string };
     return undo(state, findReceipt(state, match), reason, note);
   });
+
+  return route;
 }

@@ -1,5 +1,6 @@
 import type { ReceiptListKind, StockListFilters } from "./logic";
-import type { ReceiptDocumentType } from "./types";
+import type { CountStatus } from "./stocktake/types";
+import type { AdjustmentKind, ReceiptDocumentType } from "./types";
 
 /**
  * 库存的缓存键都挂在 ["store-inventory"] 下；入库、撤销之后按这个前缀整组作废，
@@ -24,4 +25,14 @@ export const storeInventoryKeys = {
     ["store-inventory", "receipts", storeCode, kind, keyword] as const,
   receipt: (documentType: ReceiptDocumentType, documentGuid: string) =>
     ["store-inventory", "receipt", documentType, documentGuid] as const,
+  /** 盘点的区域和进度 */
+  overview: (storeCode: string) => ["store-inventory", "overview", storeCode] as const,
+  counts: (storeCode: string, status: CountStatus | null) => ["store-inventory", "counts", storeCode, status] as const,
+  count: (countGuid: string) => ["store-inventory", "count", countGuid] as const,
+  /** 录数量时那一句「今天卖过几件」 */
+  salesToday: (storeCode: string, productCode: string, setCodeId: string) =>
+    ["store-inventory", "sales-today", storeCode, productCode, setCodeId] as const,
+  /** 某一天登记的自用、损耗、其它出入库 */
+  adjustments: (storeCode: string, date: string, kinds: readonly AdjustmentKind[]) =>
+    ["store-inventory", "adjustments", storeCode, date, kinds] as const,
 };
