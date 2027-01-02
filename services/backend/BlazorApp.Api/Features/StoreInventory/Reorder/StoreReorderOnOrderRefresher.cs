@@ -157,16 +157,21 @@ internal sealed class StoreReorderOnOrderRefresher(ISqlSugarClient db)
 /// 分店提交了仓库订单之后（Web 和员工 App 的购物车提交、PDA 提交），把订货推荐里这张单上的商品当场刷新：
 /// 它们从这一刻起算已订未到，页面上马上不再催。不这样做的话要等第二天清晨整店重算才减，
 /// 当天照着推荐再加一遍、再提交一次，就是把同一批货订了两遍。
+/// 总部在「仓库配货」里给分店生成的配货单也一样（<see cref="OrdersSubmittedAsync"/>，一次好几家店）：
+/// 配货单一生成就是已提交的仓库订单，分店当天不该照着推荐把总部已经配的货再订一遍。
 /// 订单这时已经提交成功，这一步是事后补的：
 /// - 没启用库存（或库存还没算出来）的店没有订货推荐，只读一下开关就返回，不写任何东西。
 /// - 出了任何错都只记日志、不往外抛：不能让已经成功的提交变成失败。没刷新上的，第二天清晨整店重算会补上，
 ///   页面上也可以手工「重新计算」。
-/// - 提交订单的响应在等这一步，所以有时限：连等锁带刷新最多 <see cref="DefaultTimeLimit"/>，到点就不刷了。
+/// - 提交的响应在等这一步，所以有时限：单张订单连等锁带刷新最多 <see cref="DefaultTimeLimit"/>，
+///   一批配货单整批最多 <see cref="DefaultBatchTimeLimit"/>，到点就不刷了。
 /// </summary>
 /// <param name="db">提交订单用的那条连接：提交的事务结束之后，在它上面另开一个事务。</param>
 /// <param name="timeProvider">结「已下单」时记下的时刻从这里取。</param>
 /// <param name="logger">没刷新上的时候记一条警告。</param>
-/// <param name="timeLimit">这一步最多用多久；不传用 <see cref="DefaultTimeLimit"/>。</param>
+/// <param name="timeLimit">
+/// 这一步最多用多久；不传时单张订单用 <see cref="DefaultTimeLimit"/>，一批配货单用 <see cref="DefaultBatchTimeLimit"/>。
+/// </param>
 /// <param name="lockWaitMs">整店重算正在写这家店时，最多等它多少毫秒。</param>
 internal sealed class StoreReorderOrderSubmittedListener(
     ISqlSugarClient db,
@@ -181,6 +186,14 @@ internal sealed class StoreReorderOrderSubmittedListener(
 
     /// <summary>这一步的总时限。数据库被别的事挡住时，不让提交的响应跟着一直等（不设的话要等到命令超时）。</summary>
     internal static readonly TimeSpan DefaultTimeLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// 一批配货单的总时限：整批一个数，不是每家店一个。按每家店各等一个时限算，三十家店能等上几分钟，
+    /// 「生成配货单」的响应早就被反向代理掐断了（nginx 默认等 60 秒）。
+    /// 正常情况用不到这么久：一家店的刷新是十来条查询加上清单里这几行的更新。被别的事挡住、或者一次配的店和商品特别多时，
+    /// 到点就收手，刷到哪家算哪家，剩下的等第二天清晨整店重算。
+    /// </summary>
+    internal static readonly TimeSpan DefaultBatchTimeLimit = TimeSpan.FromSeconds(20);
 
     public async Task OrderSubmittedAsync(string? storeCode, string? orderGuid)
     {
@@ -213,6 +226,95 @@ internal sealed class StoreReorderOrderSubmittedListener(
         }
     }
 
+    /// <summary>
+    /// 总部一次给几家店生成了配货单之后，逐店刷新。和单张订单的那一步同一个做法，不一样的只有两处：
+    /// - 这几家店的库存开关一条查询读完。没启用库存（或库存还没算出来）的店到此为止，之后不读不写。
+    /// - 时限是整批一个数：连读开关、等锁、逐店刷新都算在里面，到点就收手，剩下的店等第二天清晨整店重算。
+    /// 一家店出了错只记一条警告，接着刷下一家。
+    /// </summary>
+    /// <param name="orders">这一批里每家店的那张配货单。</param>
+    public async Task OrdersSubmittedAsync(IReadOnlyCollection<(string? StoreCode, string? OrderGuid)>? orders)
+    {
+        // 和单张订单一样：换成自己的限时令牌，不跟着客户端断开取消，做完把请求的令牌原样换回去。
+        var requestToken = db.Ado.CancellationToken;
+        using var deadline = new CancellationTokenSource(timeLimit ?? DefaultBatchTimeLimit);
+        db.Ado.CancellationToken = deadline.Token;
+        try
+        {
+            await RefreshBatchAsync(orders, deadline.Token);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "配货单生成后订货推荐没刷新上，等下次整店重算: Orders={OrderCount}", orders?.Count ?? 0);
+        }
+        finally
+        {
+            if (requestToken.HasValue)
+            {
+                db.Ado.CancellationToken = requestToken.Value;
+            }
+            else
+            {
+                db.Ado.RemoveCancellationToken();
+            }
+        }
+    }
+
+    /// <param name="orders">这一批里每家店的那张配货单。</param>
+    /// <param name="deadline">整批的限时令牌：到点它会取消正在执行的语句（包括正在等锁的那一条）。</param>
+    private async Task RefreshBatchAsync(IReadOnlyCollection<(string? StoreCode, string? OrderGuid)>? orders, CancellationToken deadline)
+    {
+        var submitted = (orders ?? [])
+            .Where(order => !string.IsNullOrWhiteSpace(order.StoreCode) && !string.IsNullOrWhiteSpace(order.OrderGuid))
+            .Select(order => (StoreCode: order.StoreCode!.Trim(), OrderGuid: order.OrderGuid!))
+            .ToList();
+        if (submitted.Count == 0)
+        {
+            return;
+        }
+        // 这几家店的库存开关一条查询读完。没启用的店到这里为止：整批只为它们读了这一条。
+        var storeCodes = submitted.Select(order => order.StoreCode).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var settings = (await db.Queryable<StoreStockSetting>().Where(item => storeCodes.Contains(item.StoreCode)).ToListAsync())
+            .Where(item => item is { IsEnabled: true, StockDate: not null })
+            .GroupBy(item => item.StoreCode.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+        var pending = submitted.Where(order => settings.ContainsKey(order.StoreCode)).ToList();
+        if (pending.Count == 0)
+        {
+            return;
+        }
+        // 生成配货单的事务这时应该已经结束。万一还在别人的事务里，一家都不刷：不在里面再开事务、再拿锁。
+        if (db.Ado.IsAnyTran())
+        {
+            logger.LogWarning("配货单生成后订货推荐没刷新：生成的事务还没结束: Stores={StoreCount}", pending.Count);
+            return;
+        }
+        for (var index = 0; index < pending.Count; index++)
+        {
+            // 到时限了：收手，后面的店不再开始。Started 是已经轮到过的店数，其中没刷成的各自另有一条警告。
+            if (deadline.IsCancellationRequested)
+            {
+                logger.LogWarning(
+                    "配货单生成后订货推荐没刷完：到时限了，剩下的店等下次整店重算: Started={StartedCount}, Left={LeftCount}",
+                    index, pending.Count - index);
+                return;
+            }
+            var (storeCode, orderGuid) = pending[index];
+            // 上一家店出错回滚时，连接上的限时令牌被摘掉了（见 RollbackAsync）：每家店开始前重新挂上，
+            // 不然后面的店就不受时限管了。
+            db.Ado.CancellationToken = deadline;
+            try
+            {
+                await RefreshStoreAsync(settings[storeCode], orderGuid);
+            }
+            catch (Exception exception)
+            {
+                logger.LogWarning(
+                    exception, "配货单生成后这家店的订货推荐没刷新上，等下次整店重算: Store={StoreCode}, Order={OrderGuid}", storeCode, orderGuid);
+            }
+        }
+    }
+
     private async Task RefreshAsync(string? storeCode, string? orderGuid)
     {
         if (string.IsNullOrWhiteSpace(storeCode) || string.IsNullOrWhiteSpace(orderGuid))
@@ -222,10 +324,17 @@ internal sealed class StoreReorderOrderSubmittedListener(
         var code = storeCode.Trim();
         // 没启用库存的店到这里为止：只读了这一条。库存还没算出来（刚启用）的店也还没有订货推荐。
         if (await db.Queryable<StoreStockSetting>().FirstAsync(item => item.StoreCode == code)
-            is not { IsEnabled: true, StockDate: { } stockDate } setting)
+            is not { IsEnabled: true, StockDate: not null } setting)
         {
             return;
         }
+        await RefreshStoreAsync(setting, orderGuid);
+    }
+
+    /// <summary>一家已经启用库存、库存也算出来了的店：把这张单上的商品刷新一遍。</summary>
+    private async Task RefreshStoreAsync(StoreStockSetting setting, string orderGuid)
+    {
+        var storeCode = setting.StoreCode;
         var productCodes = StoreInventoryReader.DistinctCodes(await db.Queryable<WareHouseOrderDetails>()
             .Where(line => line.OrderGUID == orderGuid && !line.IsDeleted && line.ProductCode != null)
             .Select(line => line.ProductCode)
@@ -238,24 +347,33 @@ internal sealed class StoreReorderOrderSubmittedListener(
         if (db.Ado.IsAnyTran())
         {
             logger.LogWarning(
-                "仓库订单提交后订货推荐没刷新：提交的事务还没结束: Store={StoreCode}, Order={OrderGuid}", setting.StoreCode, orderGuid);
+                "仓库订单提交（或配货单生成）后订货推荐没刷新：提交的事务还没结束: Store={StoreCode}, Order={OrderGuid}", storeCode, orderGuid);
             return;
         }
         await db.Ado.BeginTranAsync();
         try
         {
             // 整店重算正在写这家店时等它写完：它读已订未到的时候这张单可能还没提交，轮到这里再补上。
-            if (!await StoreReorderLock.TryAcquireAsync(db, setting.StoreCode, lockWaitMs))
+            if (!await StoreReorderLock.TryAcquireAsync(db, storeCode, lockWaitMs))
             {
                 await RollbackAsync();
                 logger.LogWarning(
-                    "仓库订单提交后订货推荐没刷新：这家店的订货推荐一直在重算，没等到: Store={StoreCode}, Order={OrderGuid}",
-                    setting.StoreCode, orderGuid);
+                    "仓库订单提交（或配货单生成）后订货推荐没刷新：这家店的订货推荐一直在重算，没等到: Store={StoreCode}, Order={OrderGuid}",
+                    storeCode, orderGuid);
+                return;
+            }
+            // 读开关到拿到锁之间可能隔了一阵（等别人的锁；一批配货单里排在后面的店，最多隔到整批的时限）：
+            // 这期间总部可能关了这家店的库存、改了启用日，库存也可能又往后算了一天。
+            // 拿着锁重读一遍、以这时候的为准，和整店重算一样；关了、库存要重新算的不刷。
+            if (await db.Queryable<StoreStockSetting>().FirstAsync(item => item.StoreCode == storeCode)
+                is not { IsEnabled: true, StockDate: { } stockDate } current)
+            {
+                await RollbackAsync();
                 return;
             }
             // 按库存算到的那一天算，和整店重算用的是同一天。
             await new StoreReorderOnOrderRefresher(db).RefreshAsync(
-                setting, stockDate.Date, timeProvider.GetUtcNow().UtcDateTime, productCodes);
+                current, stockDate.Date, timeProvider.GetUtcNow().UtcDateTime, productCodes);
             await db.Ado.CommitTranAsync();
         }
         catch
