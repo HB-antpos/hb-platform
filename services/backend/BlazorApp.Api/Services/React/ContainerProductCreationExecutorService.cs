@@ -835,20 +835,43 @@ namespace BlazorApp.Api.Services.React
                 .Select(relation => relation.SetProductCode!)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            var existingSetCodes = (
-                await _context.Db.Queryable<ProductSetCode>()
-                    .Where(code => code.ProductCode == productCode)
-                    .ToListAsync()
-            )
+            var productSetCodes = await _context.Db.Queryable<ProductSetCode>()
+                .Where(code => code.ProductCode == productCode)
+                .ToListAsync();
+            // 旧数据的套装子项用“子项货号”当业务键，和关系键永远对不上：先按货号找回现有的在用子项并沿用，
+            // 否则下面会把它当成缺失，再给同一个子项新建第二份（同一条码两条在用记录）。
+            var reusedSetCodeMap = MatchExistingSetCodesByItemNumber(
+                productCode,
+                validRelations,
+                productSetCodes
+            );
+            if (reusedSetCodeMap.Count > 0)
+            {
+                _logger.LogInformation(
+                    "货柜套装补码按子项货号沿用现有子项: {ProductCode}, 沿用 {ReusedCount} 条 / 关系 {RelationCount} 条",
+                    productCode,
+                    reusedSetCodeMap.Count,
+                    validRelations.Count
+                );
+            }
+
+            var existingSetCodes = productSetCodes
                 .Where(code =>
-                    setProductCodes.Contains(
-                        code.SetProductCode?.Trim() ?? string.Empty,
-                        StringComparer.OrdinalIgnoreCase
-                    )
-                )
+                {
+                    var setProductCode = code.SetProductCode?.Trim() ?? string.Empty;
+                    // 已由现有子项承接的关系，其关系键下只可能剩停用或软删除的行：
+                    // 这些行保持只读，也不再参与下面“仅有墓碑则拒绝”的判定（在用的那条并没有被复活）。
+                    return setProductCodes.Contains(setProductCode, StringComparer.OrdinalIgnoreCase)
+                        && !reusedSetCodeMap.ContainsKey(setProductCode);
+                })
                 .ToList();
             // 同一业务键只允许一个活跃候选；历史墓碑只读保留，绝不能成为补码 upsert 的目标。
             var existingSetCodeMap = SelectActiveProductSetCodes(productCode, existingSetCodes);
+            foreach (var (relationKey, reusedSetCode) in reusedSetCodeMap)
+            {
+                // 沿用的行挂在关系键下，后面和“按键对上的已有行”走同一条窄刷新分支。
+                existingSetCodeMap[relationKey] = reusedSetCode;
+            }
             var productSetCodesToInsert = new List<ProductSetCode>();
             var productSetCodesToUpdate = new List<ProductSetCode>();
 
@@ -913,6 +936,16 @@ namespace BlazorApp.Api.Services.React
                 return changed;
             }
 
+            // 门店投影的业务键必须和总部行的 SetProductCode 一致：
+            // 沿用现有子项时用它自己的键（旧数据是子项货号），其余仍是关系键。
+            string ResolveStoreChildCode(DomesticSetProduct relation) =>
+                reusedSetCodeMap.TryGetValue(relation.SetProductCode!, out var reusedSetCode)
+                    ? reusedSetCode.SetProductCode.Trim()
+                    : relation.SetProductCode!;
+            var storeChildCodes = validRelations
+                .Select(ResolveStoreChildCode)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
             var existingStoreMultiCodes = (
                 await _context.Db.Queryable<StoreMultiCodeProduct>()
                     .Where(item => item.ProductCode == productCode)
@@ -920,7 +953,7 @@ namespace BlazorApp.Api.Services.React
             )
                 .Where(item =>
                     item.MultiCodeProductCode != null
-                    && setProductCodes.Contains(
+                    && storeChildCodes.Contains(
                         item.MultiCodeProductCode.Trim(),
                         StringComparer.OrdinalIgnoreCase
                     )
@@ -940,16 +973,25 @@ namespace BlazorApp.Api.Services.React
 
             foreach (var relation in validRelations)
             {
+                var storeChildCode = ResolveStoreChildCode(relation);
                 foreach (var storeCode in activeStoreCodes)
                 {
-                    var key = BuildStoreMultiCodeKey(storeCode, relation.SetProductCode);
+                    var key = BuildStoreMultiCodeKey(storeCode, storeChildCode);
                     if (existingStoreMultiCodeMap.TryGetValue(key, out var existingStoreMultiCode))
                     {
-                        if (ShouldRefreshStoreMultiCode(existingStoreMultiCode, storeCode, relation))
+                        if (
+                            ShouldRefreshStoreMultiCode(
+                                existingStoreMultiCode,
+                                storeCode,
+                                storeChildCode,
+                                relation
+                            )
+                        )
                         {
                             ApplyExistingStoreMultiCodeValues(
                                 existingStoreMultiCode,
                                 storeCode,
+                                storeChildCode,
                                 relation,
                                 now,
                                 updatedBy
@@ -961,7 +1003,14 @@ namespace BlazorApp.Api.Services.React
                     }
 
                     storeMultiCodesToInsert.Add(
-                        BuildStoreMultiCode(productCode, storeCode, relation, now, updatedBy)
+                        BuildStoreMultiCode(
+                            productCode,
+                            storeCode,
+                            storeChildCode,
+                            relation,
+                            now,
+                            updatedBy
+                        )
                     );
                     changed = true;
                 }
@@ -1116,6 +1165,74 @@ namespace BlazorApp.Api.Services.React
             return selectedRows;
         }
 
+        /// <summary>
+        /// 旧数据（早期从 HQ 同步来的套装）里，ProductSetCode 的业务键是“子项货号”，而 DomesticSetProduct 的
+        /// 关系键是平台生成的编号，两边按键永远对不上。补码如果只认关系键，就会给这类套装再新建一整份子项：
+        /// 同一条码出现两条在用记录，进货价被分摊到两份上，门店折扣也落不到收银实际用的那一条。
+        /// 这里对“关系键下没有在用行”的关系，按子项货号找回该商品现有的在用套装子项并沿用：
+        /// 它的身份（SetCodeId、SetProductCode）原样保留，后续按“已有行”窄刷新，门店投影也跟它的键走。
+        /// 只认唯一对应：同货号有多条在用子项，或多条关系共用一个货号，都按数据质量问题拒绝，不替人猜。
+        /// 没有可沿用的子项时不返回该关系，仍走原来的分支（按关系键新建，或因只剩墓碑而拒绝）。
+        /// </summary>
+        /// <returns>关系键 → 被沿用的总部行。</returns>
+        private static Dictionary<string, ProductSetCode> MatchExistingSetCodesByItemNumber(
+            string productCode,
+            IReadOnlyCollection<DomesticSetProduct> relations,
+            IReadOnlyCollection<ProductSetCode> productSetCodes
+        )
+        {
+            var matchedRows = new Dictionary<string, ProductSetCode>(
+                StringComparer.OrdinalIgnoreCase
+            );
+            var relationKeys = relations
+                .Select(relation => relation.SetProductCode!)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var liveRows = productSetCodes.Where(row => row.IsActive && !row.IsDeleted).ToList();
+            // 关系键下已有在用行的关系维持原判定（唯一性、类型冲突都由 SelectActiveProductSetCodes 负责），
+            // 即使同货号的旧子项也在用，也不改去沿用它。
+            var relationKeysWithLiveRow = liveRows
+                .Select(row => row.SetProductCode?.Trim() ?? string.Empty)
+                .Where(relationKeys.Contains)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // 候选只收在用的套装子项（Type1），并且它自己的键不属于本组任何一条关系。
+            var candidatesByItemNumber = liveRows
+                .Where(row =>
+                    row.SetType == 1
+                    && !string.IsNullOrWhiteSpace(row.SetProductCode)
+                    && !relationKeys.Contains(row.SetProductCode.Trim())
+                    && !string.IsNullOrWhiteSpace(row.SetItemNumber)
+                )
+                .ToLookup(row => row.SetItemNumber.Trim(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (
+                var group in relations
+                    .Where(relation => !relationKeysWithLiveRow.Contains(relation.SetProductCode!))
+                    .GroupBy(
+                        relation => relation.SetProductNo!.Trim(),
+                        StringComparer.OrdinalIgnoreCase
+                    )
+            )
+            {
+                var candidates = candidatesByItemNumber[group.Key].ToList();
+                if (candidates.Count == 0)
+                {
+                    continue;
+                }
+
+                var groupRelations = group.ToList();
+                if (candidates.Count > 1 || groupRelations.Count > 1)
+                {
+                    throw new ContainerSetGroupDataQualityException(
+                        productCode,
+                        $"套装子项货号 {group.Key} 无法唯一对应现有总部关系（套装关系 {groupRelations.Count} 条，活跃子项 {candidates.Count} 条）"
+                    );
+                }
+
+                matchedRows.Add(groupRelations[0].SetProductCode!, candidates[0]);
+            }
+            return matchedRows;
+        }
+
         private static Dictionary<string, StoreMultiCodeProduct> SelectActiveStoreMultiCodes(
             string productCode,
             IEnumerable<StoreMultiCodeProduct> rows
@@ -1203,19 +1320,21 @@ namespace BlazorApp.Api.Services.React
         private static StoreMultiCodeProduct BuildStoreMultiCode(
             string productCode,
             string storeCode,
+            string storeChildCode,
             DomesticSetProduct relation,
             DateTime now,
             string updatedBy
         )
         {
             // 新建门店投影才设置 UUID、业务键、生命周期及定价默认值。
+            // 业务键用 storeChildCode（= 总部行的 SetProductCode）：沿用现有子项时它不是关系键。
             return new StoreMultiCodeProduct
             {
                 UUID = UuidHelper.GenerateUuid7(),
                 StoreCode = storeCode,
                 ProductCode = productCode,
-                MultiCodeProductCode = relation.SetProductCode,
-                StoreMultiCodeProductCode = storeCode + relation.SetProductCode,
+                MultiCodeProductCode = storeChildCode,
+                StoreMultiCodeProductCode = storeCode + storeChildCode,
                 MultiBarcode = relation.SetBarcode,
                 PurchasePrice = null,
                 MultiCodeRetailPrice = relation.OEMPrice,
@@ -1234,12 +1353,14 @@ namespace BlazorApp.Api.Services.React
         private static void ApplyExistingStoreMultiCodeValues(
             StoreMultiCodeProduct storeMultiCode,
             string storeCode,
+            string storeChildCode,
             DomesticSetProduct relation,
             DateTime now,
             string updatedBy
         )
         {
-            storeMultiCode.StoreMultiCodeProductCode = storeCode + relation.SetProductCode;
+            // 组合键只按这条门店行自己的子项键规范化，不能写成关系键（沿用现有子项时两者不同）。
+            storeMultiCode.StoreMultiCodeProductCode = storeCode + storeChildCode;
             storeMultiCode.MultiBarcode = relation.SetBarcode;
             // 与总部行同理：关系价不可用时保留门店多码行已有的零售价，不覆盖成空。
             if (HasUsableRelationRetailPrice(relation))
@@ -1266,10 +1387,11 @@ namespace BlazorApp.Api.Services.React
         private static bool ShouldRefreshStoreMultiCode(
             StoreMultiCodeProduct storeMultiCode,
             string storeCode,
+            string storeChildCode,
             DomesticSetProduct relation
         )
         {
-            return storeMultiCode.StoreMultiCodeProductCode != storeCode + relation.SetProductCode
+            return storeMultiCode.StoreMultiCodeProductCode != storeCode + storeChildCode
                 || storeMultiCode.MultiBarcode != relation.SetBarcode
                 || (HasUsableRelationRetailPrice(relation) && storeMultiCode.MultiCodeRetailPrice != relation.OEMPrice);
         }

@@ -1913,6 +1913,465 @@ public sealed class ContainerProductCreationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_旧套装子项键不是关系键时按货号沿用现有子项且不新建重复行()
+    {
+        // 复现线上现象：旧数据的 ProductSetCode / 门店多码行用“子项货号”当业务键，
+        // DomesticSetProduct 的关系键却是平台生成的编号。补码过去只认关系键，
+        // 会给这类套装再建一整份子项，同一条码出现两条在用记录。
+        const string productCode = "P-SET-LEGACY-KEY";
+        await SeedLegacyKeyedSetAsync(
+            productCode,
+            "C-SET-LEGACY-KEY",
+            "D-SET-LEGACY-KEY",
+            relationPriceA: 20m,
+            relationPriceB: 30m,
+            activeStoreCodes: new[] { "S001", "S002" }
+        );
+
+        var result = await CreateService().ExecuteAsync(
+            new ContainerProductCreationJobRequestDto
+            {
+                OperationId = "op-set-legacy-key",
+                ContainerGuid = "C-SET-LEGACY-KEY",
+                DetailHguids = new List<string> { "D-SET-LEGACY-KEY" },
+            }
+        );
+
+        Assert.Equal(1, result.CreatedCount);
+        Assert.Equal(0, result.SkippedCount);
+        Assert.Equal(0, result.FailedCount);
+        // 关系上的货号、条码、价格都和现有子项一致：没有任何要写的内容。
+        Assert.Contains(result.Created, item =>
+            item.ProductCode == productCode && item.Message == "套装子码已完整"
+        );
+        var setCodes = await _db.Queryable<ProductSetCode>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(
+            new[] { $"ITEM-{productCode}-A", $"ITEM-{productCode}-B" },
+            setCodes.Select(p => p.SetProductCode).OrderBy(code => code, StringComparer.Ordinal).ToArray()
+        );
+        Assert.All(setCodes, row => Assert.StartsWith("LEGACY-ID-", row.SetCodeId));
+        var storeRows = await _db.Queryable<StoreMultiCodeProduct>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(4, storeRows.Count);
+        Assert.DoesNotContain(storeRows, row => row.MultiCodeProductCode!.StartsWith("REL-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_旧套装按货号沿用时门店缺行按现有子项键补齐并跟随关系价且保留折扣()
+    {
+        const string productCode = "P-SET-LEGACY-FILL";
+        var itemA = $"ITEM-{productCode}-A";
+        var itemB = $"ITEM-{productCode}-B";
+        await SeedLegacyKeyedSetAsync(
+            productCode,
+            "C-SET-LEGACY-FILL",
+            "D-SET-LEGACY-FILL",
+            relationPriceA: 25m,
+            relationPriceB: 30m,
+            activeStoreCodes: new[] { "S001", "S002" }
+        );
+        // S002 缺子项 B 的门店行；S001 的子项 A 带门店折扣。
+        await _db.Deleteable<StoreMultiCodeProduct>()
+            .Where(p => p.ProductCode == productCode && p.StoreCode == "S002" && p.MultiCodeProductCode == itemB)
+            .ExecuteCommandAsync();
+        await _db.Updateable<StoreMultiCodeProduct>()
+            .SetColumns(p => p.DiscountRate == 0.4m)
+            .Where(p => p.ProductCode == productCode && p.StoreCode == "S001" && p.MultiCodeProductCode == itemA)
+            .ExecuteCommandAsync();
+
+        var result = await CreateService().ExecuteAsync(
+            new ContainerProductCreationJobRequestDto
+            {
+                OperationId = "op-set-legacy-fill",
+                ContainerGuid = "C-SET-LEGACY-FILL",
+                DetailHguids = new List<string> { "D-SET-LEGACY-FILL" },
+            }
+        );
+
+        Assert.Equal(1, result.CreatedCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.Contains(result.Created, item =>
+            item.ProductCode == productCode && item.Message == "套装子码已补齐"
+        );
+        // 总部行：仍是原来两条，身份不变，A 的零售价跟随关系价，成本合计仍等于整套进货价。
+        var setCodes = await _db.Queryable<ProductSetCode>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(2, setCodes.Count);
+        var setCodeA = setCodes.Single(p => p.SetProductCode == itemA);
+        Assert.Equal($"LEGACY-ID-{itemA}", setCodeA.SetCodeId);
+        Assert.Equal(25m, setCodeA.SetRetailPrice);
+        Assert.Equal(30m, setCodes.Single(p => p.SetProductCode == itemB).SetRetailPrice);
+        Assert.Equal(10m, setCodes.Sum(p => p.SetPurchasePrice));
+        // 门店行：缺的那条按现有子项的键补上，不出现关系键的行。
+        var storeRows = await _db.Queryable<StoreMultiCodeProduct>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(4, storeRows.Count);
+        Assert.DoesNotContain(storeRows, row => row.MultiCodeProductCode!.StartsWith("REL-", StringComparison.Ordinal));
+        var filledRow = storeRows.Single(p => p.StoreCode == "S002" && p.MultiCodeProductCode == itemB);
+        Assert.Equal("S002" + itemB, filledRow.StoreMultiCodeProductCode);
+        Assert.Equal($"BAR-{itemB}", filledRow.MultiBarcode);
+        Assert.Equal(30m, filledRow.MultiCodeRetailPrice);
+        Assert.True(filledRow.IsActive);
+        Assert.All(storeRows.Where(p => p.MultiCodeProductCode == itemA), row => Assert.Equal(25m, row.MultiCodeRetailPrice));
+        // 已有门店行原地刷新：UUID、业务键、折扣都保留。
+        var discountedRow = storeRows.Single(p => p.StoreCode == "S001" && p.MultiCodeProductCode == itemA);
+        Assert.Equal($"S001-{itemA}", discountedRow.UUID);
+        Assert.Equal("S001" + itemA, discountedRow.StoreMultiCodeProductCode);
+        Assert.Equal(0.4m, discountedRow.DiscountRate);
+        foreach (var storeCode in new[] { "S001", "S002" })
+        {
+            Assert.Equal(10m, storeRows.Where(p => p.StoreCode == storeCode).Sum(p => p.PurchasePrice));
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_旧套装新增了子项时旧子项沿用新子项按关系键新建()
+    {
+        const string productCode = "P-SET-LEGACY-MIXED";
+        var itemC = $"ITEM-{productCode}-C";
+        var relationKeyC = $"REL-{productCode}-C";
+        await SeedLegacyKeyedSetAsync(
+            productCode,
+            "C-SET-LEGACY-MIXED",
+            "D-SET-LEGACY-MIXED",
+            relationPriceA: 20m,
+            relationPriceB: 30m,
+            activeStoreCodes: new[] { "S001" }
+        );
+        // 第三个子项是后来加的：系统里没有任何同货号的现有子项。
+        await InsertDomesticSetProductAsync(productCode, relationKeyC, itemC, oemPrice: 50m);
+
+        var result = await CreateService().ExecuteAsync(
+            new ContainerProductCreationJobRequestDto
+            {
+                OperationId = "op-set-legacy-mixed",
+                ContainerGuid = "C-SET-LEGACY-MIXED",
+                DetailHguids = new List<string> { "D-SET-LEGACY-MIXED" },
+            }
+        );
+
+        Assert.Equal(1, result.CreatedCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.Contains(result.Created, item =>
+            item.ProductCode == productCode && item.Message == "套装子码已补齐"
+        );
+        var setCodes = await _db.Queryable<ProductSetCode>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(
+            new[] { $"ITEM-{productCode}-A", $"ITEM-{productCode}-B", relationKeyC },
+            setCodes.Select(p => p.SetProductCode).OrderBy(code => code, StringComparer.Ordinal).ToArray()
+        );
+        Assert.Equal(itemC, setCodes.Single(p => p.SetProductCode == relationKeyC).SetItemNumber);
+        Assert.Equal(10m, setCodes.Sum(p => p.SetPurchasePrice));
+        var storeRows = await _db.Queryable<StoreMultiCodeProduct>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(
+            new[] { $"ITEM-{productCode}-A", $"ITEM-{productCode}-B", relationKeyC },
+            storeRows.Select(p => p.MultiCodeProductCode).OrderBy(code => code, StringComparer.Ordinal).ToArray()
+        );
+        Assert.Equal(10m, storeRows.Sum(p => p.PurchasePrice));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_旧套装同货号存在多条活跃子项时应报数据质量且不新建()
+    {
+        const string productCode = "P-SET-LEGACY-AMBIGUOUS";
+        var itemA = $"ITEM-{productCode}-A";
+        await SeedLegacyKeyedSetAsync(
+            productCode,
+            "C-SET-LEGACY-AMBIGUOUS",
+            "D-SET-LEGACY-AMBIGUOUS",
+            relationPriceA: 20m,
+            relationPriceB: 30m,
+            activeStoreCodes: new[] { "S001" }
+        );
+        // 同一个子项货号下已经有两条在用的旧子项：沿用哪一条都没有依据，必须交给人处理。
+        var duplicate = CreateProductSetProjection("LEGACY-ID-DUPLICATE", productCode, "OTHER-KEY-A");
+        duplicate.SetItemNumber = itemA;
+        await _db.Insertable(duplicate).ExecuteCommandAsync();
+
+        var result = await CreateService().ExecuteAsync(
+            new ContainerProductCreationJobRequestDto
+            {
+                OperationId = "op-set-legacy-ambiguous",
+                ContainerGuid = "C-SET-LEGACY-AMBIGUOUS",
+                DetailHguids = new List<string> { "D-SET-LEGACY-AMBIGUOUS" },
+            }
+        );
+
+        Assert.Equal(0, result.CreatedCount);
+        Assert.Equal(1, result.FailedCount);
+        Assert.Contains(result.Errors, error =>
+            error.ReasonCode == "SET_GROUP_DATA_QUALITY_ERROR"
+            && error.Message?.Contains("无法唯一对应现有总部关系") == true
+        );
+        var setCodes = await _db.Queryable<ProductSetCode>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(3, setCodes.Count);
+        Assert.DoesNotContain(setCodes, row => row.SetProductCode.StartsWith("REL-", StringComparison.Ordinal));
+        Assert.Equal(2, await _db.Queryable<StoreMultiCodeProduct>().Where(p => p.ProductCode == productCode).CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_多条关系共用一个货号且只有一条旧子项时应报数据质量()
+    {
+        const string productCode = "P-SET-LEGACY-SHARED-NO";
+        var itemA = $"ITEM-{productCode}-A";
+        await SeedLegacyKeyedSetAsync(
+            productCode,
+            "C-SET-LEGACY-SHARED-NO",
+            "D-SET-LEGACY-SHARED-NO",
+            relationPriceA: 20m,
+            relationPriceB: 30m,
+            activeStoreCodes: new[] { "S001" }
+        );
+        await InsertDomesticSetProductAsync(productCode, $"REL-{productCode}-A2", itemA, oemPrice: 20m);
+
+        var result = await CreateService().ExecuteAsync(
+            new ContainerProductCreationJobRequestDto
+            {
+                OperationId = "op-set-legacy-shared-no",
+                ContainerGuid = "C-SET-LEGACY-SHARED-NO",
+                DetailHguids = new List<string> { "D-SET-LEGACY-SHARED-NO" },
+            }
+        );
+
+        Assert.Equal(0, result.CreatedCount);
+        Assert.Equal(1, result.FailedCount);
+        Assert.Contains(result.Errors, error =>
+            error.ReasonCode == "SET_GROUP_DATA_QUALITY_ERROR"
+            && error.Message?.Contains("无法唯一对应现有总部关系") == true
+        );
+        Assert.Equal(2, await _db.Queryable<ProductSetCode>().Where(p => p.ProductCode == productCode).CountAsync());
+        Assert.Equal(2, await _db.Queryable<StoreMultiCodeProduct>().Where(p => p.ProductCode == productCode).CountAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_关系键只剩停用行但同货号旧子项在用时沿用在用行且不动停用行()
+    {
+        // 去重时停掉的是“按关系键建的那一份”：同货号的旧子项仍在用，补码应沿用它，
+        // 既不复活停用行，也不因为停用行而把整柜拦下。
+        const string productCode = "P-SET-LEGACY-TOMBSTONE";
+        var itemA = $"ITEM-{productCode}-A";
+        var relationKeyA = $"REL-{productCode}-A";
+        await SeedLegacyKeyedSetAsync(
+            productCode,
+            "C-SET-LEGACY-TOMBSTONE",
+            "D-SET-LEGACY-TOMBSTONE",
+            relationPriceA: 25m,
+            relationPriceB: 30m,
+            activeStoreCodes: new[] { "S001" }
+        );
+        await _db.Insertable(new[]
+        {
+            CreateProductSetProjection("SET-TOMBSTONE-INACTIVE", productCode, relationKeyA, isActive: false, isDeleted: false),
+            CreateProductSetProjection("SET-TOMBSTONE-DELETED", productCode, relationKeyA, isActive: true, isDeleted: true),
+        }).ExecuteCommandAsync();
+        await _db.Insertable(
+            CreateStoreMultiCodeProjection("STORE-TOMBSTONE-INACTIVE", productCode, relationKeyA, isActive: false, isDeleted: false)
+        ).ExecuteCommandAsync();
+
+        var result = await CreateService().ExecuteAsync(
+            new ContainerProductCreationJobRequestDto
+            {
+                OperationId = "op-set-legacy-tombstone",
+                ContainerGuid = "C-SET-LEGACY-TOMBSTONE",
+                DetailHguids = new List<string> { "D-SET-LEGACY-TOMBSTONE" },
+            }
+        );
+
+        Assert.Equal(1, result.CreatedCount);
+        Assert.Equal(0, result.FailedCount);
+        var setCodes = await _db.Queryable<ProductSetCode>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(4, setCodes.Count);
+        // 在用的仍只有旧子项，A 跟随关系价刷新。
+        var liveSetCodes = setCodes.Where(row => row.IsActive && !row.IsDeleted).ToList();
+        Assert.Equal(
+            new[] { itemA, $"ITEM-{productCode}-B" },
+            liveSetCodes.Select(p => p.SetProductCode).OrderBy(code => code, StringComparer.Ordinal).ToArray()
+        );
+        Assert.Equal(25m, liveSetCodes.Single(p => p.SetProductCode == itemA).SetRetailPrice);
+        // 停用行原样保留：状态、内容、审计都不动。
+        var inactiveTombstone = setCodes.Single(row => row.SetCodeId == "SET-TOMBSTONE-INACTIVE");
+        Assert.False(inactiveTombstone.IsActive);
+        Assert.Equal("OLD-SET-TOMBSTONE-INACTIVE", inactiveTombstone.SetItemNumber);
+        Assert.Equal(1m, inactiveTombstone.SetRetailPrice);
+        Assert.Equal("UPDATED-SET-TOMBSTONE-INACTIVE", inactiveTombstone.UpdatedBy);
+        var deletedTombstone = setCodes.Single(row => row.SetCodeId == "SET-TOMBSTONE-DELETED");
+        Assert.True(deletedTombstone.IsDeleted);
+        Assert.Equal("UPDATED-SET-TOMBSTONE-DELETED", deletedTombstone.UpdatedBy);
+        var storeRows = await _db.Queryable<StoreMultiCodeProduct>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(3, storeRows.Count);
+        var storeTombstone = storeRows.Single(row => row.UUID == "STORE-TOMBSTONE-INACTIVE");
+        Assert.False(storeTombstone.IsActive);
+        Assert.Equal("UPDATED-STORE-TOMBSTONE-INACTIVE", storeTombstone.UpdatedBy);
+        Assert.Equal(
+            new[] { itemA, $"ITEM-{productCode}-B" },
+            storeRows.Where(row => row.IsActive && !row.IsDeleted)
+                .Select(p => p.MultiCodeProductCode)
+                .OrderBy(code => code, StringComparer.Ordinal)
+                .ToArray()
+        );
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_旧套装沿用的子项在门店只剩停用行时仍报数据质量并回滚()
+    {
+        // 沿用的旧子项和按关系键对上的子项守同一条规则：门店已停用的行不由补码复活。
+        const string productCode = "P-SET-LEGACY-STORE-OFF";
+        var itemA = $"ITEM-{productCode}-A";
+        await SeedLegacyKeyedSetAsync(
+            productCode,
+            "C-SET-LEGACY-STORE-OFF",
+            "D-SET-LEGACY-STORE-OFF",
+            relationPriceA: 25m,
+            relationPriceB: 30m,
+            activeStoreCodes: new[] { "S001" }
+        );
+        await _db.Updateable<StoreMultiCodeProduct>()
+            .SetColumns(p => p.IsActive == false)
+            .Where(p => p.ProductCode == productCode && p.StoreCode == "S001" && p.MultiCodeProductCode == itemA)
+            .ExecuteCommandAsync();
+
+        var result = await CreateService().ExecuteAsync(
+            new ContainerProductCreationJobRequestDto
+            {
+                OperationId = "op-set-legacy-store-off",
+                ContainerGuid = "C-SET-LEGACY-STORE-OFF",
+                DetailHguids = new List<string> { "D-SET-LEGACY-STORE-OFF" },
+            }
+        );
+
+        Assert.Equal(0, result.CreatedCount);
+        Assert.Equal(1, result.FailedCount);
+        Assert.Contains(result.Errors, error =>
+            error.ReasonCode == "SET_GROUP_DATA_QUALITY_ERROR"
+            && error.Message?.Contains("仅存在停用或软删除的门店关系") == true
+        );
+        // 总部行上已经写过的关系价刷新随事务一起回滚。
+        var setCodes = await _db.Queryable<ProductSetCode>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(2, setCodes.Count);
+        Assert.Equal(20m, setCodes.Single(p => p.SetProductCode == itemA).SetRetailPrice);
+        var storeRows = await _db.Queryable<StoreMultiCodeProduct>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(2, storeRows.Count);
+        Assert.False(storeRows.Single(p => p.MultiCodeProductCode == itemA).IsActive);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_关系键已有在用行时不去沿用同货号的旧子项()
+    {
+        // 已经被重复建过一份的套装（关系键的行和旧子项同时在用）：补码照旧只认关系键的行，
+        // 不因为多了一份同货号的旧子项就报错或改去沿用它。去重要靠数据修复，不在补码里做。
+        const string productCode = "P-SET-LEGACY-BOTH";
+        var itemA = $"ITEM-{productCode}-A";
+        var itemB = $"ITEM-{productCode}-B";
+        var relationKeyA = $"REL-{productCode}-A";
+        var relationKeyB = $"REL-{productCode}-B";
+        await SeedLegacyKeyedSetAsync(
+            productCode,
+            "C-SET-LEGACY-BOTH",
+            "D-SET-LEGACY-BOTH",
+            relationPriceA: 25m,
+            relationPriceB: 30m,
+            activeStoreCodes: new[] { "S001" }
+        );
+        await InsertProductSetCodeAsync(productCode, relationKeyA, itemA, purchasePrice: 2m, retailPrice: 20m);
+        await InsertProductSetCodeAsync(productCode, relationKeyB, itemB, purchasePrice: 3m, retailPrice: 30m);
+        await InsertStoreMultiCodeAsync("S001", productCode, relationKeyA, $"BAR-{itemA}", purchasePrice: 2m, retailPrice: 20m);
+        await InsertStoreMultiCodeAsync("S001", productCode, relationKeyB, $"BAR-{itemB}", purchasePrice: 3m, retailPrice: 30m);
+
+        var result = await CreateService().ExecuteAsync(
+            new ContainerProductCreationJobRequestDto
+            {
+                OperationId = "op-set-legacy-both",
+                ContainerGuid = "C-SET-LEGACY-BOTH",
+                DetailHguids = new List<string> { "D-SET-LEGACY-BOTH" },
+            }
+        );
+
+        Assert.Equal(1, result.CreatedCount);
+        Assert.Equal(0, result.FailedCount);
+        var setCodes = await _db.Queryable<ProductSetCode>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(4, setCodes.Count);
+        // 关系价刷新落在关系键的行上，旧子项的零售价不动。
+        Assert.Equal(25m, setCodes.Single(p => p.SetProductCode == relationKeyA).SetRetailPrice);
+        Assert.Equal(20m, setCodes.Single(p => p.SetProductCode == itemA).SetRetailPrice);
+        var storeRows = await _db.Queryable<StoreMultiCodeProduct>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(4, storeRows.Count);
+        Assert.Equal(25m, storeRows.Single(p => p.MultiCodeProductCode == relationKeyA).MultiCodeRetailPrice);
+        Assert.Equal(20m, storeRows.Single(p => p.MultiCodeProductCode == itemA).MultiCodeRetailPrice);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_同货号的普通多码行不会被当成套装子项沿用()
+    {
+        const string productCode = "P-SET-LEGACY-TYPE2";
+        const string childCode = "P-SET-LEGACY-TYPE2-CHILD";
+        await PrepareExistingSetCompletionAsync(productCode, childCode, "D-SET-LEGACY-TYPE2", productType: 1);
+        // 一品多码（Type2）行碰巧和套装子项同货号：它不是套装子项，不能拿来顶替。
+        var multiCode = CreateProductSetProjection("MULTI-CODE-ID", productCode, "MULTI-CODE-KEY");
+        multiCode.SetItemNumber = $"ITEM-{childCode}";
+        multiCode.SetType = 2;
+        await _db.Insertable(multiCode).ExecuteCommandAsync();
+        await InsertStoreMultiCodeAsync("S001", productCode, "MULTI-CODE-KEY", "BAR-MULTI-CODE");
+
+        var result = await CreateService().ExecuteAsync(
+            new ContainerProductCreationJobRequestDto
+            {
+                OperationId = "op-set-legacy-type2",
+                ContainerGuid = "C001",
+                DetailHguids = new List<string> { "D-SET-LEGACY-TYPE2" },
+            }
+        );
+
+        Assert.Equal(1, result.CreatedCount);
+        Assert.Equal(0, result.FailedCount);
+        var setCodes = await _db.Queryable<ProductSetCode>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(2, setCodes.Count);
+        var createdChild = setCodes.Single(p => p.SetProductCode == childCode);
+        Assert.Equal(1, createdChild.SetType);
+        var untouchedMultiCode = setCodes.Single(p => p.SetCodeId == "MULTI-CODE-ID");
+        Assert.Equal(2, untouchedMultiCode.SetType);
+        Assert.Equal("BAR-MULTI-CODE-ID", untouchedMultiCode.SetBarcode);
+        Assert.Equal(1m, untouchedMultiCode.SetRetailPrice);
+        Assert.NotNull(await _db.Queryable<StoreMultiCodeProduct>()
+            .FirstAsync(p => p.ProductCode == productCode && p.StoreCode == "S001" && p.MultiCodeProductCode == childCode));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SubmitContainer_旧套装按货号沿用现有子项并完成货柜()
+    {
+        // 整柜提交和「创建新商品」共用同一段补码：旧套装随货柜提交时同样不再多出一份子项。
+        const string productCode = "P-SET-LEGACY-SUBMIT";
+        const string containerCode = "C-SET-LEGACY-SUBMIT";
+        var itemA = $"ITEM-{productCode}-A";
+        await SeedLegacyKeyedSetAsync(
+            productCode,
+            containerCode,
+            "D-SET-LEGACY-SUBMIT",
+            relationPriceA: 25m,
+            relationPriceB: 30m,
+            activeStoreCodes: new[] { "S001" },
+            insertContainer: true
+        );
+
+        var result = await CreateService().ExecuteAsync(
+            new ContainerProductCreationJobRequestDto
+            {
+                OperationId = $"submit-container:{containerCode}",
+                ContainerGuid = containerCode,
+                SubmitContainer = true,
+            }
+        );
+
+        Assert.Equal(0, result.FailedCount);
+        Assert.True(result.ContainerCompleted);
+        var setCodes = await _db.Queryable<ProductSetCode>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(2, setCodes.Count);
+        Assert.Equal(25m, setCodes.Single(p => p.SetProductCode == itemA).SetRetailPrice);
+        Assert.Equal(10m, setCodes.Sum(p => p.SetPurchasePrice));
+        var storeRows = await _db.Queryable<StoreMultiCodeProduct>().Where(p => p.ProductCode == productCode).ToListAsync();
+        Assert.Equal(2, storeRows.Count);
+        Assert.DoesNotContain(storeRows, row => row.MultiCodeProductCode!.StartsWith("REL-", StringComparison.Ordinal));
+        var container = await _db.Queryable<Container>().SingleAsync(item => item.ContainerCode == containerCode);
+        Assert.Equal(2, container.Status);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_已存在套装关系价为空时重跑保留已有零售价且重算通过()
     {
         // 复现线上现象：套装首次创建成功后，页面没刷新又点一次「创建新商品」。
@@ -3337,6 +3796,77 @@ public sealed class ContainerProductCreationServiceTests : IDisposable
                     storeCode,
                     productCode,
                     child.Code,
+                    $"BAR-{itemNumber}",
+                    purchasePrice: child.Purchase,
+                    retailPrice: child.Retail
+                );
+            }
+        }
+    }
+
+    /// <summary>
+    /// 造一个“旧数据写法”的已存在两子项套装：ProductSetCode 和各启用门店多码行的业务键是子项货号
+    /// （ITEM-{productCode}-A / -B），SetCodeId 是另一套编号；DomesticSetProduct 的关系键则是
+    /// 平台生成的编号（REL-{productCode}-A / -B）。两边只有子项货号和条码对得上。
+    /// 已有零售价 A=20、B=30，成本已按零售价占比分摊（A=4、B=6，合计 10），与父商品进货价 10 一致。
+    /// </summary>
+    private async Task SeedLegacyKeyedSetAsync(
+        string productCode,
+        string containerCode,
+        string detailCode,
+        decimal? relationPriceA,
+        decimal? relationPriceB,
+        string[] activeStoreCodes,
+        bool insertContainer = false
+    )
+    {
+        if (insertContainer)
+        {
+            await InsertContainerAsync(containerCode, status: 1);
+        }
+        foreach (var storeCode in activeStoreCodes)
+        {
+            await InsertActiveStoreAsync(storeCode);
+        }
+        await InsertExistingProductAsync(productCode, $"HB-{productCode}", 10m, 50m, productType: 1);
+        await InsertExistingWarehouseProductAsync(productCode, 1.1m, 10m, 50m);
+        await InsertContainerDetailAsync(detailCode, containerCode, productCode, "套装商品", 10m, 50m);
+        await InsertDomesticProductAsync(productCode, $"HB-{productCode}", "套装商品", "Set Product", 1);
+
+        var children = new[]
+        {
+            (Suffix: "A", Retail: 20m, Purchase: 4m, RelationPrice: relationPriceA),
+            (Suffix: "B", Retail: 30m, Purchase: 6m, RelationPrice: relationPriceB),
+        };
+        foreach (var child in children)
+        {
+            var itemNumber = $"ITEM-{productCode}-{child.Suffix}";
+            await InsertDomesticSetProductAsync(
+                productCode,
+                $"REL-{productCode}-{child.Suffix}",
+                itemNumber,
+                oemPrice: child.RelationPrice
+            );
+            await _db.Insertable(new ProductSetCode
+            {
+                SetCodeId = $"LEGACY-ID-{itemNumber}",
+                ProductCode = productCode,
+                SetProductCode = itemNumber,
+                SetItemNumber = itemNumber,
+                SetBarcode = $"BAR-{itemNumber}",
+                SetPurchasePrice = child.Purchase,
+                SetRetailPrice = child.Retail,
+                SetQuantity = 1,
+                SetType = 1,
+                IsActive = true,
+                IsDeleted = false,
+            }).ExecuteCommandAsync();
+            foreach (var storeCode in activeStoreCodes)
+            {
+                await InsertStoreMultiCodeAsync(
+                    storeCode,
+                    productCode,
+                    itemNumber,
                     $"BAR-{itemNumber}",
                     purchasePrice: child.Purchase,
                     retailPrice: child.Retail
