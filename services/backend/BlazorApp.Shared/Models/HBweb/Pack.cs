@@ -189,6 +189,14 @@ public sealed class PackCartonItem
 
     [SugarColumn(IsNullable = false, Length = 100)]
     public string UpdatedByName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 套装才有：这一行里分到各子项的件数，JSON 对象「子项编号 → 件数」。为空 = 没分子项（老数据、不是套装、所属分店没开库存）。
+    /// Quantity 仍是这一行的合计；合计减去各子项之和 = 没分子项的部分，按整套算（每个子项各这么多）。
+    /// 读写一律走 Features/Packing/PackSetChildren：各子项之和大于 Quantity 的视为无效，当作没分。
+    /// </summary>
+    [SugarColumn(IsNullable = true, Length = 4000)]
+    public string? ChildQuantities { get; set; }
 }
 
 /// <summary>扫码打包的托盘：托盘号为 PL + 年月日 + 流水。托盘是可选的，箱可以不上托盘。</summary>
@@ -438,4 +446,10 @@ public static class PackEventActions
     public const int LocationChanged = 9;
     public const int Dispatched = 10;
     public const int Received = 11;
+
+    /// <summary>撤销发出：箱 / 托盘回到已封箱 / 已封托，仍归发出方（分店库存第 4 批）。</summary>
+    public const int DispatchUndone = 12;
+
+    /// <summary>撤销签收：箱 / 托盘回到在路上，归还给发出方（分店库存第 4 批）。</summary>
+    public const int ReceiveUndone = 13;
 }

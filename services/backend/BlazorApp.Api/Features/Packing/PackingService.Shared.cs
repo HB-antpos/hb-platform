@@ -540,6 +540,9 @@ internal sealed partial class PackingService
         var items = await _db.Queryable<PackCartonItem>().Where(item => item.CartonGUID == carton.CartonGUID).ToListAsync();
         var productCodes = items.Select(item => item.ProductCode).ToList();
         var products = (await LoadProductsAsync(productCodes)).ToDictionary(product => product.ProductCode);
+        // 箱属于开了库存的分店时才带套装子项和「可以撤销」的标记；其它地点这几项都是空，返回内容和原来一样。
+        var stockStore = await IsStockStoreAsync(carton.OwnerCode);
+        var trackedChildren = stockStore ? await transferStock!.LoadSetChildrenAsync(productCodes) : NoTrackedChildren;
         var packingQuantities = productCodes.Count == 0
             ? new Dictionary<string, int?>()
             : (await _db.Queryable<WarehouseProduct>()
@@ -615,6 +618,8 @@ internal sealed partial class PackingService
             UpdatedByName = summary.UpdatedByName,
             Remark = summary.Remark,
             ChangedProductCode = changedProductCode,
+            CanUndoDispatch = stockStore && carton.Status == PackCartonStatuses.InTransit && carton.PalletGUID == null ? true : null,
+            CanUndoReceive = IsReceivedAsIs(carton) && await CanUndoAtAsync(carton.OwnerCode, carton.OriginCode) ? true : null,
             Items = items
                 .OrderByDescending(item => item.UpdatedAtUtc)
                 .ThenBy(item => item.ProductCode, StringComparer.Ordinal)
@@ -634,6 +639,8 @@ internal sealed partial class PackingService
                         OrderQuantity = orderQuantities.TryGetValue(item.ProductCode, out var orderQuantity) ? orderQuantity : null,
                         PackedInOtherCartons = packedElsewhere.GetValueOrDefault(item.ProductCode),
                         UpdatedAtUtc = item.UpdatedAtUtc,
+                        Children = trackedChildren.TryGetValue(item.ProductCode, out var children) ? BuildChildDtos(children, item) : null,
+                        UnassignedQuantity = trackedChildren.ContainsKey(item.ProductCode) ? UnassignedQuantity(item) : null,
                     };
                 })
                 .ToList(),
@@ -712,9 +719,18 @@ internal sealed partial class PackingService
             : await _db.Queryable<PackCartonItem>().Where(item => cartonGuids.Contains(item.CartonGUID)).ToListAsync();
         var products = (await LoadProductsAsync(items.Select(item => item.ProductCode).Distinct().ToList()))
             .ToDictionary(product => product.ProductCode);
+        // 托盘属于开了库存的分店时才带「可以撤销」的标记。已经有箱被签收的托盘不能整托撤销发出。
+        var stockStore = await IsStockStoreAsync(pallet.OwnerCode);
 
         return new PackingPalletDetailDto
         {
+            CanUndoDispatch = stockStore
+                && pallet.Status == PackPalletStatuses.InTransit
+                && cartons.Count > 0
+                && cartons.All(carton => carton.Status == PackCartonStatuses.InTransit)
+                    ? true
+                    : null,
+            CanUndoReceive = IsReceivedAsIs(pallet) && await CanUndoAtAsync(pallet.OwnerCode, pallet.OriginCode) ? true : null,
             PalletGuid = summary.PalletGuid,
             PalletNo = summary.PalletNo,
             Status = summary.Status,

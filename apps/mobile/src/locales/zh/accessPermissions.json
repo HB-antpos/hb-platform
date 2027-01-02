@@ -1069,6 +1069,10 @@
       "name": "分店自用损耗与其它出入库",
       "description": "移动端「库存管理」与 Web「分店库存」- 登记和撤销自用、损耗、其它入库和其它出库；只能操作自己所属的分店，需同时拥有「查看分店库存」"
     },
+    "Warehouse.StoreAllocation": {
+      "name": "仓库配货",
+      "description": "Web「仓库配货」- 查看仓库商品在各分店的库存、来源和可卖天数，填配货数量后给每家分店生成一张已提交的仓库订单（来源标「总部配货」）"
+    },
     "Warehouse.StartPicking": {
       "name": "打印配货单开始配货",
       "description": "Web 页面 /warehouse/store-order/picking/:id - 仓库员工打印或下载配货单时自动把订单从「已提交」推进到「配货中」；与订单编辑权限分开授权，不会随管理仓库权限自动具备"

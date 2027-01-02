@@ -111,6 +111,8 @@ internal sealed partial class PackingService
                     CartonGUID = carton.CartonGUID,
                     ProductCode = item.ProductCode,
                     Quantity = item.Quantity,
+                    // 套装分到各子项的件数也照抄：复制出来的箱装的是一样的货。
+                    ChildQuantities = item.ChildQuantities,
                     UpdatedAtUtc = now,
                     UpdatedByName = op.Name,
                 }))

@@ -406,6 +406,8 @@ namespace BlazorApp.Shared.Constants
                 // 名称 / 描述须与迁移 20270102.001-store-stocktake 保持一致。
                 new(Permissions.Inventory.Count, "分店盘点", "分店管理", "移动端「库存管理」与 Web「分店库存」- 建盘点区域、扫码盘点、提交和作废盘点单；只能操作自己所属的分店，需同时拥有「查看分店库存」"),
                 new(Permissions.Inventory.Adjust, "分店自用损耗与其它出入库", "分店管理", "移动端「库存管理」与 Web「分店库存」- 登记和撤销自用、损耗、其它入库和其它出库；只能操作自己所属的分店，需同时拥有「查看分店库存」"),
+                // 名称 / 描述须与迁移 20270102.003-store-allocation 保持一致。
+                new(Permissions.Warehouse.StoreAllocation, "仓库配货", "仓库管理", "Web「仓库配货」- 查看仓库商品在各分店的库存、来源和可卖天数，填配货数量后给每家分店生成一张已提交的仓库订单（来源标「总部配货」）"),
                 new(Permissions.Warehouse.StartPicking, "打印配货单开始配货", "仓库管理", "Web 页面 /warehouse/store-order/picking/:id - 仓库员工打印或下载配货单时自动把订单从「已提交」推进到「配货中」；与订单编辑权限分开授权，不会随管理仓库权限自动具备"),
                 new(Permissions.Warehouse.StoreOrderReturn, "分店订单退货", "仓库管理", "Web 页面 /warehouse/store-orders 订货单明细 - 用负数发货数量录入退货（退货冲减金额，订单净额为负时开退款单）；默认无人具备，管理员手动授权，不会随管理仓库权限自动具备"),
                 new(Permissions.SupplierPreorder.Manage, "管理供应商节日预订单", "仓库管理", "Web 页面 /supplier-preorders 与 /supplier-preorders/orderers - 导入 KFC、Dats、Brazco 等节日订单表，开启参与分店，维护下单人员授权，截止锁定并导出汇总（截止后仍可修改）；默认无人具备，管理员手动授权"),
@@ -624,6 +626,8 @@ namespace BlazorApp.Shared.Constants
                         Permissions.Users.ManagePosTerminalPermissions,
                         // 看全部分店库存、按分店启用和设置；与迁移 20270101.002 的授予范围一致。
                         Permissions.Inventory.Manage,
+                        // 仓库配货；与迁移 20270102.003 的授予范围一致。
+                        Permissions.Warehouse.StoreAllocation,
                     }
                 ),
                 new(

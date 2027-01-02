@@ -540,6 +540,11 @@ namespace BlazorApp.Shared.Constants
             /// 持有 Warehouse.ManageProducts / Warehouse.Manage 的账号经别名自动具备，保证 Web 原有撤销能力不丢。
             /// </summary>
             public const string CancelPriceUpdateTasks = "Warehouse.CancelPriceUpdateTasks";
+            /// <summary>
+            /// 仓库配货（分店库存第 4 批，Web「仓库配货」页）：看仓库商品在各店的库存和可卖天数，给分店批量生成配货单。
+            /// 默认只授给仓库经理、管理员自动拥有；刻意不设别名，持有 Warehouse.Manage / ManageOrders 不会自动具备。
+            /// </summary>
+            public const string StoreAllocation = "Warehouse.StoreAllocation";
         }
 
         /// <summary>

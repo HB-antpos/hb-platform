@@ -110,6 +110,8 @@ namespace BlazorApp.Shared.Constants
             "Users.Delete",
             "Users.ViewWebConsole",
             "Warehouse.StartPicking",
+            // 仓库配货（分店库存第 4 批）：只有 Web「仓库配货」页。
+            "Warehouse.StoreAllocation",
             "Warehouse.StoreOrderReturn",
             "Warehouse.View",
         };

@@ -83,5 +83,12 @@ namespace BlazorApp.Shared.Models
         /// </summary>
         [SugarColumn(IsNullable = true)]
         public int? InboundStatus { get; set; }
+
+        /// <summary>
+        /// 来源，见 <see cref="WareHouseOrderSources"/>：空 = 分店自己下的单（历史订单全是空）；1 = 总部在「仓库配货」里生成的配货单。
+        /// 只用来在订单列表里标出来，拣货、打包、签收、入库都不看它。
+        /// </summary>
+        [SugarColumn(IsNullable = true)]
+        public int? SourceType { get; set; }
     }
 }

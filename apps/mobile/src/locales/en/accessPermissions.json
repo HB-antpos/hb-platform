@@ -1069,6 +1069,10 @@
       "name": "Store use, write-offs and other stock in or out",
       "description": "In the app (Stock) and on the web (Store stock), record and undo store use, write-offs, other stock in and other stock out. Limited to the stores the user belongs to; also needs View store stock."
     },
+    "Warehouse.StoreAllocation": {
+      "name": "Warehouse allocation",
+      "description": "On the web (Warehouse allocation), see each store's stock, its source and days of cover for warehouse products, enter allocation quantities, then create one submitted warehouse order per store (marked as HQ allocation)."
+    },
     "Warehouse.StartPicking": {
       "name": "Start picking on print",
       "description": "Web page /warehouse/store-order/picking/:id - printing or downloading the picking sheet moves the order from Submitted to Picking. Granted separately from order editing; not included with Manage warehouse."

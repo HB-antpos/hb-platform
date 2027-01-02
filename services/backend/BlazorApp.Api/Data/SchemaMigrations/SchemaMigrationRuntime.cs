@@ -500,6 +500,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyStoreStocktakeAsync(CancellationToken cancellationToken);
 
+    Task ApplyStoreAllocationAsync(CancellationToken cancellationToken);
+
+    Task VerifyStoreAllocationAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -3114,6 +3118,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             StoreStocktakeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyStoreAllocationAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreAllocationSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 两个新列、两张新表、索引和权限码通过校验后协调器才登记账本。
+        await VerifyStoreAllocationAsync(cancellationToken);
+    }
+
+    public async Task VerifyStoreAllocationAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreAllocationSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );
