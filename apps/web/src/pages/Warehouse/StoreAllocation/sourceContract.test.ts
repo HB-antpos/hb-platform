@@ -153,6 +153,24 @@ assert.ok(dialogs.includes("const ORDER_DETAIL_PATH = '/warehouse/store-order/de
 assert.match(dialogs, /\{canOpenOrders\s*\? <Link to=\{`\$\{ORDER_DETAIL_PATH\}\//, '订单号只有在 canOpenOrders 时才是链接')
 assert.equal(dialogs.split('<Link ').length, 2, '弹窗里只有这一处链接')
 
+// 生成配货单的确认框：正在提交时，关掉它的四条路（右上角、点遮罩、「取消」、Esc）都要关上。
+// 一次配的店和商品多时，提交要等上一阵才回来。中途把确认框关掉的话：
+// 人会以为没提交；表格又能改数，生成成功时清草稿会把这期间新填的一起清掉。
+const confirmDialog = dialogs.slice(dialogs.indexOf('export function ConfirmDialog'), dialogs.indexOf('export function ResultDialog'))
+assert.equal(confirmDialog.split('<Modal').length, 2, '没有找到确认框')
+assert.ok(confirmDialog.includes('confirmLoading={submitting}'))
+for (const closed of [
+  'closable={!submitting}',
+  'maskClosable={!submitting}',
+  'keyboard={!submitting}',
+  'cancelButtonProps={{ disabled: submitting }}',
+]) {
+  assert.ok(confirmDialog.includes(closed), `确认框正在提交时要关上这条路：${closed}`)
+}
+// 「正在提交」记在页面上，不记在确认框里：页面被保活藏起来时确认框会卸载，记在里面就丢了。
+assert.ok(!/useState[^\n]*[sS]ubmitting/.test(confirmDialog), '确认框自己不记提交状态')
+assert.ok(page.includes('const [submitting, setSubmitting] = useState(false)') && page.includes('submitting={submitting}'))
+
 // 功能没开（还没有分店启用库存，接口 409）：整页是说明，不显示筛选、表格和按钮。
 assert.ok(page.includes('isNotAvailable(optionsRequest.error) || isNotAvailable(matrixRequest.error)'))
 assert.ok(page.includes('extra={notAvailable ? undefined : ('))
