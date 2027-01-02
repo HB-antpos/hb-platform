@@ -78,6 +78,54 @@ assert.deepEqual(draftWrites(/\bdraft\.set\(/g), ['AllocationCells.tsx'], '只�
 assert.deepEqual(draftWrites(/\bdraft\.fill\(/g), ['AllocationCells.tsx', 'index.tsx'], '填入只有两处：合计列的这一行、底栏的这一页')
 assert.ok(sourceOf('draftStore.ts').includes('if (this.quantities.has(draftKey(line.productCode, line.storeCode))) continue'), '填入不盖已经填了的数')
 
+// 本页只看有建议的：只是这一页的显示方式，不是筛选条件——不进矩阵的查询（不会翻回第 1 页、不会重新取数），
+// 建议量照旧按整页的商品取，「填入本页建议量」照旧按整页算。
+assert.ok(page.includes('const [suggestedOnly, setSuggestedOnly] = useState(false)'), '默认不开：整页都显示')
+assert.ok(!sourceOf('logic.ts').includes('suggestedOnly'), '不是筛选条件，不进 AllocationFilters 和矩阵的查询')
+assert.ok(page.includes('const productCodes = useMemo(() => matrixItems.map((item) => item.productCode), [matrixItems])'), '建议量按整页的商品取，不按筛过的')
+assert.ok(page.includes('pageFills(matrixItems, suggestions)'), '填入本页建议量按整页算')
+// 显示哪些由 resolveShownItems 定（有单独的测试）：建议量还在算的时候照着表格里上一刻显示的不动。
+// 「上一刻显示的」提交之后才记下来，渲染时读到的就是屏幕上现在那一份。
+assert.match(
+  page,
+  /resolveShownItems\(\{\s*suggestedOnly,\s*items: matrixItems,\s*suggested,\s*phase: suggestionPhase,\s*previous: shownRef\.current,\s*\}\)/,
+)
+assert.match(page, /useEffect\(\(\) => \{\s*shownRef\.current = shownItems\s*\}\)/, '每次提交之后记下表格里显示的是哪些')
+assert.ok(page.includes('buildAllocationRows(shownItems, openSets, children)'), '表格的行按筛过的商品排')
+assert.ok(
+  page.includes('new Map(shownItems.map((item, index) => [item.productCode, index]))'),
+  '上下键换行按表格里看得见的行数：按整页数的话，中间隔着藏起来的行就按不过去',
+)
+// 开着、建议量还没到：表格挂着加载中，等算好了一次换成筛好的。
+assert.ok(page.includes("const filterPending = suggestedOnly && suggestionPhase === 'pending'"))
+assert.ok(page.includes('loading={matrixRequest.loading || filterPending}'))
+// 只筛这一页，界面上要说清楚：开关和说明放在翻页条上，开着的时候说明一直在。
+const pager = page.slice(page.indexOf('className="store-allocation-pager"'), page.indexOf('<AllocationFooter'))
+assert.ok(pager.includes('checked={suggestedOnly}') && pager.includes('<Pagination'), '开关和翻页放在同一条上')
+assert.ok(pager.includes('{suggestedOnlyNote}'), '开着的时候写明这一页筛出了几个、别的页要翻过去看')
+for (const key of ['label', 'hint', 'count', 'none', 'pending', 'failed', 'empty', 'emptyHint']) {
+  assert.ok(page.includes(`'warehouseUi.storeAllocation.suggestedOnly.${key}'`), `页面要用到 suggestedOnly.${key}`)
+}
+
+// 版面不能跟着建议量的状态上下挪（整页的高度是按表格上面、下面各留多少算死的）：
+// 1）图例里那一句重新算的时候照着上一次算好的不动，第一次进来才写「正在算…」——换成短句图例会少一行；
+assert.ok(page.includes("if (suggestionPhase === 'pending') return readyNoteRef.current ?? t('warehouseUi.storeAllocation.legend.suggestLoading')"))
+assert.ok(page.includes("if (suggestionPhase === 'ready' && typeof suggestionNote === 'string') readyNoteRef.current = suggestionNote"))
+// 2）「本页只看有建议的」开着时表格不跟着筛出的行数变矮，合计行也一直在（这一页有商品就在）；
+assert.ok(page.includes("className={suggestedOnly ? 'store-allocation-table is-page-filtered' : 'store-allocation-table'}"))
+assert.ok(page.includes('summary={() => (matrixItems.length === 0 ? null : ('))
+const bodyHeight = /scroll=\{\{ x: tableWidth, y: '([^']+)' \}\}/.exec(page)?.[1] ?? assert.fail('没找到表格的高度')
+
+// 导出：页面上这一页已经取到的建议量原样交给导出，文件里这些商品的数和页面上看到的是同一次取的；
+// 还在算、没取到的时候交空的，导出自己去取。导出不看「本页只看有建议的」：总是筛选下的全部商品。
+const exportHandler = page.slice(page.indexOf('const handleExport = async'), page.indexOf('// ---- 筛选项 ----'))
+assert.ok(exportHandler.includes('loaded: suggestionData ? { productCodes, data: suggestionData } : null'))
+assert.ok(!exportHandler.includes('suggestedOnly') && !exportHandler.includes('shownItems'))
+assert.ok(exportHandler.includes("'warehouseUi.storeAllocation.exportSuggestionsMissing'"), '有商品的建议量没取到要告诉人')
+const exporter = sourceOf('export.ts')
+assert.ok(!/importPrice|oemPrice|retailPrice|costPrice/i.test(exporter), '导出不带任何价格')
+assert.equal(exporter.split('getAllocationSuggestions(').length, 2, '导出时取建议量只有一处：页面上那一页的不在里面')
+
 // 表格只用 MeasuredTable，每张表有自己的 metricId。
 const metricIds = sources.flatMap(({ text }) => [...text.matchAll(/metricId="([^"]+)"/g)].map((match) => match[1]))
 assert.deepEqual(metricIds.sort(), ['batches', 'confirm', 'matrix'].map((name) => `warehouse.store-allocation.${name}-table`))
@@ -109,6 +157,14 @@ assert.ok(page.includes('extra={notAvailable ? undefined : ('))
 // 样式：窄屏、减少动画。
 const css = read(`${directory}/storeAllocation.css`)
 assert.ok(css.includes('@media (max-width: 767px)') && css.includes('prefers-reduced-motion'))
+// 开着「本页只看有建议的」时表格的最小高度和表格自己的高度是同一个数（一个在样式里、一个在页面里）。
+assert.ok(
+  css.includes(`.store-allocation-table.is-page-filtered .ant-table-body {\n  min-height: ${bodyHeight};\n}`),
+  '样式里 is-page-filtered 的高度要和表格的 scroll.y 一样',
+)
+// 3）翻页条上那句说明放不下就截断、不折行：它的字数跟着建议量的状态变。
+assert.match(css, /\.store-allocation-pager-note \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;[^}]*\}/)
+assert.ok(pager.includes('className="store-allocation-muted store-allocation-pager-note"') && pager.includes('title={suggestedOnlyNote ?? undefined}'))
 // 样式是全局的：类名都带本页前缀，不会碰到别的页面。
 // 先去掉注释和声明块，只剩选择器，再逐条看：每条选择器都要从本页的类开始（后面再接 antd 的类、状态类都可以）。
 const selectors = css

@@ -37,7 +37,7 @@ function compareCodes(left: string, right: string): number {
 }
 
 /** 商品编码对不对得上：接口给回来的是去了首尾空白的写法，大小写也不分（和后端比编码的办法一样）。 */
-function codeKey(code: string): string {
+export function codeKey(code: string): string {
   return code.trim().toUpperCase()
 }
 
@@ -135,6 +135,35 @@ export function resolveSuggestions(input: {
 /** 这一页所有有建议量的格子，按页面上的商品顺序。 */
 export function pageFills(items: readonly AllocationItem[], index: SuggestionIndex): AllocationLine[] {
   return items.flatMap((item) => index.fills.get(item.productCode) ?? [])
+}
+
+/** 这一页里有建议配货量的商品（至少一家店有，和「填入建议」认的是同一批），按页面上的顺序。 */
+export function suggestedItems(items: readonly AllocationItem[], index: SuggestionIndex): AllocationItem[] {
+  return items.filter((item) => index.fills.has(item.productCode))
+}
+
+/**
+ * 「本页只看有建议的」：表格现在显示哪些商品。只筛这一页——建议量是按页取的，别的页的还没算。
+ * 建议量比矩阵晚到，所以开着的时候：
+ * - 建议量还在算（翻页、换筛选、刷新、刚生成过配货单）：照着表格里上一刻显示的不动，表格挂着加载中，
+ *   等算好了一次换成筛好的。不先把整页摆出来再抽掉一部分：行在眼前跳，正要点的那一行会跑掉；
+ * - 没取到：筛不了，整页都显示（界面上另外说明），不能让人以为这一页没有要配的。
+ * 返回的一定是传进来的三个数组之一，不新建：表格的行、上下键的行号都跟着它算，换了数组就要重画。
+ */
+export function resolveShownItems(input: {
+  /** 开关开着没有 */
+  suggestedOnly: boolean
+  /** 矩阵这一页的全部商品 */
+  items: readonly AllocationItem[]
+  /** 其中有建议配货量的（suggestedItems 算出来的那一份） */
+  suggested: readonly AllocationItem[]
+  phase: SuggestionState['phase']
+  /** 表格里上一刻显示的；还没显示过时为 null */
+  previous: readonly AllocationItem[] | null
+}): readonly AllocationItem[] {
+  if (!input.suggestedOnly || input.phase === 'failed') return input.items
+  if (input.phase === 'ready') return input.suggested
+  return input.previous ?? input.items
 }
 
 export type CoverSummary =

@@ -6,11 +6,22 @@
       "retry": "Retry",
       "export": "Export",
       "exportEmpty": "Nothing to export",
+      "exportSuggestionsMissing": "Exported. Suggestions could not be loaded for {{count}} products; they show “Not loaded” under Total suggested in the file",
       "history": "Allocation history",
       "empty": "No warehouse products match",
       "notAvailable": "No store has stock tracking turned on yet, so allocation isn't available",
       "notAvailableHint": "Turn it on for a store under Store stock → Stock settings first. Store stock will then show here.",
       "paginationTotal": "{{total}} products",
+      "suggestedOnly": {
+        "label": "This page: suggested only",
+        "hint": "Shows only the products on this page that have a suggested quantity. Suggestions are worked out one page at a time, so other pages are filtered when you open them",
+        "count": "{{count}} of {{total}} products on this page have a suggestion. Other pages are filtered when you open them",
+        "none": "None of the {{total}} products on this page has a suggestion. Other pages are filtered when you open them",
+        "pending": "Working out this page's suggestions…",
+        "failed": "Suggestions could not be loaded, so every product on this page is shown",
+        "empty": "No product on this page has a suggested quantity",
+        "emptyHint": "Other pages are filtered when you open them. To see every product on this page, untick “This page: suggested only” below"
+      },
       "filters": {
         "category": "Category",
         "categoryAll": "All categories",
@@ -150,7 +161,9 @@
       },
       "exportSheet": {
         "title": "Warehouse allocation",
-        "note": "Stock as at export time. Estimates are marked with ≈. Allocation quantities are the ones on the page that have not been created yet",
+        "note": "Stock as at export time. Estimates are marked with ≈. Suggested quantities are a guide: enough for each store's days of cover, less what is on order, rounded up to the minimum order. * marks a first order for a product the store does not stock but sells well elsewhere, and a blank means nothing to send or no suggestion. Allocation quantities are the ones on the page that have not been created yet",
+        "titleMissing": "Warehouse allocation (suggestions could not be loaded for {{count}} products: they show “Not loaded” under Total suggested, which does not mean nothing to send)",
+        "suggestionMissing": "Not loaded",
         "itemNumber": "Item no.",
         "barcode": "Barcode",
         "name": "Name",
@@ -159,7 +172,9 @@
         "minOrder": "Min. order",
         "stock": "{{store}} stock",
         "cover": "{{store}} days of cover",
+        "suggestion": "{{store}} suggested",
         "allocation": "{{store}} allocation",
+        "suggestionTotal": "Total suggested",
         "total": "Total allocation"
       },
       "errors": {

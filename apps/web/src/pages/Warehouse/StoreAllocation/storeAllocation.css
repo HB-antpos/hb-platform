@@ -91,6 +91,12 @@
   vertical-align: top;
 }
 
+/* 「本页只看有建议的」开着时，表格不跟着筛出的行数变矮：每一页筛出的行数不一样，变矮的话翻页条和下面的按钮
+   跟着上下挪，翻页要追着点。高度和 index.tsx 里表格的 scroll.y 是同一个数，改一处要改另一处。 */
+.store-allocation-table.is-page-filtered .ant-table-body {
+  min-height: max(320px, calc(100vh - 590px));
+}
+
 .store-allocation-table .ant-table-summary > tr > td {
   padding: 8px 8px;
   background: #f8fafc;
@@ -430,11 +436,40 @@
   margin-left: auto;
 }
 
+/* 翻页条：左边「本页只看有建议的」和它的说明，右边翻页。
+   翻页条有几行只看屏幕有多宽，不看说明有多长：说明放不下就截断（整句在 title 里），
+   不然它的字数一变（在算、算好、没取到），翻页条和下面的按钮就跟着上下挪。 */
 .store-allocation-pager {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
   padding: 8px 12px;
   border-top: 1px solid #f0f2f5;
+}
+
+/* 220px 是开关本身要的宽度（英文标签更长）：连它都放不下时（手机宽度），开关和翻页各占一行。 */
+.store-allocation-pager-filter {
+  display: flex;
+  flex: 1 1 220px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.store-allocation-pager-filter .ant-checkbox-wrapper {
+  flex: none;
+}
+
+.store-allocation-pager-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.store-allocation-pager-pages {
+  margin-left: auto;
 }
 
 /* ---------- 确认、结果、配货记录 ---------- */

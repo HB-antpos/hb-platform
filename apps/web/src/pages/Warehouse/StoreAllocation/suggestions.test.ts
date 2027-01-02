@@ -10,7 +10,9 @@ import {
   hasSuggestedQuantity,
   indexSuggestions,
   pageFills,
+  resolveShownItems,
   resolveSuggestions,
+  suggestedItems,
   summarizeCover,
 } from './suggestions'
 
@@ -138,5 +140,30 @@ assert.equal(displayMinOrder(12, 24), 24, '建议量到了：生效的那个（�
 assert.equal(displayMinOrder(undefined, 6), 6, '档案里没填、历史上有：写生效的')
 assert.equal(displayMinOrder(undefined, 1), undefined, '生效值是 1、档案里也没填：等于没有要求，不写')
 assert.equal(displayMinOrder(12, 1), 1, '档案里写了 12、生效的是 1：照生效的写，不然和建议量对不上')
+
+// ---- 本页只看有建议的 ----
+// 有建议的商品 = 至少一家店有建议配货量（大于 0）的：别店好卖的首批量算，只是有货在路上（建议量 0）的不算。
+const withOnOrderOnly = indexSuggestions({
+  ...data,
+  suggestions: [...data.suggestions, { productCode: 'P4', storeCode: '1013', quantity: 0, onOrderQuantity: 24 }],
+}, columns, ['P1', 'P2', 'P3', 'P4'])
+const pageItems = [item('P3'), item('P2'), item('P4'), item('P1')]
+const suggested = suggestedItems(pageItems, withOnOrderOnly)
+assert.deepEqual(suggested.map((entry) => entry.productCode), ['P2', 'P1'], '按页面上的顺序；没有建议的、只是有货在路上的都不算')
+assert.deepEqual(suggestedItems(pageItems, EMPTY_SUGGESTIONS), [], '建议量没到：一个都算不出来')
+
+// 表格现在显示哪些商品。比的是「是不是同一个数组」：每次都新建一个的话，表格会跟着无谓地重画。
+const previous = [item('P9')]
+const shown = { suggestedOnly: true, items: pageItems, suggested, phase: 'ready' as const, previous }
+assert.equal(resolveShownItems({ ...shown, suggestedOnly: false }), pageItems, '没开：整页都显示')
+assert.equal(resolveShownItems({ ...shown, suggestedOnly: false, phase: 'pending' }), pageItems, '没开的时候不等建议量')
+assert.equal(resolveShownItems(shown), suggested, '开着、建议量到了：只显示有建议的')
+assert.equal(
+  resolveShownItems({ ...shown, phase: 'pending' }),
+  previous,
+  '开着、建议量还在算（翻页、换筛选、刷新、刚生成过配货单）：先照上一刻显示的不动，不把整页摆出来再抽掉一部分',
+)
+assert.equal(resolveShownItems({ ...shown, phase: 'pending', previous: null }), pageItems, '没有上一刻：先显示整页，表格挂着加载中')
+assert.equal(resolveShownItems({ ...shown, phase: 'failed' }), pageItems, '建议量没取到就筛不了：整页都显示，不能让人以为这一页没有要配的')
 
 console.log('storeAllocation suggestions.test: ok')
