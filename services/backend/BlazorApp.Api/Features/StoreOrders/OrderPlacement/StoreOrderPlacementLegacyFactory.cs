@@ -1,4 +1,5 @@
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.StoreInventory.Reorder;
 using BlazorApp.Api.Features.StoreOrders.Common;
 using BlazorApp.Api.Features.StoreOrders.OrderPlacement.Commands.CopyOrder;
 using BlazorApp.Api.Features.StoreOrders.OrderPlacement.Commands.CreateOrder;
@@ -38,6 +39,11 @@ internal static class StoreOrderPlacementLegacyFactory
                 gateCoordinator,
                 executionContext,
                 orderNumberGenerator,
+                new StoreReorderOrderSubmittedListener(
+                    context.Db,
+                    TimeProvider.System,
+                    NullLogger<StoreReorderOrderSubmittedListener>.Instance
+                ),
                 NullLogger<SubmitOrderHandler>.Instance
             ),
             new CreateOrderHandler(

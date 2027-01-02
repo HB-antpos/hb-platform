@@ -702,5 +702,11 @@ export function reconcileSubmittedCartCache(queryClient: QueryClient, storeCode:
   void Promise.all([
     queryClient.invalidateQueries({ queryKey: ["cartSummary", storeCode] }),
     queryClient.invalidateQueries({ queryKey: ["shopDynamicData", storeCode] }),
+    // 订货推荐（缓存键在 store-reorder 模块的 query-keys.ts 里：["store-reorder", 哪一页, 分店, …]）：
+    // 这张单上的商品后端已经当场算进已订未到，这家店存着的推荐作废，回到订货推荐时重新取，
+    // 不然 30 秒内回去看到的还是提交之前的建议量。没打开过订货推荐的账号没有这些缓存，这一句不多发请求。
+    queryClient.invalidateQueries({
+      predicate: (query) => query.queryKey[0] === "store-reorder" && query.queryKey[2] === storeCode,
+    }),
   ]);
 }

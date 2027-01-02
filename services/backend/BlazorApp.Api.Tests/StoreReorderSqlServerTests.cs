@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Api.Features.StoreInventory.Reorder;
 using BlazorApp.Api.Services.Background;
@@ -5,6 +6,7 @@ using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.HBweb;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -423,6 +425,110 @@ public sealed class StoreReorderSqlServerTests : IDisposable
         var row = _db.Suggestion("P1")!;
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), (row.Status, row.SuggestedQuantity, row.OnOrderQuantity));
         Assert.Equal(1, Data.Db.Queryable<StoreReorderPlacedOrder>().Count());
+    }
+
+    [StoreInventorySqlServerFact]
+    public async Task 分店提交仓库订单后当场刷新_另开事务拿分店锁_整店重算正在写时等它写完()
+    {
+        await SeedStoreAsync();
+        await _db.Inners.RecalculateAsync(CancellationToken.None);
+        await _db.RunAsync();
+        var before = _db.Suggestion("SET")!;
+        Assert.Equal((StoreReorderStatuses.Due, 24, 6m), (_db.Suggestion("W1")!.Status, _db.Suggestion("W1")!.SuggestedQuantity, _db.Suggestion("W1")!.OnOrderQuantity));
+        Assert.Equal((StoreReorderStatuses.Due, 38, 0m), (before.Status, before.SuggestedQuantity, before.OnOrderQuantity));
+
+        // 分店提交了一张仓库订单：W1 24 个（行上的编码是小写）、套装 12 套。
+        // 和生产里一个顺序：在一条连接的事务里把购物车翻成已提交，事务提交之后在同一条连接上刷新。
+        var order = Data.AddOrder(Today, [("w1", 24m, null), ("SET", 12m, null)], flowStatus: 0);
+        var submitting = Data.NewContext().Db;
+        await submitting.Ado.BeginTranAsync();
+        await submitting.Updateable<WareHouseOrder>().SetColumns(item => item.FlowStatus == 1).Where(item => item.OrderGUID == order).ExecuteCommandAsync();
+        await submitting.Ado.CommitTranAsync();
+        // 这时另一条连接正拿着这家店的订货锁（整店重算正在换清单）。
+        var holder = Data.NewContext().Db;
+        await holder.Ado.BeginTranAsync();
+        Assert.True(await StoreReorderLock.TryAcquireAsync(holder, StoreCode));
+        var listener = new StoreReorderOrderSubmittedListener(submitting, Data.Clock, NullLogger.Instance);
+        var refresh = Task.Run(() => listener.OrderSubmittedAsync(StoreCode, order));
+        await Task.Delay(500);
+        // 等着它写完，不抢着写，也不放弃。
+        Assert.False(refresh.IsCompleted);
+        Assert.Equal(6m, _db.Suggestion("W1")!.OnOrderQuantity);
+        await holder.Ado.CommitTranAsync();
+        await refresh;
+        Assert.False(submitting.Ado.IsAnyTran());
+
+        // W1：缺 26，路上 6 + 24 = 30，订够了；最早的那张单是前天下的。
+        var w1 = _db.Suggestion("W1")!;
+        Assert.Equal((StoreReorderStatuses.Ordered, 0, 30m), (w1.Status, w1.SuggestedQuantity, w1.OnOrderQuantity));
+        Assert.Equal(Today.AddDays(-2), w1.OnOrderDate);
+        // 套装：缺 38、路上 12，还差 26。库存是现读的，和整店重算读出来的一样：整套 4、三个子项里一个没货。
+        var set = _db.Suggestion("SET")!;
+        Assert.Equal((StoreReorderStatuses.Due, 26, 12m), (set.Status, set.SuggestedQuantity, set.OnOrderQuantity));
+        Assert.Equal(
+            (before.StockQuantity, before.StockSource, before.StockConfidence, before.ChildCount, before.OutOfStockChildCount, before.DaysOfCover),
+            (set.StockQuantity, set.StockSource, set.StockConfidence, set.ChildCount, set.OutOfStockChildCount, set.DaysOfCover));
+        Assert.Equal((4m, 3, 1), (set.StockQuantity, set.ChildCount, set.OutOfStockChildCount));
+        // 不在这张单上的原样。
+        Assert.Equal((StoreReorderStatuses.Due, 48, 0m), (_db.Suggestion("P1")!.Status, _db.Suggestion("P1")!.SuggestedQuantity, _db.Suggestion("P1")!.OnOrderQuantity));
+        Assert.Equal(3, Data.Db.Queryable<StoreReorderSuggestion>().Count());
+    }
+
+    [StoreInventorySqlServerFact]
+    public async Task 分店提交仓库订单后当场刷新_等不到锁或超过时限就收手_不留事务_之后照常能刷()
+    {
+        await SeedStoreAsync();
+        await _db.Inners.RecalculateAsync(CancellationToken.None);
+        await _db.RunAsync();
+        // 分店刚提交了一张仓库订单：W1 24 个。
+        var order = Data.AddOrder(Today, [("W1", 24m, null)], flowStatus: 1);
+        var submitting = Data.NewContext().Db;
+        var log = new ReorderTestLogger();
+        (int Status, int Suggested, decimal OnOrder) W1()
+        {
+            var row = _db.Suggestion("W1")!;
+            return (row.Status, row.SuggestedQuantity, row.OnOrderQuantity);
+        }
+
+        // 整店重算一直拿着这家店的订货锁：等了一会儿没等到，不刷了。
+        var holder = Data.NewContext().Db;
+        await holder.Ado.BeginTranAsync();
+        Assert.True(await StoreReorderLock.TryAcquireAsync(holder, StoreCode));
+        await new StoreReorderOrderSubmittedListener(submitting, Data.Clock, log, lockWaitMs: 200).OrderSubmittedAsync(StoreCode, order);
+        await holder.Ado.RollbackTranAsync();
+
+        Assert.False(submitting.Ado.IsAnyTran());
+        Assert.Null(submitting.Ado.CancellationToken);
+        var gaveUp = Assert.Single(log.Entries);
+        Assert.Equal((LogLevel.Warning, null), (gaveUp.Level, gaveUp.Exception));
+        Assert.Equal((StoreReorderStatuses.Due, 24, 6m), W1());
+
+        // 这一行正被别的事务改着、一直不提交：刷新卡在这一行上，到了时限就收手，
+        // 提交订单的响应不跟着一直等下去（不设时限的话要等到命令超时）。
+        var blocker = Data.NewContext().Db;
+        await blocker.Ado.BeginTranAsync();
+        await blocker.Updateable<StoreReorderSuggestion>()
+            .SetColumns(row => row.SuggestedQuantity == 99)
+            .Where(row => row.StoreCode == StoreCode && row.ProductCode == "W1")
+            .ExecuteCommandAsync();
+        var waited = Stopwatch.StartNew();
+        await new StoreReorderOrderSubmittedListener(submitting, Data.Clock, log, TimeSpan.FromSeconds(1)).OrderSubmittedAsync(StoreCode, order);
+        waited.Stop();
+        await blocker.Ado.RollbackTranAsync();
+
+        Assert.InRange(waited.Elapsed, TimeSpan.FromMilliseconds(900), TimeSpan.FromSeconds(10));
+        Assert.False(submitting.Ado.IsAnyTran());
+        Assert.Null(submitting.Ado.CancellationToken);
+        Assert.Equal(2, log.Entries.Count);
+        Assert.Equal(LogLevel.Warning, log.Entries[1].Level);
+        Assert.NotNull(log.Entries[1].Exception);
+        Assert.Equal((StoreReorderStatuses.Due, 24, 6m), W1());
+
+        // 这条连接没被弄坏：没人挡着了，再来一次照常刷新。缺 26，路上 6 + 24 = 30，订够了。
+        await new StoreReorderOrderSubmittedListener(submitting, Data.Clock, log).OrderSubmittedAsync(StoreCode, order);
+
+        Assert.Equal(2, log.Entries.Count);
+        Assert.Equal((StoreReorderStatuses.Ordered, 0, 30m), W1());
     }
 
     /// <summary>几个人同时点：各用各的连接，一起出发。</summary>

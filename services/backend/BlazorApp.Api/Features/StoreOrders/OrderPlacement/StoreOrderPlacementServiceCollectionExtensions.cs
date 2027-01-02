@@ -1,3 +1,5 @@
+using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.StoreInventory.Reorder;
 using BlazorApp.Api.Features.StoreOrders.Common;
 using BlazorApp.Api.Features.StoreOrders.OrderPlacement.Application.Ports;
 using BlazorApp.Api.Features.StoreOrders.OrderPlacement.Commands.CopyOrder;
@@ -29,6 +31,12 @@ internal static class StoreOrderPlacementServiceCollectionExtensions
             IStoreOrderPlacementOrderStore,
             SqlSugarStoreOrderPlacementStore
         >();
+        // 提交成功之后刷新订货推荐：和提交用同一个请求里的数据库连接。
+        services.TryAddScoped<IStoreOrderSubmittedListener>(provider => new StoreReorderOrderSubmittedListener(
+            provider.GetRequiredService<SqlSugarContext>().Db,
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<StoreReorderOrderSubmittedListener>>()
+        ));
         services.TryAddScoped<SubmitOrderValidator>();
         services.TryAddScoped<SubmitOrderHandler>();
         services.TryAddScoped<CreateOrderValidator>();
