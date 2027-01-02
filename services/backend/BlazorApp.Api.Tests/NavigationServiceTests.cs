@@ -1143,8 +1143,9 @@ public class NavigationServiceTests
         var menu = _service.BuildAppMenu(user);
 
         // 管理员可见完整 App 菜单；商品查询与同权限的商品进销查询都必须保留。
-        Assert.Equal(57, menu.Count); // +1 群聊（chat） +1 邮件（mail） +1 库存管理（store-inventory）
+        Assert.Equal(58, menu.Count); // +1 群聊（chat） +1 邮件（mail） +1 库存管理（store-inventory） +1 订货推荐（store-reorder）
         Assert.Contains(menu, item => item.RouteName == "store-inventory");
+        Assert.Contains(menu, item => item.RouteName == "store-reorder");
         Assert.Contains(menu, item => item.RouteName == "chat");
         Assert.Contains(menu, item => item.RouteName == "supplier-assistant");
         Assert.Contains(menu, item => item.RouteName == "device-agent");
@@ -2571,6 +2572,35 @@ public class NavigationServiceTests
     public void BuildDeviceAppMenu_设备模式不显示库存管理(string deviceType)
     {
         Assert.DoesNotContain(_service.BuildDeviceAppMenu(deviceType), item => item.RouteName == "store-inventory");
+    }
+
+    [Fact]
+    public void BuildAppMenu_订货推荐凭订货推荐权限可见_排在库存管理后面()
+    {
+        var buyer = _service.BuildAppMenu(CreateUser(
+            new Claim("permission", Permissions.Inventory.View),
+            new Claim("permission", Permissions.Inventory.Reorder)));
+        var manager = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.Inventory.Manage)));
+        // 只能看库存、不能订货的账号没有这一项。
+        var viewer = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.Inventory.View)));
+
+        var item = Assert.Single(buyer, item => item.RouteName == "store-reorder");
+        Assert.Equal("tabs.storeReorder", item.TitleKey);
+        Assert.Equal("cart-arrow-down", item.Icon);
+        Assert.Equal(Permissions.Inventory.Reorder, item.Permission);
+        Assert.Null(item.Temporary);
+        var routeNames = buyer.Select(entry => entry.RouteName).ToList();
+        Assert.Equal(routeNames.IndexOf("store-inventory") + 1, routeNames.IndexOf("store-reorder"));
+        Assert.Contains(manager, item => item.RouteName == "store-reorder");
+        Assert.DoesNotContain(viewer, item => item.RouteName == "store-reorder");
+    }
+
+    [Theory]
+    [InlineData("Mobile")]
+    [InlineData("WarehousePDA")]
+    public void BuildDeviceAppMenu_设备模式不显示订货推荐(string deviceType)
+    {
+        Assert.DoesNotContain(_service.BuildDeviceAppMenu(deviceType), item => item.RouteName == "store-reorder");
     }
 
     [Fact]

@@ -36,6 +36,11 @@ const ON_SHIFT_ROUTES: Readonly<Record<string, { permissions: readonly string[];
     permissions: [PERMISSIONS.Inventory.View, PERMISSIONS.Inventory.Manage],
     labelKey: "workbench:routes.storeInventory",
   },
+  "store-reorder": {
+    // 订货推荐有自己的权限码（店长、订货账号）；管库存设置的账号只有 Manage，后端也放行。
+    permissions: [PERMISSIONS.Inventory.Reorder, PERMISSIONS.Inventory.Manage],
+    labelKey: "workbench:routes.storeReorder",
+  },
 };
 
 export function isOnShiftRoute(routeName: string): boolean {

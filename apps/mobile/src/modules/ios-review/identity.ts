@@ -41,6 +41,7 @@ export const IOS_REVIEW_PERMISSION_CODES = [
   "Inventory.Receive",
   "Inventory.Count",
   "Inventory.Adjust",
+  "Inventory.Reorder",
   "InstallmentOrders.View",
   "Advertisements.View",
   "Advertisements.Edit",

@@ -93,6 +93,8 @@ const MOBILE_MENU: MenuSource[] = ([
   ["local-supplier-invoices", "Local supplier invoices", "本地供应商发票", ["LocalPurchase.MobileView", "LocalPurchase.View"]],
   // 与后端 FullAppMenu 的 store-inventory 一致：只认 Inventory.View；店员打卡上班后自动出现，不在角色菜单里体现。
   ["store-inventory", "Store stock", "库存管理", ["Inventory.View"]],
+  // 与后端 FullAppMenu 的 store-reorder 一致：只认 Inventory.Reorder；店员打卡上班后自动出现，不在角色菜单里体现。
+  ["store-reorder", "Reorder suggestions", "订货推荐", ["Inventory.Reorder"]],
   ["advertisements", "Advertisements", "广告", ["Advertisements.View"]],
   ["promotions", "Promotions", "促销", ["Promotions.View"]],
   ["product-query", "Product query", "商品查询", ["StoreProducts.View"]],

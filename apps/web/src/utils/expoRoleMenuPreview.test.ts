@@ -76,6 +76,7 @@ const completePreview = buildPreview([
   P.DomesticPurchase.ManageProducts,
   P.LocalPurchase.MobileView,
   P.Inventory.View,
+  P.Inventory.Reorder,
   P.Advertisements.View,
   P.Promotions.View,
   P.StoreProducts.View,
@@ -121,6 +122,7 @@ assertArrayEqual(
     'domestic-purchase',
     'local-supplier-invoices',
     'store-inventory',
+    'store-reorder',
     'advertisements',
     'promotions',
     'product-query',
@@ -210,6 +212,7 @@ assertArrayEqual(
     'supplier-assistant',
     'local-supplier-invoices',
     'store-inventory',
+    'store-reorder',
     'product-query',
     'price-updates',
     'product-insights',
@@ -355,6 +358,11 @@ assertEqual(routeVisible([P.Users.ViewStoreStaff], 'users'), true, '仅有 ViewS
 assertEqual(routeVisible([P.Users.ViewStoreStaff], 'user-admin'), false, '仅有 ViewStoreStaff 不应显示用户管理')
 assertEqual(routeVisible([P.Users.View], 'users'), true, 'Users.View 通过别名包含 ViewStoreStaff，应显示员工管理')
 assertEqual(routeVisible([P.Users.View], 'user-admin'), true, 'Users.View 应显示用户管理')
+// 订货推荐（store-reorder）认 Inventory.Reorder；能改库存设置的（Inventory.Manage）自动具备，和后端一致（单向别名）。
+assertEqual(routeVisible([P.Inventory.Reorder], 'store-reorder'), true, '有 Inventory.Reorder 应显示订货推荐')
+assertEqual(routeVisible([P.Inventory.Manage], 'store-reorder'), true, 'Inventory.Manage 隐含 Inventory.Reorder，应显示订货推荐')
+assertEqual(routeVisible([P.Inventory.View], 'store-reorder'), false, '只有 Inventory.View 不应显示订货推荐')
+assertEqual(routeVisible([P.Inventory.Reorder], 'store-inventory'), false, '只有 Inventory.Reorder 不应显示库存管理')
 
 for (const codes of [[], [P.StoreTraffic.View], ['FaceMatch.Traffic.View'], [P.FaceMatch.Manage], [P.Users.View]]) {
   assertEqual(

@@ -421,6 +421,12 @@ assertEqual(
 );
 
 assertEqual(
+  TAB_PATHS["store-reorder"],
+  "/(shell)/store-reorder",
+  "store reorder route is registered as a valid tab path"
+);
+
+assertEqual(
   TAB_PATHS["installment-orders"],
   "/(shell)/installment-orders",
   "installment orders route is registered as a valid tab path"
@@ -516,6 +522,25 @@ assertEqual(
   }).join(","),
   "workbench,product-query,store-inventory,settings",
   "账号会话必须保留后端下发的库存入口"
+);
+
+// 标已下单、点「不要」要记是谁点的：设备会话必须隐藏，账号会话照后端菜单显示。
+assertEqual(
+  getVisibleTabRouteNames({
+    routeNames: ["product-query", "store-reorder"],
+    isDeviceMode: true,
+  }).join(","),
+  "workbench,product-query,settings",
+  "设备模式收到显式订货推荐菜单时也必须隐藏订货推荐入口"
+);
+
+assertEqual(
+  getVisibleTabRouteNames({
+    routeNames: ["product-query", "store-reorder"],
+    isDeviceMode: false,
+  }).join(","),
+  "workbench,product-query,store-reorder,settings",
+  "账号会话必须保留后端下发的订货推荐入口"
 );
 
 assertEqual(

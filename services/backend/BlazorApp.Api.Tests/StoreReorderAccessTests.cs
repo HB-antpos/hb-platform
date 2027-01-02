@@ -30,7 +30,7 @@ namespace BlazorApp.Api.Tests;
 /// 时钟停在悉尼 2026-12-07 13:00；账号 staff 关联 1002、1003 两家店，1002 启用了库存。
 /// 菜单里的那一项由网页后台、员工 App 各自的改动登记（连同各自的页面），所以是分部类：
 /// 它们各加一个分部文件，测自己菜单里那一项；这里测的是闸门问的那个判断。
-/// 网页后台的那一项已经登记，见 StoreReorderWebMenuTests.cs；员工 App 的还没有。
+/// 网页后台的那一项见 StoreReorderWebMenuTests.cs，员工 App 的那一项见 StoreReorderAppMenuTests.cs。
 /// </summary>
 public sealed partial class StoreReorderAccessTests : IDisposable
 {
@@ -44,6 +44,9 @@ public sealed partial class StoreReorderAccessTests : IDisposable
 
     /// <summary>账号的角色：数据库里（在班判断看它）和登录声明里（菜单看它）是同一个。</summary>
     private string _role = string.Empty;
+
+    /// <summary>另外授给这个账号的「上班期间临时权限」；默认没有。</summary>
+    private readonly List<TemporaryAccessItemDto> _temporaryGrants = [];
 
     public StoreReorderAccessTests()
     {
@@ -214,6 +217,28 @@ public sealed partial class StoreReorderAccessTests : IDisposable
         Assert.True(await EntryVisibleAsync());
     }
 
+    [Fact]
+    public async Task 入口_总部账号_只剩停业的店还开着库存_不出现_和接口给的分店范围一致()
+    {
+        SetRole("WarehouseManager");
+        _permissions.Add(Permissions.Inventory.Manage);
+        Assert.True(await EntryVisibleAsync());
+
+        // 唯一启用了库存的店停业了：接口给的分店里已经没有它，入口出来了点进去也是一家店都没有，所以不出现。
+        _host.Main.Updateable<Store>().SetColumns(store => store.IsActive == false).Where(store => store.StoreCode == "1002").ExecuteCommand();
+        var stores = (await ResolveAsync(claims: AccountClaims())).Data!.Inventory.Stores;
+        Assert.DoesNotContain(stores, store => store.StoreCode == "1002");
+        Assert.False(await EntryVisibleAsync());
+        Assert.DoesNotContain(WebPath, await AllWebPathsAsync());
+        Assert.DoesNotContain(AppRoute, await AllAppRoutesAsync());
+
+        // 另一家营业中的店启用了就有。
+        Enable("1004");
+        Assert.True(await EntryVisibleAsync());
+        Assert.Contains(WebPath, await AllWebPathsAsync());
+        Assert.Contains(AppRoute, await AllAppRoutesAsync());
+    }
+
     [Theory]
     // 一家店都没启用库存时，谁的菜单里都没有订货推荐：管理员、总部、店长、订货账号、在班的店员。
     [InlineData("Admin", null)]
@@ -234,27 +259,6 @@ public sealed partial class StoreReorderAccessTests : IDisposable
         Assert.False(await EntryVisibleAsync());
         Assert.DoesNotContain(WebPath, await AllWebPathsAsync());
         Assert.DoesNotContain(await AllAppRoutesAsync(), route => route.StartsWith(AppRoute, StringComparison.Ordinal));
-    }
-
-    [Theory]
-    // 员工 App 的菜单里还没有这一项（App 的改动连同页面一起登记）。
-    // 在那之前，就算分店启用了库存、店员打了卡，谁的 App 菜单都和闸门不认识这个入口时一字不差——包括给在班店员补临时入口的那一步。
-    [InlineData("Admin", null)]
-    [InlineData("WarehouseManager", Permissions.Inventory.Manage)]
-    [InlineData("StoreManager", Permissions.Inventory.Reorder)]
-    [InlineData("Order", Permissions.Inventory.Reorder)]
-    [InlineData("StoreStaff", null)]
-    public async Task 员工App菜单里还没登记这一项时_启用了库存的店_谁的App菜单都和原来一字不差(string role, string? permission)
-    {
-        SetRole(role == "Admin" ? Permissions.SuperAdminRoleNames[0] : role);
-        if (permission != null)
-        {
-            _permissions.Add(permission);
-        }
-        _host.AddPunch("ClockIn", "09:00");
-
-        Assert.Equal(Json(await AppMenuAsync(temporaryAccess: true, withEntry: false)), Json(await AppMenuAsync(temporaryAccess: true)));
-        Assert.Equal(Json(await AppMenuAsync(temporaryAccess: false, withEntry: false)), Json(await AppMenuAsync(temporaryAccess: false)));
     }
 
     // ---- 接口约束 ----
@@ -451,9 +455,9 @@ public sealed partial class StoreReorderAccessTests : IDisposable
     private NavigationController Controller(Chain chain, bool withEntry = true)
     {
         var navigation = new NavigationService();
-        // 店长没有授过任何临时权限：入口只靠正式权限和打卡。
+        // 默认没有授过任何临时权限：入口只靠正式权限和打卡。
         var grants = new Mock<ITemporaryAccessService>();
-        grants.Setup(service => service.GetItemsAsync("staff")).ReturnsAsync([]);
+        grants.Setup(service => service.GetItemsAsync("staff")).ReturnsAsync(_temporaryGrants);
         IStoreGatedMenuEntry[] entries = withEntry
             ? [new StoreReorderMenuEntry(_host.MainContext, chain.Access, NullLogger<StoreReorderMenuEntry>.Instance)]
             : [];

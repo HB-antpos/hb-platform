@@ -66,6 +66,17 @@ test("全部功能都有正式权限的人不参与自动刷新；缺任意一�
     false,
     "只有「管库存设置」的账号也看得到库存，不用靠打卡",
   );
+  const reorder: readonly string[] = [PERMISSIONS.Inventory.Reorder, PERMISSIONS.Inventory.Manage];
+  assert.equal(
+    mayUseTemporaryAccess({ ...base, hasPermission: (code) => !reorder.includes(code) }),
+    true,
+    "没有订货推荐的正式权限：打卡后会自动出现，同样要核对",
+  );
+  assert.equal(
+    mayUseTemporaryAccess({ ...base, hasPermission: (code) => code !== PERMISSIONS.Inventory.Reorder }),
+    false,
+    "只有「管库存设置」的账号也看得到订货推荐，不用靠打卡",
+  );
   assert.equal(
     mayUseTemporaryAccess({ ...base, hasPermission: () => true, items: [item("packing", "active")] }),
     true,
@@ -161,6 +172,8 @@ test("失效原因按服务端状态说；没有记录就是到期或被收回",
   // 库存管理打卡就能用，账号数据里没有记录，不能说成「到期或被收回」。
   assert.equal(resolveLostReason([], "store-inventory"), "offShift");
   assert.equal(resolveLostReason([item("packing", "clockedOut")], "store-inventory"), "offShift");
+  // 订货推荐同样是打卡就能用。
+  assert.equal(resolveLostReason([], "store-reorder"), "offShift");
 });
 
 test("打卡就能用的页面单独登记：有名字，但不在店长能授予的清单里", () => {
@@ -168,6 +181,9 @@ test("打卡就能用的页面单独登记：有名字，但不在店长能授�
   assert.equal(isOnShiftRoute("packing"), false);
   assert.equal((TEMPORARY_ACCESS_FEATURE_KEYS as readonly string[]).includes("store-inventory"), false);
   assert.equal(temporaryRouteLabelKey("store-inventory"), "workbench:routes.storeInventory");
+  assert.equal(isOnShiftRoute("store-reorder"), true);
+  assert.equal((TEMPORARY_ACCESS_FEATURE_KEYS as readonly string[]).includes("store-reorder"), false);
+  assert.equal(temporaryRouteLabelKey("store-reorder"), "workbench:routes.storeReorder");
   assert.equal(temporaryRouteLabelKey("packing"), "workbench:routes.packing");
   assert.equal(temporaryRouteLabelKey("settings"), null);
 });

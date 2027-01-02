@@ -133,6 +133,7 @@ export const PERMISSIONS = {
     Count: "Inventory.Count",
     Adjust: "Inventory.Adjust",
     Manage: "Inventory.Manage",
+    Reorder: "Inventory.Reorder",
   },
   // 现金管理五个码由管理员显式授予，界面按接口返回的 capabilities 控制按钮。
   Cash: {

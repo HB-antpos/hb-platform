@@ -37,6 +37,8 @@ const WORKBENCH_SECTIONS: WorkbenchNavigationSection[] = [
       { routeName: "local-supplier-invoices", labelKey: "routes.localSupplierInvoices", icon: "receipt-text-outline" },
       // 库存管理：看本店库存、货到了点入库。名下没有店启用库存的账号，菜单里没有这一项。
       { routeName: "store-inventory", labelKey: "routes.storeInventory", icon: "package-variant-closed-check" },
+      // 订货推荐：按供应商看今天该订什么、订多少。跟着库存走，名下没有店启用库存的账号，菜单里没有这一项。
+      { routeName: "store-reorder", labelKey: "routes.storeReorder", icon: "cart-arrow-down" },
     ],
   },
   {
