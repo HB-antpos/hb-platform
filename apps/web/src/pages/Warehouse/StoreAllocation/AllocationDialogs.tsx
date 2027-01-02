@@ -125,7 +125,8 @@ export function ConfirmDialog({ open, lines, stores, submitting, onSubmit, onCan
           onChange={(event) => setRemarks(event.target.value)}
         />
       </label>
-      <p className="store-allocation-dialog-note" style={{ marginTop: 12, marginBottom: 0 }}>
+      {/* 备注框的字数是挂在框下面的（约 22px），上边距要把它让出来，否则压在这句话上。 */}
+      <p className="store-allocation-dialog-note" style={{ marginTop: 30, marginBottom: 0 }}>
         {t('warehouseUi.storeAllocation.confirm.note')}
       </p>
     </Modal>

@@ -588,7 +588,9 @@ export default function StoreAllocationPage() {
                 columns={columns}
                 dataSource={rows}
                 // 分店多，表格在自己的框里横着、竖着滚：表头、商品列、合计列和最下面的合计行都不动。
-                scroll={{ x: tableWidth, y: 'calc(100vh - 430px)' }}
+                // 高度按实测留出表格上面约 408px（外壳、标题、筛选、说明、表头）和下面约 151px（合计行、分页、操作条）：
+                // 常见屏幕上整页刚好一屏，「生成配货单」不用滚页面就看得到；屏幕矮时表格至少留 320px，改由页面滚动。
+                scroll={{ x: tableWidth, y: 'max(320px, calc(100vh - 560px))' }}
                 // 展开套装后行数会超过每页条数，表格自带的分页会把多出来的切掉，所以分页条单独放。
                 pagination={false}
                 rowClassName={(row) => (row.kind === 'item' ? '' : `store-allocation-row-${row.kind}`)}
@@ -596,8 +598,8 @@ export default function StoreAllocationPage() {
                 summary={() => (rows.length === 0 ? null : (
                   <MeasuredTable.Summary fixed="bottom">
                     <MeasuredTable.Summary.Row>
-                      <MeasuredTable.Summary.Cell index={0}>{t('warehouseUi.storeAllocation.summary.row')}</MeasuredTable.Summary.Cell>
-                      <MeasuredTable.Summary.Cell index={1} />
+                      {/* 标签占「商品」「仓库参考」两列：英文标签较长，只占一列会折成两行，把下面的操作条挤出屏幕。 */}
+                      <MeasuredTable.Summary.Cell index={0} colSpan={2}>{t('warehouseUi.storeAllocation.summary.row')}</MeasuredTable.Summary.Cell>
                       {stores.map((store, index) => (
                         <MeasuredTable.Summary.Cell key={store.storeCode} index={index + 2} className="store-allocation-col-store">
                           <StoreTotal draft={draft} storeCode={store.storeCode} />
