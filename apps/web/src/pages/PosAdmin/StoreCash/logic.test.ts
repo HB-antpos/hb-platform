@@ -19,6 +19,7 @@ import {
   classifyVariance,
   isNegativeAmount,
   isReasonValid,
+  isStoreCashPath,
   parseCashSearch,
   rangeDayCount,
   referenceToday,
@@ -276,6 +277,19 @@ assert.equal(isReasonValid('😀'), false, 'emoji 按一个字符计')
 assert.equal(reviewNoteRequired('Flagged'), true, '存疑必须写说明')
 assert.equal(reviewNoteRequired('Reviewed'), false)
 assert.equal(reviewNoteRequired('None'), false)
+
+// ---------------------------------------------------------------------------
+// 本页在不在前台：合并页的几个标签共用一个保活键，要靠地址分辨
+// ---------------------------------------------------------------------------
+
+{
+  assert.equal(isStoreCashPath('/pos-admin/store-cash'), true)
+  assert.equal(isStoreCashPath('/pos-admin/store-cash/'), true, '末尾多一个斜杠也是本页（和合并页外壳匹配标签的口径一致）')
+  assert.equal(isStoreCashPath('/pos-admin/daily-closes'), false, '同一个合并页的别的标签')
+  assert.equal(isStoreCashPath('/pos-admin/settlement-cash'), false, '合并页自己的菜单地址')
+  assert.equal(isStoreCashPath('/pos-admin/store-cash/other'), false)
+  assert.equal(isStoreCashPath('/'), false)
+}
 
 // ---------------------------------------------------------------------------
 // 详情抽屉：只显示这一次打开取到的那一份（键 = 单号 + 第几次打开）

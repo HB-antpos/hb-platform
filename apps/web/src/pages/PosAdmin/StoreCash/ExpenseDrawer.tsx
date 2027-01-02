@@ -149,7 +149,9 @@ export default function ExpenseDrawer({ target, timeZone, active, tr, tf, errorT
       width={isMobile ? '100%' : 560}
       title={detail ? tr('expenses.drawerTitle', { date: detail.expenseDate }) : tr('expenses.drawerTitleLoading')}
       destroyOnHidden
-      onClose={onClose}
+      // 提交还在路上时不能关。这时按 Esc，确认弹窗不接（提交中不让关），会直接关到抽屉；
+      // 关了再打开同一条，晚到的结果对不上那一次打开，抽屉里就一直是操作之前的样子。
+      onClose={() => { if (!submitting) onClose() }}
       extra={(
         <Button
           icon={<ReloadOutlined />}

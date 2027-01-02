@@ -88,6 +88,23 @@ assert(
   '提交结束（成功或失败）都要收回「提交中」',
 )
 assert(reasonModal.includes('const submitting = submittingHere || busy'), '确认弹窗把外面传进来的「提交中」也算上')
+// 提交还在路上时不能关抽屉：这时按 Esc，确认弹窗不接，会直接关到抽屉；关了再开，晚到的结果就对不上那一次打开。
+assert(
+  depositDrawer.includes('if (!voiding) onClose()') && expenseDrawer.includes('if (!submitting) onClose()'),
+  '提交中不能关抽屉',
+)
+// 取回来的详情带的键必须就是传给钩子的那个键，不然永远对不上，一直显示加载中。
+for (const drawer of [depositDrawer, expenseDrawer]) {
+  assert(drawer.includes('key: requestKey as string'), '详情带的键要和查询键是同一个')
+}
+
+// 「结算与现金」合并页的几个标签共用一个保活键：切到同组别的标签时保活层还是激活的，要再看地址是不是本页，
+// 不然别的标签在前台时本页还算激活，详情抽屉会盖在别的标签上。
+assert(
+  page.includes('const { active: groupActive } = useKeepAliveContext()')
+    && page.includes('const active = groupActive && isStoreCashPath(location.pathname)'),
+  '同组别的标签在前台时，本页不算激活',
+)
 
 // 查询键为空（收银系统筛选后没有可看的分店）时不取数：手上留着的上一份数和上一次的错误都不算现在的
 assert(

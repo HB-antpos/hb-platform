@@ -84,7 +84,9 @@ export default function DepositDrawer({ target, timeZone, active, tr, errorText,
       width={isMobile ? '100%' : 600}
       title={detail ? tr('deposits.drawerTitle', { date: detail.depositDate }) : tr('deposits.drawerTitleLoading')}
       destroyOnHidden
-      onClose={onClose}
+      // 提交还在路上时不能关。这时按 Esc，确认弹窗不接（提交中不让关），会直接关到抽屉；
+      // 关了再打开同一条，晚到的结果对不上那一次打开，抽屉里就一直是作废之前的样子。
+      onClose={() => { if (!voiding) onClose() }}
       extra={(
         <Button
           icon={<ReloadOutlined />}

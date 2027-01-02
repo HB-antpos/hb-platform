@@ -30,6 +30,15 @@ export const DEFAULT_T2_VISIBLE_DAYS = 14
 export const CASH_TABS = ['overview', 'daily', 'deposits', 'expenses'] as const
 export type CashTab = (typeof CASH_TABS)[number]
 
+/**
+ * 当前地址是不是本页。「结算与现金」合并页的几个标签共用一个保活键，保活那一层分不出在前台的是哪个标签，要靠地址。
+ * 末尾多余的斜杠不算差别，和合并页外壳匹配标签的口径一致（router/navGroupLogic 的 matchNavGroupTab）。
+ */
+export function isStoreCashPath(pathname: string): boolean {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  return normalized === STORE_CASH_PATH
+}
+
 // ---------------------------------------------------------------------------
 // 日期
 // ---------------------------------------------------------------------------
