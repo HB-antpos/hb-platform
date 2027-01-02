@@ -431,6 +431,19 @@ button.store-inventory-kpi:focus-visible {
   margin-top: 6px;
 }
 
+/* 盘点时的预测和实盘比：一行几个数，放不下就折行 */
+.store-inventory-comparison {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.store-inventory-comparison > b {
+  color: #1f2430;
+  font-weight: 600;
+}
+
 .store-inventory-movements {
   overflow: hidden;
   border: 1px solid #e7eaf0;

@@ -63,8 +63,8 @@ export function safeFileName(name: string): string {
   return name.replace(/[\\/:*?"<>|]+/g, '-').trim()
 }
 
-export function buildXlsxWorkbook<Row>(excel: typeof ExcelJS, table: XlsxTable<Row>): ExcelJS.Workbook {
-  const workbook = new excel.Workbook()
+/** 往文件里加一张表，一张一个工作表。 */
+export function addXlsxSheet<Row>(workbook: ExcelJS.Workbook, table: XlsxTable<Row>): void {
   const sheet = workbook.addWorksheet(table.sheetName, { views: [{ state: 'frozen', ySplit: HEADER_ROW }] })
   const { columns } = table
 
@@ -110,11 +110,22 @@ export function buildXlsxWorkbook<Row>(excel: typeof ExcelJS, table: XlsxTable<R
       if (isSubRow) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.subRowFill } }
     })
   })
-  return workbook
+}
+
+/** 几张表放进一个文件：fill 里用 addXlsxSheet 一张张加。只有一张的用 exportXlsxTable。 */
+export async function exportXlsxWorkbook(
+  fileName: string,
+  fill: (workbook: ExcelJS.Workbook) => void,
+  deps: Partial<XlsxDeps> = {},
+): Promise<void> {
+  const { loadExcel, download } = { ...defaultDeps, ...deps }
+  const excel = await loadExcel()
+  const workbook = new excel.Workbook()
+  fill(workbook)
+  const buffer = await workbook.xlsx.writeBuffer()
+  download(new Blob([buffer], { type: XLSX_MIME }), safeFileName(fileName))
 }
 
 export async function exportXlsxTable<Row>(fileName: string, table: XlsxTable<Row>, deps: Partial<XlsxDeps> = {}): Promise<void> {
-  const { loadExcel, download } = { ...defaultDeps, ...deps }
-  const buffer = await buildXlsxWorkbook(await loadExcel(), table).xlsx.writeBuffer()
-  download(new Blob([buffer], { type: XLSX_MIME }), safeFileName(fileName))
+  await exportXlsxWorkbook(fileName, (workbook) => addXlsxSheet(workbook, table), deps)
 }

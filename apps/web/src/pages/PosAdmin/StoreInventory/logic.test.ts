@@ -11,13 +11,16 @@ import {
   coverOf,
   createReceiveDraft,
   draftOf,
+  forecastGapOf,
   formatAverage,
   formatDay,
   formatMoment,
+  formatMoney,
   formatQuantity,
   formatSigned,
   isChangedElsewhere,
   parseStoreInventorySearch,
+  percentOf,
   receivedSets,
   resolveInventoryError,
   serializeStoreInventoryQuery,
@@ -45,6 +48,25 @@ assert.deepEqual(receiptQuery.receipts, { documentType: 'invoice', status: 'pend
 assert.equal(serializeStoreInventoryQuery(receiptQuery), receiptSearch, '单据页签的筛选原样写回地址栏')
 assert.equal(receiptQuery.stocks.keyword, '', '地址里的搜索词只归当前页签')
 
+for (const search of [
+  'tab=stocktake&store=1013&area=A1&status=submitted&days=30',
+  'tab=adjustments&store=1013&kinds=store-use%2Cwrite-off&reason=damaged&from=2026-11-01&to=2026-11-30&q=KI09&all=1',
+  'tab=forecast&store=1013&days=180&supplier=250',
+]) {
+  assert.equal(serializeStoreInventoryQuery(parseStoreInventorySearch(search)), search, '后三个页签的筛选也原样写回地址栏')
+}
+const forecastQuery = parseStoreInventorySearch('tab=forecast&days=30')
+assert.deepEqual(
+  [forecastQuery.forecast.days, forecastQuery.stocktake.range, forecastQuery.receipts.range],
+  [30, 90, 30],
+  '几个页签都叫 days，各认各的',
+)
+assert.equal(
+  serializeStoreInventoryQuery({ ...forecastQuery, tab: 'stocktake' }),
+  'tab=stocktake',
+  '切到别的页签，上一个页签的筛选不跟过去',
+)
+
 const unknown = parseStoreInventorySearch('tab=counts&source=guess&status=weird&sort=price&type=transfer&days=5')
 assert.equal(unknown.tab, 'stocks', '不认识的页签回到库存')
 assert.deepEqual(unknown.stocks, { supplierCode: undefined, source: undefined, status: undefined, keyword: '', sort: 'cover', descending: false })
@@ -61,6 +83,19 @@ assert.equal(formatQuantity(undefined), '—', '没有库存数据不能显示�
 assert.equal(formatSigned(24), '+24')
 assert.equal(formatSigned(-20), '−20')
 assert.deepEqual([0, 0.04, 1.26, 12].map(formatAverage), ['0', '0.04', '1.3', '12'])
+assert.deepEqual([71.3, -1234.5, 0].map(formatMoney), ['$71.30', '−$1,234.50', '$0.00'])
+
+assert.deepEqual(
+  [[1240, 8856], [0, 12], [1, 300], [1103, 1104], [12, 12]].map(([part, total]) => percentOf(part, total)),
+  ['14%', '0%', '<1%', '99%', '100%'],
+  '有就不写成 0%，没满就不写成 100%',
+)
+assert.equal(percentOf(0, 0), null, '没有分母算不出，不写成 0%')
+
+assert.deepEqual(forecastGapOf(38, 34), { kind: 'over', quantity: 4, percent: 12 }, '差多少以实盘为准')
+assert.deepEqual(forecastGapOf(0, 46), { kind: 'under', quantity: 46, percent: 100 })
+assert.deepEqual(forecastGapOf(11, 0), { kind: 'over', quantity: 11, percent: null }, '实盘是 0，算不出百分比')
+assert.deepEqual(forecastGapOf(0.3, 0.3), { kind: 'same', quantity: 0, percent: 0 })
 
 assert.deepEqual(coverOf({}), { kind: 'unknown' }, '没有库存数据')
 assert.deepEqual(coverOf({ quantity: 0, daysOfCover: 0 }), { kind: 'out' })
@@ -225,10 +260,17 @@ assert.deepEqual(
   '不是库存接口给的说明不直接显示',
 )
 assert.deepEqual(resolveInventoryError(new TypeError('Failed to fetch')), { kind: 'error', key: 'errors.network', message: null })
-for (const errorCode of ['DOCUMENT_CHANGED', 'DOCUMENT_ALREADY_RECEIVED', 'DOCUMENT_NOT_FOUND', 'NOTHING_TO_RECEIVE']) {
+assert.deepEqual(
+  resolveInventoryError(new RequestError('x', 409, { errorCode: 'COUNT_CHANGED', message: '这张盘点单刚刚变过' })),
+  { kind: 'error', key: 'errors.countChanged', message: '这张盘点单刚刚变过' },
+)
+for (const errorCode of [
+  'DOCUMENT_CHANGED', 'DOCUMENT_ALREADY_RECEIVED', 'DOCUMENT_NOT_FOUND', 'NOTHING_TO_RECEIVE',
+  'COUNT_CHANGED', 'COUNT_NOT_OPEN', 'COUNT_AREA_IN_USE', 'COUNT_AREA_NOT_FOUND', 'COUNT_UNCLAIMED_NOT_FOUND', 'ADJUSTMENT_NOT_FOUND',
+]) {
   assert.equal(isChangedElsewhere(new RequestError('x', 409, { errorCode })), true, `${errorCode}：页面上的已经不对，要重新取`)
 }
-for (const errorCode of ['INVENTORY_BUSY', 'INVALID_REQUEST']) {
+for (const errorCode of ['INVENTORY_BUSY', 'INVENTORY_NOT_READY', 'INVALID_REQUEST', 'ADJUSTMENT_CONFLICT', 'PHOTO_INVALID']) {
   assert.equal(isChangedElsewhere(new RequestError('x', 409, { errorCode })), false, `${errorCode}：单据没变，填好的留着再点一次`)
 }
 assert.equal(isChangedElsewhere(new TypeError('Failed to fetch')), false)

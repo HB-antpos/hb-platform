@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 import ExcelJS from 'exceljs'
 
-import { buildXlsxWorkbook, exportXlsxTable, safeFileName } from './xlsxTable'
+import { addXlsxSheet, exportXlsxTable, exportXlsxWorkbook, safeFileName } from './xlsxTable'
 
 interface Row { name: string; quantity?: number; estimated?: boolean; isPart?: boolean }
 
@@ -20,7 +20,9 @@ const table = {
   isSubRow: (row: Row) => row.isPart === true,
 }
 
-const sheet = buildXlsxWorkbook(ExcelJS, table).getWorksheet('库存')!
+const workbook = new ExcelJS.Workbook()
+addXlsxSheet(workbook, table)
+const sheet = workbook.getWorksheet('库存')!
 assert.equal(sheet.getCell('A1').value, '分店库存 · Orion')
 assert.equal(sheet.getCell('A2').value, '截至 14:30')
 assert.ok(sheet.getCell('D1').isMerged && sheet.getCell('D2').isMerged, '标题和说明横跨所有列')
@@ -47,5 +49,19 @@ assert.equal(files.length, 1)
 assert.equal(files[0].name, '库存-Orion.xlsx')
 assert.equal(files[0].type, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 assert.ok(files[0].size > 0)
+
+// 一个文件放两张不一样的表，一张一个工作表。
+const books: ExcelJS.Workbook[] = []
+await exportXlsxWorkbook(
+  '两张表.xlsx',
+  (book) => {
+    addXlsxSheet(book, table)
+    addXlsxSheet(book, { sheetName: '供应商', title: '按供应商', note: '', columns: [{ title: '供应商', width: 20, value: (name: string) => name }], rows: ['仓库'] })
+    books.push(book)
+  },
+  { loadExcel: async () => ExcelJS, download: (blob, name) => files.push({ name, type: blob.type, size: blob.size }) },
+)
+assert.equal(files[1].name, '两张表.xlsx')
+assert.deepEqual(books[0].worksheets.map((item) => [item.name, item.getCell('A4').value]), [['库存', '风铃'], ['供应商', '仓库']])
 
 console.log('xlsxTable.test: ok')

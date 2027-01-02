@@ -8,7 +8,7 @@ import { useKeyedRequest } from '../../../hooks/useKeyedRequest'
 import { getStockDetail, getStockMovements } from '../../../services/storeInventoryService'
 import { useAuthStore } from '../../../store/auth'
 import type { ReceiptDocumentType, StockFigures, StockMovement, StockSource, StockStep } from '../../../types/storeInventory'
-import { documentTypeLabel, methodLabel, supplierLabel, undoReasonLabel } from './labels'
+import { countStepLabel, forecastGapLabel, methodLabel, movementKindLabel, movementReason, supplierLabel } from './labels'
 import { APPROX, formatDay, formatQuantity, formatSigned, isSameDay, timeOf } from './logic'
 import { LinkButton, LoadErrorAlert } from './parts'
 import { EmptyCell, Mark, StockQuantity } from './StockMarks'
@@ -20,7 +20,7 @@ const MOVEMENT_PAGE_SIZE = 10
 type OpenReceipt = (documentType: ReceiptDocumentType, documentGuid: string) => void
 
 /** 展开的一行：左边这个数怎么算出来的，右边每一笔进出。套装传子项编号，只看这个子项的。 */
-export default function StockDetailPanel({ storeCode, productCode, setCodeId, today, version, tr, errorText, onOpenReceipt }: {
+export default function StockDetailPanel({ storeCode, productCode, setCodeId, today, version, tr, errorText, onOpenReceipt, onOpenCount }: {
   storeCode: string
   productCode: string
   setCodeId?: string
@@ -29,6 +29,7 @@ export default function StockDetailPanel({ storeCode, productCode, setCodeId, to
   tr: Tr
   errorText: (error: unknown) => string | null
   onOpenReceipt: OpenReceipt
+  onOpenCount: (countGuid: string) => void
 }) {
   return (
     <div className="store-inventory-detail">
@@ -38,7 +39,7 @@ export default function StockDetailPanel({ storeCode, productCode, setCodeId, to
       </section>
       <section>
         <h3>{tr('movements.title')}</h3>
-        <Movements {...{ storeCode, productCode, setCodeId, today, version, tr, errorText, onOpenReceipt }} />
+        <Movements {...{ storeCode, productCode, setCodeId, today, version, tr, errorText, onOpenReceipt, onOpenCount }} />
       </section>
     </div>
   )
@@ -61,6 +62,8 @@ function stepLabel(step: StockStep, today: string, tr: Tr): string {
   switch (step.kind) {
     case 'start':
       return tr('calc.start', { date })
+    case 'count':
+      return countStepLabel(step.count!, today, tr)
     case 'receipt':
       return tr('calc.receipt', { date })
     case 'out':
@@ -75,8 +78,14 @@ function stepLabel(step: StockStep, today: string, tr: Tr): string {
   }
 }
 
-/** 结余写在卖出、减少的后面，方便接着往下看；卖超的那一段写明从 0 接着算。预测的结余也是估的，带「≈」。 */
+/**
+ * 结余写在卖出、减少的后面，方便接着往下看；卖超的那一段写明从 0 接着算。预测的结余也是估的，带「≈」。
+ * 盘点那一步写的是当天盘之前卖掉的：不说清楚，会以为漏扣了。
+ */
 function stepNote(step: StockStep, isLast: boolean, source: StockSource, tr: Tr): string | null {
+  if (step.count) {
+    return step.count.soldBefore === 0 ? null : tr('calc.soldBefore', { quantity: formatQuantity(step.count.soldBefore) })
+  }
   const balance = `${source === 'predicted' ? APPROX : ''}${formatQuantity(step.balance)}`
   if (step.resetToZero) return tr('calc.reset', { balance })
   return isLast || step.kind === 'start' || step.kind === 'receipt' ? null : tr('calc.balance', { balance })
@@ -105,7 +114,12 @@ function Calculation({ storeCode, productCode, setCodeId, today, version, tr, er
   return (
     <>
       {figures && figures.source !== 'none' && steps.length > 0
-        ? <CalculationSteps figures={figures} steps={steps} today={today} tr={tr} />
+        ? (
+          <>
+            <CalculationSteps figures={figures} steps={steps} today={today} tr={tr} />
+            <ForecastComparison steps={steps} tr={tr} />
+          </>
+        )
         : <p className="store-inventory-hint">{tr('calc.none')}</p>}
       {retired.length > 0 ? (
         <p className="store-inventory-hint">
@@ -132,8 +146,9 @@ function CalculationSteps({ figures, steps, today, tr }: { figures: StockFigures
               {stepLabel(step, today, tr)}
               {stepText ? <small>{stepText}</small> : null}
             </dt>
-            <dd className={step.quantity > 0 ? 'is-positive' : undefined}>
-              {step.kind === 'start' ? formatQuantity(0) : formatSigned(step.quantity)}
+            <dd className={step.quantity > 0 && !step.count ? 'is-positive' : undefined}>
+              {/* 开头那一步（新店从 0、盘点的实盘数）是起点，不是加减，不带符号 */}
+              {step.kind === 'start' || step.count ? formatQuantity(step.balance) : formatSigned(step.quantity)}
             </dd>
           </div>
         )
@@ -150,29 +165,30 @@ function CalculationSteps({ figures, steps, today, tr }: { figures: StockFigures
   )
 }
 
-// ---- 流水 ----
-
-function kindLabel(movement: StockMovement, tr: Tr): string {
-  if (movement.isReversal) return tr('movements.kind.undo')
-  switch (movement.kind) {
-    case 'invoice':
-    case 'order':
-      if (movement.isBeforeEnabled) return documentTypeLabel(movement.kind, tr)
-      return movement.kind === 'invoice' ? tr('movements.kind.invoice') : tr('movements.kind.order')
-    case 'sale':
-      return tr('movements.kind.sale')
-    case 'unresolved-sale':
-      return tr('movements.kind.unresolvedSale')
-    default:
-      return tr('movements.kind.other')
-  }
+/** 盘点那一刻的预测和实盘比一下：同一家供应商没盘过的商品，预测能信几分，心里有个数。 */
+function ForecastComparison({ steps, tr }: { steps: StockStep[]; tr: Tr }) {
+  const { predictedQuantity, countedQuantity } = steps.find((step) => step.count)?.count ?? {}
+  if (predictedQuantity === undefined || countedQuantity === undefined) return null
+  return (
+    <p className="store-inventory-hint store-inventory-comparison">
+      <b>{tr('calc.comparison')}</b>
+      <span>{tr('calc.predictedThen', { quantity: `${APPROX}${formatQuantity(predictedQuantity)}` })}</span>
+      <span>{tr('calc.countedQuantity', { quantity: formatQuantity(countedQuantity) })}</span>
+      <span>{forecastGapLabel(predictedQuantity, countedQuantity, tr)}</span>
+    </p>
+  )
 }
+
+// ---- 流水 ----
 
 function isSale(movement: StockMovement) {
   return movement.kind === 'sale' || movement.kind === 'unresolved-sale'
 }
 
-function Movements({ storeCode, productCode, setCodeId, today, version, tr, errorText, onOpenReceipt }: SlotProps & { onOpenReceipt: OpenReceipt }) {
+function Movements({ storeCode, productCode, setCodeId, today, version, tr, errorText, onOpenReceipt, onOpenCount }: SlotProps & {
+  onOpenReceipt: OpenReceipt
+  onOpenCount: (countGuid: string) => void
+}) {
   const [page, setPage] = useState(1)
   const [openDays, setOpenDays] = useState<readonly string[]>([])
   const canOpenInvoice = useAuthStore((state) => state.access.canManageLocalPurchase)
@@ -187,6 +203,10 @@ function Movements({ storeCode, productCode, setCodeId, today, version, tr, erro
 
   const documentCell = (movement: StockMovement): ReactNode => {
     const { documentType, documentGuid, documentNo, supplierName } = movement
+    if (movement.kind === 'count') {
+      const area = documentNo || tr('movements.singleCount')
+      return documentGuid ? <LinkButton onClick={() => onOpenCount(documentGuid)}>{area}</LinkButton> : area
+    }
     if (!documentType) return <EmptyCell />
     const text = documentType === 'invoice'
       ? tr('movements.invoiceNo', { supplier: supplierLabel(undefined, supplierName, tr), no: documentNo ?? '' })
@@ -224,10 +244,10 @@ function Movements({ storeCode, productCode, setCodeId, today, version, tr, erro
       width: 150,
       render: (_, movement) => (
         <>
-          {kindLabel(movement, tr)}{' '}
+          {movementKindLabel(movement, tr)}{' '}
           {movement.isBeforeEnabled ? <Mark tone="none">{tr('movements.beforeEnabled')}</Mark> : null}
           {movement.isReversed ? <small>{tr('movements.reversed')}</small> : null}
-          {movement.reason ? <small>{[undoReasonLabel(movement.reason, tr), movement.note].filter(Boolean).join(' · ')}</small> : null}
+          {movementReason(movement, tr) ? <small>{movementReason(movement, tr)}</small> : null}
         </>
       ),
     },

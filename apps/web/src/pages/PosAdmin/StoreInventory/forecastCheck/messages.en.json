@@ -1,0 +1,78 @@
+{
+  "storeForecastCheck": {
+    "filters": {
+      "range": "Counts from",
+      "rangeDays": "Counts in the last {{days}} days"
+    },
+    "kpi": {
+      "compared": "Products compared",
+      "comparedNote": "Had an estimate when they were counted",
+      "within": "Estimate within ±10% of the count",
+      "withinNote": "Close enough to rely on",
+      "over": "Estimate too high",
+      "overNote": "Less on hand than estimated: possible losses or store use not recorded",
+      "under": "Estimate too low",
+      "underNote": "More on hand than estimated: deliveries may be missing from the system"
+    },
+    "bands": {
+      "title": "How far off the estimates were",
+      "under30": "Over 30% too low",
+      "under10": "10–30% too low",
+      "within": "Within ±10%",
+      "over10": "10–30% too high",
+      "over30": "Over 30% too high",
+      "value": "{{percent}} · {{total}}",
+      "note": "Gap = (estimate − count) ÷ count, by number of products."
+    },
+    "suppliers": {
+      "title": "By supplier",
+      "note": "Whose estimates you can rely on, and who to count first. Click a row to see only that supplier",
+      "only": "Only \"{{supplier}}\"",
+      "all": "Show all suppliers",
+      "unknown": "No supplier",
+      "columns": {
+        "counted": "Products counted",
+        "within": "Within ±10%",
+        "over": "Too high",
+        "under": "Too low",
+        "average": "Average gap",
+        "verdict": "Verdict"
+      },
+      "verdict": {
+        "trusted": "Reliable",
+        "high": "Runs high, take care when ordering",
+        "low": "Runs low: deliveries may be missing, count before ordering",
+        "few": "Too few counted to tell"
+      }
+    },
+    "items": {
+      "title": "Products furthest off",
+      "note": "Up to 50. Products within ±10% are left out",
+      "columns": {
+        "counted": "Counted",
+        "predicted": "Estimate then",
+        "actual": "Count",
+        "gap": "Gap",
+        "reason": "Likely reason"
+      },
+      "reason": {
+        "unrecordedReceipt": "A delivery is missing from the system",
+        "olderStock": "Older stock still on hand (estimates only use the last 6 months)",
+        "lossOrUse": "Possible losses or store use not recorded"
+      },
+      "empty": "Everything is within ±10%"
+    },
+    "empty": {
+      "title": "No counts to compare in the last {{days}} days",
+      "hint": "When a count is submitted, products that had an estimate at the time are compared with it automatically. Count a few areas and the results will show here.",
+      "ofSupplier": "Nothing from this supplier has a count to compare in the last {{days}} days."
+    },
+    "export": {
+      "countedAt": "Counted at",
+      "area": "Area",
+      "difference": "Gap (estimate − count)",
+      "deviation": "Gap, % of count",
+      "averageDeviation": "Average gap (%)"
+    }
+  }
+}

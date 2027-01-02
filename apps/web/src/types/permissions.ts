@@ -57,11 +57,13 @@ export const P = {
     // 重新开箱 / 开托：按钮显不显示看 /packing/scope 返回的 canReopen（店长、管理员自动有），这里登记给权限管理用。
     Reopen: 'StorePacking.Reopen',
   },
-  // 分店库存：View / Receive 默认给店长和订货账号，只对所属分店有效；Manage 看全部分店、改设置（后端按别名自动有 View，没有入库）。
+  // 分店库存：View / Receive / Count / Adjust 默认给店长和订货账号，只对所属分店有效；Manage 看全部分店、改设置（后端按别名自动有 View，没有入库、盘点和登记）。
   Inventory: {
     View: 'Inventory.View',
     Receive: 'Inventory.Receive',
     Manage: 'Inventory.Manage',
+    Count: 'Inventory.Count',
+    Adjust: 'Inventory.Adjust',
   },
   Warehouse: {
     Manage: 'Warehouse.Manage',

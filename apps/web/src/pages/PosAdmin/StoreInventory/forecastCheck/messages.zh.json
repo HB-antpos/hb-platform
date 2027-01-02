@@ -1,0 +1,78 @@
+{
+  "storeForecastCheck": {
+    "filters": {
+      "range": "看最近多久的盘点",
+      "rangeDays": "近 {{days}} 天的盘点"
+    },
+    "kpi": {
+      "compared": "参与对比的商品",
+      "comparedNote": "盘点那一刻有预测值的",
+      "within": "预测和实盘差在 ±10% 以内",
+      "withinNote": "预测基本准",
+      "over": "预测多估",
+      "overNote": "实际比预测少：可能有损耗、自用没登记",
+      "under": "预测少估",
+      "underNote": "实际比预测多：可能有进货没录进系统"
+    },
+    "bands": {
+      "title": "预测和实盘差多少",
+      "under30": "少估 30% 以上",
+      "under10": "少估 10–30%",
+      "within": "±10% 以内",
+      "over10": "多估 10–30%",
+      "over30": "多估 30% 以上",
+      "value": "{{percent}} · {{total}} 个",
+      "note": "差 =（预测 − 实盘）÷ 实盘，按商品个数算。"
+    },
+    "suppliers": {
+      "title": "按供应商",
+      "note": "哪家的预测能信，哪家要先盘。点一行只看它家",
+      "only": "只看「{{supplier}}」",
+      "all": "看全部供应商",
+      "unknown": "没有供应商",
+      "columns": {
+        "counted": "盘过的商品",
+        "within": "±10% 以内",
+        "over": "多估",
+        "under": "少估",
+        "average": "平均偏差",
+        "verdict": "结论"
+      },
+      "verdict": {
+        "trusted": "可以信",
+        "high": "偏高，订货时留意",
+        "low": "偏低：进货可能没录全，先盘再订",
+        "few": "盘过的太少，还看不出来"
+      }
+    },
+    "items": {
+      "title": "差得最多的商品",
+      "note": "最多列 50 个，差在 ±10% 以内的不列",
+      "columns": {
+        "counted": "盘点",
+        "predicted": "盘点时预测",
+        "actual": "实盘",
+        "gap": "差",
+        "reason": "可能的原因"
+      },
+      "reason": {
+        "unrecordedReceipt": "有进货没录进系统",
+        "olderStock": "半年前的进货还没卖完（预测只看半年内的进货）",
+        "lossOrUse": "可能有损耗、自用没登记"
+      },
+      "empty": "都差在 ±10% 以内"
+    },
+    "empty": {
+      "title": "近 {{days}} 天还没有能拿来比的盘点",
+      "hint": "盘点提交之后，当时有预测值的商品会自动拿来和实盘比。先去盘几个区域，这里就有数了。",
+      "ofSupplier": "这家供应商的商品，近 {{days}} 天还没有能拿来比的盘点。"
+    },
+    "export": {
+      "countedAt": "盘点时间",
+      "area": "区域",
+      "difference": "差（预测 − 实盘）",
+      "deviation": "差占实盘（%）",
+      "averageDeviation": "平均偏差（%）"
+    }
+  }
+}
