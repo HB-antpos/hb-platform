@@ -216,7 +216,12 @@ export function stockAfter(now: StockNow, kind: StockAdjustmentKind, change: num
   return stockText(now) === null ? null : stockText({ source: now.source, quantity: quantityAfter(now, kind, change) })
 }
 
-/** 整个商品登记之后还有几件。套装的子项各算各的再加起来：没有库存数据的子项只记进统计，不改库存。 */
+/** 没有库存数据的商品，登记这一类之后有没有数：入库的从这批货开始就有了，其余的只记进统计，不改库存。 */
+export function startsStock(kind: StockAdjustmentKind): boolean {
+  return kind === 'other-in'
+}
+
+/** 整个商品登记之后还有几件。套装的子项各算各的再加起来。 */
 export function productStockAfter(
   product: StockItem,
   kind: StockAdjustmentKind,
@@ -224,7 +229,7 @@ export function productStockAfter(
 ): string | null {
   const change = quantitySlotsOf(product).reduce((sum, slot) => {
     const filled = items.find((item) => item.setCodeId === slot.setCodeId)
-    return filled && stockText(slot) !== null ? sum + quantityAfter(slot, kind, filled.quantity) - (slot.quantity ?? 0) : sum
+    return filled && (stockText(slot) !== null || startsStock(kind)) ? sum + quantityAfter(slot, kind, filled.quantity) - (slot.quantity ?? 0) : sum
   }, 0)
   return stockText({ source: product.source, quantity: product.quantity === undefined ? undefined : round2(product.quantity + change) })
 }

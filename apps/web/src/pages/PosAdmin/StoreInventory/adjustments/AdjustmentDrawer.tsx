@@ -20,6 +20,7 @@ import {
   missingOf,
   productStockAfter,
   quantitySlotsOf,
+  startsStock,
   stockAfter,
   stockText,
   type DraftPhoto,
@@ -121,7 +122,7 @@ export default function AdjustmentDrawer({ open, storeCode, today, tr, errorText
           <div className="store-inventory-drawer-footer">
             <span>
               {changeText ? <b>{changeText}</b> : null}
-              {product && before === null ? <b>{t('form.statsOnly')}</b> : null}
+              {product && before === null ? <b>{startsStock(draft.kind) ? t('form.startsStock') : t('form.statsOnly')}</b> : null}
               {missing && !(notice && missing === 'product') ? <small>{missingText(missing, t)}</small> : null}
             </span>
             <Button disabled={saving} onClick={onClose}>{t('form.close')}</Button>

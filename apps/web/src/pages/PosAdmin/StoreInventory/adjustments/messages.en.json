@@ -78,6 +78,7 @@
       "photoFailed": "Not saved",
       "after": "Stock after this: {{before}} → {{after}}",
       "statsOnly": "No stock figure for this product: recorded in the totals only, stock does not change",
+      "startsStock": "No stock figure for this product yet: it will have one after this",
       "missing": {
         "product": "Find the product first",
         "quantity": "Enter a quantity",

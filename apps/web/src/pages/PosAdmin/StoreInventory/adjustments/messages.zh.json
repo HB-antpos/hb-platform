@@ -75,6 +75,7 @@
       "photoFailed": "没传上",
       "after": "提交后库存 {{before}} → {{after}}",
       "statsOnly": "没有库存数据：只记进统计，不改库存",
+      "startsStock": "现在没有库存数据，登记之后就有了",
       "missing": {
         "product": "先找到商品",
         "quantity": "还没填数量",

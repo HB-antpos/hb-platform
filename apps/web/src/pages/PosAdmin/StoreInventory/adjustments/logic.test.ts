@@ -14,6 +14,7 @@ import {
   quantitySlotsOf,
   signedQuantity,
   startQuantities,
+  startsStock,
   statsByKind,
   statsByStore,
   stockAfter,
@@ -178,6 +179,8 @@ const mixed: StockItem = { ...set, quantity: 13, children: [child('red', 9), { .
 assert.equal(productStockAfter(mixed, 'write-off', [one('red', 2), one('blue', 1)]), '10')
 assert.equal(productStockAfter(mixed, 'write-off', [one('red', 2), one('green', 5)]), '11', '绿色没有库存数据，只记进统计，合计里不能减')
 assert.equal(productStockAfter(mixed, 'write-off', [one('blue', 9)]), '9', '蓝色的预测减到 0 为止')
+assert.equal(productStockAfter(mixed, 'other-in', [one('red', 2), one('green', 5)]), '20', '绿色入库之后就有数了，合计里要加上')
+assert.deepEqual((['store-use', 'write-off', 'other-in', 'other-out'] as const).map(startsStock), [false, false, true, false])
 
 const photo = (type: string, size: number) => ({ type, size }) as Blob
 assert.equal(isPhotoAllowed(photo('image/jpeg', 2_000_000)), true)
