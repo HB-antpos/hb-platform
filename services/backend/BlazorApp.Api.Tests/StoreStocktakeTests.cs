@@ -429,10 +429,11 @@ public sealed class StoreStocktakeTests : IDisposable
             ["not-found", "not-tracked", "choose-product", "invalid", "invalid", "invalid", "saved"], results.Select(result => result.Status));
         Assert.Equal(["A1", "A2"], results[2].Candidates.Select(product => product.ProductCode).Order());
         Assert.Equal(3m, _shop.Line(count, "P1").ShelfQuantity);
-        // 整批不收的：空的、没编号的、编号太长的、超过 100 条的。
+        // 整批不收的：空的、没编号的、编号太长的、草稿编号空着的、超过 100 条的。
         foreach (var entries in new List<StocktakeEntryRequest>[]
         {
-            [], [Add("9P1", 1, entryId: " ")], [From(new string('d', 51), 1, Add("9P1", 1))], [.. Enumerable.Range(0, 101).Select(_ => Add("9P1", 1))],
+            [], [Add("9P1", 1, entryId: " ")], [From(new string('d', 51), 1, Add("9P1", 1))], [From("", 1, Add("9P1", 1))],
+            [.. Enumerable.Range(0, 101).Select(_ => Add("9P1", 1))],
         })
         {
             Assert.Equal(400, (await _shop.Counts.SaveEntriesAsync(Manager, count, new SaveStocktakeEntriesRequest { Entries = entries })).StatusCode);

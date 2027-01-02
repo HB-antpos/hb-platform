@@ -509,6 +509,20 @@ public sealed class StoreStocktakeCalculatorTests
         }
     }
 
+    [Fact]
+    public void 序号重了的按先到先排_后录的重数照样排在它们后面()
+    {
+        var history = new List<StoreStockCountEntry>();
+        foreach (var (mode, quantity, second, sequence) in new[]
+        {
+            (StoreStockCountEntryModes.Add, 10m, 5, 1), (StoreStockCountEntryModes.Add, 3m, 0, 1), (StoreStockCountEntryModes.Set, 8m, 4, 2),
+        })
+        {
+            StocktakeEntryLog.Add(history, new($"e{second}", mode, quantity, null, Today.AddSeconds(second), null, "emma", sequence));
+        }
+        Assert.Equal(8m, StocktakeEntryLog.Replay(history).ShelfQuantity);
+    }
+
     private static string Describe(StockCountSnapshot snapshot) =>
         $"{snapshot.Count.LineGuid}: 实盘 {snapshot.CountedQuantity}，系统 {snapshot.SystemQuantity}（{snapshot.SystemSource}，{snapshot.SystemCountedAt:MM-dd HH:mm}），"
         + $"预测 {snapshot.PredictedQuantity}，其它区域 {string.Join("；", snapshot.OtherAreas)}";

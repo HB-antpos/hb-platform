@@ -6,7 +6,7 @@ namespace BlazorApp.Api.Features.StoreInventory.Stocktake;
 
 /// <summary>
 /// 一行盘点的录入记录（方案 3.5「断网先存手机、联网补传、重复提交不重复计数」）。
-/// 每次录入是一条事件，数量由它们按先后重放得出：补传晚到、几台手机的先后乱了、同一条到了两遍，结果都一样。
+/// 每次录入是一条事件，数量由它们按先后重放得出：补传晚到、几台手机的先后乱了、同一条到了两遍，数量都一样。
 /// 同一台手机录的，先后看它报的序号；不同手机之间看录入时刻。
 /// </summary>
 internal static class StocktakeEntryLog
@@ -30,12 +30,13 @@ internal static class StocktakeEntryLog
 
     /// <summary>
     /// 记进一条。倒推出来的时刻和同一份草稿里的序号对不上时，以序号为准：时刻挪到前后两条之间，位置排在后录的前面。
-    /// 这样同一份草稿的在记录里始终越录越晚，重放时只按时刻排就行。
+    /// 这样同一份草稿的在记录里始终越录越晚，重放时只按时刻排就行。已经记下的不再动，所以挪到几点要看谁先到，数量不受影响。
     /// </summary>
     public static void Add(List<StoreStockCountEntry> history, StoreStockCountEntry entry)
     {
         bool IsSameDraft(StoreStockCountEntry other) => entry.DraftId != null && other.DraftId == entry.DraftId;
-        var earlier = history.FindLast(other => IsSameDraft(other) && other.Sequence < entry.Sequence);
+        // 序号不该重；万一重了，按先到先排。
+        var earlier = history.FindLast(other => IsSameDraft(other) && other.Sequence <= entry.Sequence);
         var laterIndex = history.FindIndex(other => IsSameDraft(other) && other.Sequence > entry.Sequence);
         var at = entry.AtUtc;
         if (earlier != null && at < earlier.AtUtc)

@@ -166,7 +166,7 @@ internal sealed class StocktakeCountService(
         var entries = request.Entries ?? [];
         if (entries.Count is 0 or > MaxEntriesPerRequest
             || entries.Any(entry => string.IsNullOrWhiteSpace(entry.EntryId) || entry.EntryId.Trim().Length > MaxIdLength
-                || entry.DraftId?.Length > MaxIdLength))
+                || entry.DraftId is { Length: 0 or > MaxIdLength }))
         {
             return StoreInventoryResult<StocktakeEntriesResultDto>.Fail(
                 400, StoreInventoryErrorCodes.InvalidRequest,
