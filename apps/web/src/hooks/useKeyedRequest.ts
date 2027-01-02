@@ -63,7 +63,8 @@ export function useKeyedRequest<T>(
   // （在 effect 里收的话，收和重新置上各晚一帧）。
   // 被停用（enabled 为 false）不在这里收：那是暂停，这个键的数还欠着，重新启用就接着取。
   // loading 一直是 true，表格的转圈就一直挂着，才做得到上面说的「切回来不闪烁」
-  // （loading 从 false 变回 true 时，antd 的转圈自己还要晚一两帧才画出来）；
-  // 调用方被停用时页面或抽屉都是藏着的，看不到它。
+  // （loading 从 false 变回 true 时，antd 的转圈自己还要晚一两帧才画出来）。
+  // 被停用时界面一般是藏着的（页面被保活隐藏、抽屉关着），看不到它；
+  // 要是被停用时界面还看得见，调用方自己用 loading && enabled。
   return { ...state, loading: state.loading && key !== null, reload }
 }
