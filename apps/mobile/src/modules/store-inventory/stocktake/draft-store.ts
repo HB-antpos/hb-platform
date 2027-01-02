@@ -1,6 +1,7 @@
 // 没盘完的单怎么存在手机上：按「登录用户 + 盘点单」各存两份（底稿、草稿），另有一个索引列出这个用户有哪几张。
 // 键里带着用户，换账号登录看不到、也传不了别人的。坏掉的内容当没有，不能让页面打不开。
 import { EMPTY_DRAFT, type CountDraft, type CountSheet, type PendingEntry, type PendingUnclaimed } from "./draft";
+import type { EntryOrder } from "./types";
 
 /** 索引里的一张单：底稿读不出来时，靠这几项也能认得出是哪家店、哪个区域的。 */
 export interface LocalCount {
@@ -81,6 +82,10 @@ function isChoice(value: unknown): value is CountDraft["choices"][number] {
     && (value.action === "zero" || value.action === "keep");
 }
 
+function isOrder(value: unknown): value is EntryOrder {
+  return isRecord(value) && isText(value.draftId) && isNumber(value.sequence);
+}
+
 function parseIndex(value: unknown): LocalCount[] {
   return listOf(value, isLocalCount);
 }
@@ -89,6 +94,7 @@ function parseDraft(value: unknown): CountDraft {
   if (!isRecord(value)) return EMPTY_DRAFT;
   return {
     entries: listOf(value.entries, isPendingEntry),
+    lastOrder: isOrder(value.lastOrder) ? value.lastOrder : undefined,
     unclaimed: listOf(value.unclaimed, isPendingUnclaimed),
     choices: listOf(value.choices, isChoice),
   };

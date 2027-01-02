@@ -1,7 +1,7 @@
 // 断网暂存和补传：录了就不能丢，也不能多算；什么时候传、传不上怎么办、换了人怎么办。
 import assert from "node:assert/strict";
 import test from "node:test";
-import { problemEntries, refusedUnclaimed, replay, slotOf, waitingCount } from "./draft";
+import { problemEntries, refusedUnclaimed, replay, rowKeyOf, slotOf, waitingCount } from "./draft";
 import { createStocktakeSession, type NewEntry, type SessionDeps } from "./session";
 import { childOf, countDetailOf, countOf, productOf } from "./test-data";
 import { createClock, createTestServer, networkError, rejection } from "./test-server";
@@ -35,6 +35,8 @@ function createPhone(products = PRODUCTS, expected = [{ product: MUG, setCodeIds
   const { server, api } = createTestServer(clock, products, expected);
   const disk = new Map<string, string>();
   const login = { owner: "emma" };
+  /** 手机的钟比服务器的快多少毫秒；中途改它，就是手机的钟被对准、被拨了 */
+  const watch = { fast: 0 };
   const removedPhotos: string[] = [];
   let id = 0;
   let app = { isKilled: false };
@@ -51,7 +53,7 @@ function createPhone(products = PRODUCTS, expected = [{ product: MUG, setCodeIds
       },
       api,
       photos: { read: async (file) => new TextEncoder().encode(file).buffer as ArrayBuffer, remove: (file) => void removedPhotos.push(file) },
-      now: () => clock.now,
+      now: () => clock.now + watch.fast,
       newId: () => `id-${++id}`,
       later: () => undefined,
       isCurrent: () => login.owner === owner && !mine.isKilled,
@@ -63,7 +65,7 @@ function createPhone(products = PRODUCTS, expected = [{ product: MUG, setCodeIds
     app.isKilled = true;
     app = { isKilled: false };
   };
-  return { clock, server, api, disk, login, removedPhotos, open, kill };
+  return { clock, server, api, disk, login, watch, removedPhotos, open, kill };
 }
 
 const add = (quantity: number, product = MUG, setCodeId = ""): NewEntry => ({ mode: "add", quantity, slot: slotOf(product, setCodeId) });
@@ -237,6 +239,25 @@ test("网络慢，同一格连录三次，每次都在前一条还没得到答�
   assert.deepEqual([rowsOf(session), serverRows(phone), waitingOf(session)], [{ "P1/": 11 }, { "P1/": 11 }, 0]);
 });
 
+test("手机上存的草稿退回去过（突然没电、重装后从备份恢复）：再录的照样排在已经传上去的后面", async () => {
+  const phone = createPhone();
+  const first = await startCounting(phone);
+  await first.record("c1", add(1));
+  await first.retry();
+  const backup = [...phone.disk];
+  for (const quantity of [10, 5]) await first.record("c1", add(quantity));
+  await first.retry();
+  phone.kill();
+  phone.disk.clear();
+  for (const [key, value] of backup) phone.disk.set(key, value);
+
+  phone.clock.advance(60_000);
+  const second = phone.open();
+  await second.record("c1", recount(8));
+  await second.retry();
+  assert.deepEqual([rowsOf(second), serverRows(phone), waitingOf(second)], [{ "P1/": 8 }, { "P1/": 8 }, 0]);
+});
+
 test("没信号时录 10、马上重数成 8：手机早就放弃的那一次，信号回来才迟到，服务器上还是 8", async () => {
   const phone = createPhone();
   const session = await startCounting(phone);
@@ -274,6 +295,30 @@ test("头一条还在路上 App 就被强行关掉，重开之后它才到：后
   assert.deepEqual([rowsOf(after), serverRows(phone), waitingOf(after)], [{ "P1/": 8 }, { "P1/": 8 }, 0]);
 });
 
+test("录 10 已经存上，断网重数成 8；补传之前手机慢了的钟往前对准，服务器上也还是 8，App 重开过也一样", async () => {
+  for (const isReopened of [false, true]) {
+    const phone = createPhone();
+    phone.watch.fast = -60_000;
+    let session = await startCounting(phone);
+    await session.record("c1", add(10));
+    await session.retry();
+    if (isReopened) {
+      phone.kill();
+      session = phone.open();
+    }
+    phone.clock.advance(30_000);
+    phone.server.before = offline;
+    await session.record("c1", recount(8));
+    await session.retry();
+
+    phone.watch.fast = 0;
+    phone.server.before = () => undefined;
+    await session.retry();
+    assert.equal(phone.server.batches().at(-1)![0].secondsAgo, 60, "倒推出来比录 10 还早");
+    assert.deepEqual([rowsOf(session), serverRows(phone), waitingOf(session)], [{ "P1/": 8 }, { "P1/": 8 }, 0]);
+  }
+});
+
 test("录完就锁屏，半小时后才知道头一条没传成：补传上去，两条都还按原来录的时刻算", async () => {
   const phone = createPhone();
   const session = await startCounting(phone);
@@ -295,7 +340,7 @@ test("录完就锁屏，半小时后才知道头一条没传成：补传上去�
 
   phone.server.before = () => undefined;
   await session.retry();
-  assert.deepEqual(phone.server.batches().slice(-2).map((batch) => batch.map((entry) => entry.secondsAgo)), [[1_800], [1_795]]);
+  assert.deepEqual(phone.server.batches().at(-1)!.map((entry) => entry.secondsAgo), [1_800, 1_795]);
   assert.deepEqual([rowsOf(session), serverRows(phone)], [{ "P1/": 8 }, { "P1/": 8 }]);
 });
 
@@ -397,7 +442,7 @@ test("断网时只记了条码，连上之后认出来了、马上重数：只�
   assert.deepEqual([rowsOf(session), serverRows(phone), waitingOf(session)], [{ "P2/": 15 }, { "P2/": 15 }, 0]);
 });
 
-test("随便怎么折腾 400 轮：请求丢了、慢了、放弃之后才迟到、App 被杀掉重开，断网只记了条码的乱着顺序选，最后都和照着顺序录的一样", async () => {
+test("随便怎么折腾 400 轮：请求丢了、慢了、放弃之后才迟到、手机的钟被拨来拨去、App 被杀掉重开，断网只记了条码的乱着顺序选，屏幕上和服务器上都和照着顺序录的一样", async () => {
   const [left, right] = [productOf("P4", { codes: ["700"] }), productOf("P5", { codes: ["700"] })];
   const slots = [[MUG, ""], [MUG, ""], [TOWEL, ""], [SET, "s1"], [SET, "s2"], [left, ""]] as const;
   for (let seed = 1; seed <= 400; seed++) {
@@ -410,9 +455,23 @@ test("随便怎么折腾 400 轮：请求丢了、慢了、放弃之后才迟到
     const open = () => phone.open(undefined, { newId: nextId });
     let session = open();
     await session.start(countDetailOf({ expected: [] }));
+    /** 照着顺序录，屏幕上现在该是多少。没传上去的按手机上存的归，还在等人处理的不算。 */
+    const truth = () => {
+      const local = new Map(session.getState().counts.c1.draft.entries.map((entry) => [entry.entryId, entry]));
+      const rows: Record<string, number> = {};
+      for (const [id, { mode, quantity, slot }] of history) {
+        const entry = local.get(id);
+        const key = entry ? !entry.problem && rowKeyOf(entry) : slot;
+        if (!key) continue;
+        if (mode === "remove") delete rows[key];
+        else rows[key] = (mode === "add" ? rows[key] ?? 0 : 0) + quantity;
+      }
+      return rows;
+    };
     const recording: Promise<void>[] = [];
     const record = () => {
       phone.clock.advance(random() * 6_000);
+      if (random() < 0.2) phone.watch.fast = (random() - 0.5) * 120_000;
       const quantity = 1 + Math.floor(random() * 50);
       const id = nextId();
       // 333 认得出来，500 要选子项，700 要选商品，999 认不出来。
@@ -459,6 +518,7 @@ test("随便怎么折腾 400 轮：请求丢了、慢了、放弃之后才迟到
         if (random() < 0.2) offline();
       },
     };
+    let wasKilled = false;
     for (let step = 0; step < 8; step++) {
       record();
       Object.assign(phone.server, rough);
@@ -466,10 +526,13 @@ test("随便怎么折腾 400 轮：请求丢了、慢了、放弃之后才迟到
       await session.retry();
       Object.assign(phone.server, calm);
       await Promise.all(recording.splice(0));
+      // 正好杀在写完底稿、没写草稿的时候，重开以后那几条会多算一遍，传上去才对：杀过的不看屏幕。
+      if (!wasKilled) assert.deepEqual(rowsOf(session), truth(), `第 ${seed} 轮第 ${step + 1} 步，屏幕上`);
       if (random() < 0.4) await deliverLate();
       if (random() < 0.2) {
         phone.kill();
         session = open();
+        wasKilled = true;
       }
     }
     await deliverLate();
@@ -477,13 +540,7 @@ test("随便怎么折腾 400 轮：请求丢了、慢了、放弃之后才迟到
       await settle();
       await session.retry();
     } while (problemEntries(session.getState().counts.c1.draft).length > 0);
-    const truth: Record<string, number> = {};
-    for (const { mode, quantity, slot } of history.values()) {
-      if (!slot) continue;
-      if (mode === "remove") delete truth[slot];
-      else truth[slot] = (mode === "add" ? truth[slot] ?? 0 : 0) + quantity;
-    }
-    assert.deepEqual([rowsOf(session), serverRows(phone), waitingOf(session)], [truth, truth, 0], `第 ${seed} 轮`);
+    assert.deepEqual([rowsOf(session), serverRows(phone), waitingOf(session)], [truth(), truth(), 0], `第 ${seed} 轮`);
   }
 });
 
@@ -822,7 +879,7 @@ test("坏掉的本机数据当没有，不影响打开；索引坏了，再打�
 
   phone.disk.set(keyOf(":sheet"), "{坏的");
   const draft = JSON.parse(phone.disk.get(keyOf(":draft"))!);
-  phone.disk.set(keyOf(":draft"), JSON.stringify({ ...draft, entries: [null, { entryId: "x" }, ...draft.entries] }));
+  phone.disk.set(keyOf(":draft"), JSON.stringify({ ...draft, lastOrder: { draftId: 7 }, entries: [null, { entryId: "x" }, ...draft.entries] }));
   const second = phone.open();
   await second.retry();
   assert.deepEqual([rowsOf(second), serverRows(phone)], [{ "P1/": 10 }, { "P1/": 10 }], "底稿坏了，没传完的照样传上去");
@@ -830,6 +887,8 @@ test("坏掉的本机数据当没有，不影响打开；索引坏了，再打�
   phone.server.before = offline;
   await second.record("c1", add(1));
   await second.retry();
+  const [{ entryId, draftId }] = second.getState().counts.c1.draft.entries;
+  assert.equal(draftId, entryId, "编号坏了，当另一份草稿重新编");
   phone.disk.set(keyOf(":index"), "[1, 2");
   const third = phone.open();
   await third.retry();

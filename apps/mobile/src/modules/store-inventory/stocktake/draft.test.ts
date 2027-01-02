@@ -12,7 +12,6 @@ import {
   problemEntries,
   remainingExpected,
   replay,
-  settleAttempt,
   slotOf,
   toEntryInput,
   waitingCount,
@@ -30,6 +29,8 @@ let sequence = 0;
 /** at：几秒的时候录的。 */
 const entryOf = (at: number, patch: Partial<PendingEntry> = {}): PendingEntry => ({
   entryId: `e${++sequence}`,
+  draftId: "d1",
+  sequence,
   enteredAt: at * 1000,
   mode: "add",
   quantity: 1,
@@ -62,8 +63,8 @@ test("箱里的数：没填过的按打包记录自动算，人填过的一直�
   assert.deepEqual([slotOf(SET, "s2").storedQuantity, slotOf(SET, "s2").childItemNumber], [6, "777"]);
 });
 
-test("按录的先后重放，不按时刻：先录的重数往后挪过了，后录的还是接在它后面", () => {
-  const recount = entryOf(1, { mode: "set", quantity: 4, notBefore: 60_000 });
+test("按录的先后重放，不按时刻：手机的钟往回拨过，后录的还是接在先录的后面", () => {
+  const recount = entryOf(60, { mode: "set", quantity: 4 });
   assert.deepEqual(numbers(replay([], [recount, entryOf(5, { quantity: 2 })])), { "P1/": [6, 24] });
 });
 
@@ -93,23 +94,35 @@ test("上次在这里盘到、还没盘的：录了一条就少一个，套装�
   assert.deepEqual(remainingExpected(null, []), []);
 });
 
-test("发出去的那一刻才算隔了几秒，只舍不入，也不会是负的；认出来的带商品，认不出的只带码", () => {
-  const input = toEntryInput(entryOf(10, { quantity: 8, boxQuantity: 0 }), 15_900);
-  assert.deepEqual(JSON.parse(JSON.stringify(input)), { entryId: input.entryId, productCode: "P1", setCodeId: "", mode: "add", quantity: 8, boxQuantity: 0, secondsAgo: 5 });
-  const raw = toEntryInput(entryOf(10, { slot: undefined, code: "955" }), 9_000);
-  assert.deepEqual(JSON.parse(JSON.stringify(raw)), { entryId: raw.entryId, code: "955", mode: "add", quantity: 1, secondsAgo: 0 });
+test("带上草稿编号和序号；发出去的那一刻才算隔了几秒，也不会是负的；认出来的带商品，认不出的只带码", () => {
+  const known = entryOf(10, { quantity: 8, boxQuantity: 0 });
+  const order = { entryId: known.entryId, draftId: "d1", sequence: known.sequence };
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(toEntryInput(known, 15_900))),
+    { ...order, productCode: "P1", setCodeId: "", mode: "add", quantity: 8, boxQuantity: 0, secondsAgo: 5 },
+  );
+  const raw = { ...known, slot: undefined, code: "955", quantity: 1, boxQuantity: undefined };
+  assert.deepEqual(JSON.parse(JSON.stringify(toEntryInput(raw, 9_000))), { ...order, code: "955", mode: "add", quantity: 1, secondsAgo: 0 });
 });
 
-test("同一格一次只传最前面的一条，别的商品照样一起传；一次最多 100 条", () => {
-  const [first, recount, other] = [entryOf(0), entryOf(3, { mode: "set", quantity: 8 }), entryOf(4, { slot: slotOf(SET, "s1") })];
-  const idsOf = (...entries: PendingEntry[]) => nextBatch(draftOf(...entries)).map((entry) => entry.entryId);
-  assert.deepEqual(idsOf(first, recount, other, entryOf(5, { slot: slotOf(SET, "s2") })).slice(0, 2), [first.entryId, other.entryId]);
-  assert.equal(idsOf(first, recount, other, entryOf(5, { slot: slotOf(SET, "s2") })).length, 3, "套装的每个子项各算一格");
-  const recounts = ["s1", "s2"].map((setCodeId) => entryOf(6, { mode: "set", slot: slotOf(SET, setCodeId) }));
-  assert.equal(idsOf(...recounts).length, 2, "两个子项各自重数，也不用互相等");
-  const [code, sameCode] = [entryOf(1, { slot: undefined, code: "955" }), entryOf(2, { slot: undefined, code: "955" })];
-  assert.deepEqual(idsOf(code, sameCode, first), [code.entryId, first.entryId], "只有条码的按条码算一格");
-  assert.equal(idsOf(...Array.from({ length: 130 }, (_, index) => entryOf(index, { slot: undefined, code: `${index}` }))).length, 100);
+test("每录一条编一个号，越录越大：跟着钟走，钟往回拨了接着加一，传完了也接着往下编；草稿没了再录，是另一份", () => {
+  const record = (draft: CountDraft, entryId: string, seconds: number) =>
+    appendEntry(draft, { entryId, enteredAt: Date.UTC(2026, 0, 1) + seconds * 1000, mode: "add", quantity: 1, slot: slotOf(MUG, "") });
+  const ordersOf = (draft: CountDraft) => draft.entries.map((entry) => [entry.entryId, entry.draftId, entry.sequence]);
+  const draft = record(record(record(EMPTY_DRAFT, "a", 60.2), "b", 60.9), "c", 5);
+  assert.deepEqual(ordersOf(draft), [["a", "a", 60], ["b", "a", 61], ["c", "a", 62]]);
+  const sent = applyResults(null, draft, countOf(), ["a", "b", "c"].map((entryId) => ({ entryId, status: "saved", candidates: [] })));
+  assert.deepEqual([ordersOf(record(sent.draft, "d", 6)), ordersOf(record(sent.draft, "d", 90))], [[["d", "a", 63]], [["d", "a", 90]]]);
+  assert.deepEqual(ordersOf(record(EMPTY_DRAFT, "e", -9)), [["e", "e", 1]], "钟慢到那一天之前，从 1 数起");
+});
+
+test("认出来是哪一格的都一起传，同一格录了几次也一起；一次最多 100 条", () => {
+  const entries = [
+    entryOf(0, { quantity: 10 }), entryOf(3, { mode: "set", quantity: 8 }), entryOf(4, { mode: "remove", quantity: 0 }), entryOf(5),
+    entryOf(6, { mode: "set", slot: slotOf(SET, "s1") }), entryOf(7, { mode: "set", slot: slotOf(SET, "s2") }),
+  ];
+  assert.deepEqual(nextBatch(draftOf(...entries)), entries);
+  assert.equal(nextBatch(draftOf(...Array.from({ length: 130 }, (_, index) => entryOf(index)))).length, 100);
 });
 
 test("只有条码的、还没选子项的，说不准是不是同一格：都是累加就一起传；有重数或删除的，等前面那条有了结果才传", () => {
@@ -120,6 +133,8 @@ test("只有条码的、还没选子项的，说不准是不是同一格：都�
   const notFound = unknown("000", { status: "not-found", candidates: [] });
   const [mug, child] = [slotOf(MUG, ""), slotOf(SET, "s1")];
   const cases: [PendingEntry, Partial<PendingEntry>, boolean][] = [
+    [raw, { slot: undefined, code: "955" }, true],
+    [raw, { slot: undefined, code: "955", mode: "set" }, false],
     [raw, { slot: mug }, true],
     [raw, { slot: mug, mode: "set" }, false],
     [raw, { slot: undefined, code: "000", mode: "set" }, false],
@@ -137,48 +152,9 @@ test("只有条码的、还没选子项的，说不准是不是同一格：都�
     const after = entryOf(2, patch);
     assert.equal(nextBatch(draftOf(before, after)).includes(after), isSent, `${before.code} 后面的 ${after.slot?.productCode ?? after.code} ${after.mode}`);
   }
-});
-
-test("得到答复以后，后录的同一格往后挪到一定排在它后面；别的商品、更早录的不动", () => {
-  const sent = entryOf(0, { quantity: 10 });
-  const recount = entryOf(3, { mode: "set", quantity: 8 });
-  const other = entryOf(3, { slot: slotOf(SET, "s1") });
-  const old = entryOf(-600);
-  const answer = (status: EntryResult["status"]): EntryResult[] => [{ entryId: sent.entryId, status, candidates: [] }];
-  const settled = settleAttempt(draftOf(old, sent, recount, other), answer("saved"), 0, 5_000);
-  // 前一条最晚可能被算到收到答复的那一刻，第 5 秒。
-  assert.deepEqual(settled.entries.map((entry) => entry.notBefore), [undefined, undefined, 5_000, undefined]);
-  assert.equal(toEntryInput(settled.entries[2], 9_000).secondsAgo, 4);
-
-  const notBefore = (status: EntryResult["status"], sentAt: number, endedAt: number, first = sent) =>
-    settleAttempt(draftOf(first, recount), answer(status), sentAt, endedAt).entries[1].notBefore;
-  assert.equal(notBefore("saved", 0, 300), undefined, "平时请求很快，不用挪");
-  // 断网时录的、十分钟后才传：只会被算晚一个请求的时长（加上舍掉的不到 1 秒）。
-  assert.equal(notBefore("saved", 600_000, 605_000), 6_000);
-  // 录完就锁屏，半小时后打开才收到答复：前一条可能是刚刚才发出去的，挪少了会排反。
-  assert.equal(notBefore("saved", 0, 1_800_000), 1_800_000);
-  // 以前哪一次传的记下的，可能刚刚才迟到。
-  assert.equal(notBefore("duplicate", 600_000, 605_000), 605_000);
-  assert.equal(notBefore("not-found", 0, 5_000), undefined, "没记下的不用管");
-  // 前一条自己挪过，看起来比后录的还晚：后录的跟着挪。
-  assert.equal(notBefore("saved", 90_000, 90_300, { ...sent, notBefore: 60_000 }), 61_300);
-});
-
-test("只有条码的得到答复，就知道记到了哪个商品：只有这个商品的、还没认出来的跟着挪，别的商品照原来录的时刻", () => {
-  const sent = entryOf(0, { slot: undefined, code: "111" });
-  const later = [entryOf(3, { mode: "set" }), entryOf(3, { mode: "set", slot: slotOf(SET, "s1") }), entryOf(3, { mode: "set", slot: undefined, code: "955" })];
-  const results: EntryResult[] = [{ entryId: sent.entryId, status: "duplicate", line: countLineOf("P1", 1), candidates: [] }];
-  const settled = settleAttempt(draftOf(sent, ...later), results, 600_000, 605_000);
-  assert.deepEqual(settled.entries.map((entry) => entry.notBefore), [undefined, 605_000, undefined, 605_000]);
-});
-
-test("手机的钟往回拨了一小时：同一格后录的还是排在先录的后面，别的商品不受影响", () => {
-  const before = draftOf(entryOf(3_600, { quantity: 10 }));
-  const draft = appendEntry(before, entryOf(5, { mode: "set", quantity: 8 }));
-  assert.deepEqual(numbers(replay([], draft.entries)), { "P1/": [8, 24] });
-  assert.deepEqual(draft.entries.map((entry) => toEntryInput(entry, 60_000).secondsAgo), [0, 0], "都报成刚录的，服务器按到达先后");
-  assert.equal(appendEntry(before, entryOf(5, { slot: slotOf(SET, "s1") })).entries[1].notBefore, undefined);
-  assert.equal(appendEntry(before, entryOf(3_700)).entries[1].notBefore, undefined, "钟没往回拨的照原样");
+  // 在等的那条重数也挡着它后面的：先传了「再加 3」，屏幕上就成了「加 3、重数成 8」，少算了 3。
+  const [recount, more, other] = [entryOf(2, { mode: "set", quantity: 8 }), entryOf(3, { quantity: 3 }), entryOf(4, { slot: child })];
+  assert.deepEqual(nextBatch(draftOf(raw, recount, more, other)), [raw, other]);
 });
 
 test("服务器的答复：存上的移出队列、行换成最新的，没存上的写明原因留着，没答复到的原样留着", () => {

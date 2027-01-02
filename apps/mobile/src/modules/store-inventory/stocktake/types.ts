@@ -194,7 +194,15 @@ export interface SalesToday {
 /** add 再加几件 / set 重数，以这次为准 / remove 这一行不要 */
 export type EntryMode = "add" | "set" | "remove";
 
-export interface EntryInput {
+/** 这台手机录的先后：服务器靠它排。光看时刻会反：手机的钟会中途对准，补传会晚到。 */
+export interface EntryOrder {
+  /** 手机上这张单的哪一份草稿。草稿没了再开同一张单，是另一份，重新编号 */
+  draftId: string;
+  /** 越录越大，不一定连着 */
+  sequence: number;
+}
+
+export interface EntryInput extends Partial<EntryOrder> {
   entryId: string;
   /** 手机没认出来的只有码，由服务器认 */
   code?: string;
