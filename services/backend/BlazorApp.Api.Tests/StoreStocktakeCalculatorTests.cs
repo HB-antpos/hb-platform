@@ -1,4 +1,5 @@
 using BlazorApp.Api.Features.StoreInventory;
+using BlazorApp.Api.Features.StoreInventory.Stocktake;
 using BlazorApp.Shared.Models;
 using Xunit;
 
@@ -472,6 +473,54 @@ public sealed class StoreStocktakeCalculatorTests
             changedLater += before.SequenceEqual(Since(full).Skip(1)) ? 0 : 1;
         }
         Assert.True(changedLater > 50, $"只有 {changedLater} 轮变了");
+    }
+
+    // ---- 录入记录 ----
+
+    /// <summary>四条录入，每种到达顺序、每种录入方式、每种时刻的先后都试一遍。</summary>
+    [Fact]
+    public void 同一台手机录的_不管按什么顺序到_倒推的时刻怎么乱_结果都和照着序号录一样()
+    {
+        string[] modes = [StoreStockCountEntryModes.Add, StoreStockCountEntryModes.Set, StoreStockCountEntryModes.Remove];
+        var arrivals = (
+            from a in Enumerable.Range(0, 4) from b in Enumerable.Range(0, 4) from c in Enumerable.Range(0, 4) from d in Enumerable.Range(0, 4)
+            where new[] { a, b, c, d }.Distinct().Count() == 4
+            select new[] { a, b, c, d }).ToList();
+        for (var pick = 0; pick < 3 * 3 * 3 * 3 * 3 * 3 * 3 * 3; pick++)
+        {
+            int Pick(int place) => pick / (int)Math.Pow(3, place) % 3;
+            var entries = Enumerable.Range(0, 4)
+                .Select(index => new StoreStockCountEntry(
+                    $"e{index}", modes[Pick(index)], 1 << index, null, Today.AddSeconds(Pick(index + 4)), null, "emma", index + 1))
+                .ToList();
+            var expected = StocktakeEntryLog.Replay(entries.Select(entry => entry with { AtUtc = Today }).ToList());
+            foreach (var arrival in arrivals)
+            {
+                var history = new List<StoreStockCountEntry>();
+                foreach (var index in arrival)
+                {
+                    StocktakeEntryLog.Add(history, entries[index]);
+                }
+                var replayed = StocktakeEntryLog.Replay(history);
+                Assert.True(
+                    (expected.ShelfQuantity, expected.IsRemoved) == (replayed.ShelfQuantity, replayed.IsRemoved),
+                    $"按 {string.Join("、", arrival)} 到：{string.Join("，", entries)}");
+            }
+        }
+    }
+
+    [Fact]
+    public void 序号重了的按先到先排_后录的重数照样排在它们后面()
+    {
+        var history = new List<StoreStockCountEntry>();
+        foreach (var (mode, quantity, second, sequence) in new[]
+        {
+            (StoreStockCountEntryModes.Add, 10m, 5, 1), (StoreStockCountEntryModes.Add, 3m, 0, 1), (StoreStockCountEntryModes.Set, 8m, 4, 2),
+        })
+        {
+            StocktakeEntryLog.Add(history, new($"e{second}", mode, quantity, null, Today.AddSeconds(second), null, "emma", sequence));
+        }
+        Assert.Equal(8m, StocktakeEntryLog.Replay(history).ShelfQuantity);
     }
 
     private static string Describe(StockCountSnapshot snapshot) =>

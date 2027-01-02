@@ -184,6 +184,31 @@ public sealed class StoreStocktakeSqlServerTests : IDisposable
         }
     }
 
+    /// <summary>断网攒下的几条在路上耽搁了，信号一回来全涌进来：谁先拿到这张单的锁说不准。</summary>
+    [StoreInventorySqlServerFact]
+    public async Task 同一台手机先后录的几条一起到_谁先记下都和照着序号录一样()
+    {
+        await _shop.MoveToAsync(At(1, 1, 14));
+        var count = await _shop.StartAsync(await _shop.AddAreaAsync("过道 3"));
+        for (var round = 0; round < 5; round++)
+        {
+            var code = _data.AddProduct($"P{round}");
+            StocktakeEntryRequest[] entries =
+            [
+                From("emma", 1, Add($"9{code}", 10)),
+                From("emma", 2, Add($"9{code}", 8, mode: StoreStockCountEntryModes.Set)),
+                From("emma", 3, Add($"9{code}", 3)),
+                From("emma", 4, Add($"9{code}", 0, mode: StoreStockCountEntryModes.Remove)),
+                From("emma", 5, Add($"9{code}", 6)),
+            ];
+            await AtOnceAsync(entries
+                .Select(entry => (Func<StoreStocktakeScenario, Task<StocktakeEntriesResultDto>>)(person => person.SaveAsync(count, entry))).ToArray());
+            var line = _shop.Line(count, code);
+            Assert.Equal((6m, false), (line.ShelfQuantity, line.IsRemoved));
+            Assert.Equal([1, 2, 3, 4, 5], StocktakeEntryLog.Parse(line.EntriesJson).Select(entry => entry.Sequence));
+        }
+    }
+
     /// <summary>后到的人读到区域还开着；他真去写之前，先到的人已经停用完了。他这次再停用一遍、或者只是改名，都不能动停用时刻。</summary>
     [StoreInventorySqlServerFact]
     public async Task 正要写的时候区域被别人停用了_后到的再停用或改名_停用时刻还是先到的_重新启用后那次盘点还算数()
@@ -299,6 +324,27 @@ public sealed class StoreStocktakeSqlServerTests : IDisposable
         }
         // 四个过道各 4 件。
         Assert.All(codes, code => Assert.Equal(16m, Quantity(code)));
+    }
+
+    /// <summary>录一条要是去读别的单正在写的行，就得等；几个人互相等，就有人被数据库当成死锁的牺牲方、整条退回重来。</summary>
+    [StoreInventorySqlServerFact]
+    public async Task 同事在别的过道录的还没写完_我这边录不用等()
+    {
+        _data.AddProduct("P1");
+        await _shop.MoveToAsync(At(1, 1, 14));
+        var mine = await _shop.StartAsync(await _shop.AddAreaAsync("过道 3"));
+        var theirs = await _shop.StartAsync(await _shop.AddAreaAsync("过道 7"));
+        await _shop.SaveAsync(theirs, Add("9P1", 1));
+        var colleague = _data.NewContext().Db;
+        await colleague.Ado.BeginTranAsync();
+        await colleague.Ado.ExecuteCommandAsync(
+            "UPDATE StoreStockCountLine SET ShelfQuantity = 2, CountedAt = DATEADD(second, 1, CountedAt) WHERE CountGuid = @theirs;", new { theirs });
+
+        // 第一条是新的一行，第二条加在已有的行上。
+        await _shop.SaveAsync(mine, Add("9P1", 3)).WaitAsync(TimeSpan.FromSeconds(10));
+        await _shop.SaveAsync(mine, Add("9P1", 4)).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(7m, _shop.Line(mine, "P1").ShelfQuantity);
+        await colleague.Ado.RollbackTranAsync();
     }
 
     [StoreInventorySqlServerFact]

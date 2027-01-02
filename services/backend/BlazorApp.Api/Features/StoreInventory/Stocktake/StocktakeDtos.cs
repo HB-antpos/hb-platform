@@ -252,6 +252,15 @@ public sealed class StocktakeEntryRequest
 
     /// <summary>多少秒之前录的：联网时是 0，断网补传时是录入到现在的秒数。用服务器的钟倒推，手机时间不准也没关系。</summary>
     public int SecondsAgo { get; set; }
+
+    /// <summary>
+    /// 在手机上这张单的哪一份草稿里录的。同一份草稿里谁先谁后只看 <see cref="Sequence"/>，倒推出来的时刻反过来也不算数：
+    /// 录完到补传之间手机的钟可能被对准，先录的也可能在路上耽搁、后到。不报的只能按时刻排。
+    /// </summary>
+    public string? DraftId { get; set; }
+
+    /// <summary>在那份草稿里是第几条，越录越大。</summary>
+    public int Sequence { get; set; }
 }
 
 public sealed record StocktakeEntriesResultDto(StocktakeCountSummaryDto Count, IReadOnlyList<StocktakeEntryResultDto> Results);
