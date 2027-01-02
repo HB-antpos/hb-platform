@@ -73,7 +73,8 @@ async function fetchAllItems(
  * - 别的页：页面上没有，导出的时候现取，一次最多 100 个商品（接口的上限，和矩阵一页一样），一批一批来；
  * - 取不到不挡导出：库存、配货量照常导出，没取到的商品建议列留空，并记下是哪些
  *   （空着的建议列本来的意思是「不用配」，所以文件里要分得出来）。
- *   一批没取到，后面的多半也取不到，不再一批一批去试。
+ *   某一批没取到先原样再取一次：商品多的时候要取几十批，偶然有一批失败（网络抖动、网关超时）不该让后面的全算没取到；
+ *   再取还是不行，后面的多半也取不到，不再一批一批去试（每一批都可能要等到超时）。
  */
 async function collectSuggestions(
   items: readonly AllocationItem[],
@@ -93,15 +94,23 @@ async function collectSuggestions(
   const covered = (item: AllocationItem) => onPage.has(codeKey(item.productCode))
   if (loaded) add(loaded.data, items.filter(covered).map((item) => item.productCode))
 
+  // 取一批并记下来；没取到（请求失败，或者给回来的东西读不了）返回 false，什么也不留。
+  const load = async (codes: readonly string[]): Promise<boolean> => {
+    try {
+      add(await getAllocationSuggestions(codes), codes)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   const rest = items.filter((item) => !covered(item)).map((item) => item.productCode)
   for (let start = 0; start < rest.length; start += ALLOCATION_MATRIX_PAGE_LIMIT) {
     const codes = rest.slice(start, start + ALLOCATION_MATRIX_PAGE_LIMIT)
-    try {
-      add(await getAllocationSuggestions(codes), codes)
-    } catch {
-      for (const code of rest.slice(start)) result.missing.add(code)
-      break
-    }
+    // 这个接口只读，再取一次没有副作用。
+    if ((await load(codes)) || (await load(codes))) continue
+    for (const code of rest.slice(start)) result.missing.add(code)
+    break
   }
   return result
 }

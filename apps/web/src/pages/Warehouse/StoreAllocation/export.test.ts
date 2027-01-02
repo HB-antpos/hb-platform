@@ -26,8 +26,8 @@ function t(key: string, params: Record<string, string | number> = {}): string {
 interface Captured { method: string; path: string; page: string | null; pageSize: string | null; codes?: string[]; url: URL }
 const requests: Captured[] = []
 let respond: (request: Captured) => unknown = () => ({})
-/** 建议量接口第几次开始失败（从 1 数）；0 = 不失败 */
-let failSuggestionsFrom = 0
+/** 建议量接口的第几次调用失败（从 1 数，重取的那一次也算一次）；默认都不失败 */
+let suggestionFails: (call: number) => boolean = () => false
 const originalFetch = globalThis.fetch
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input), 'http://localhost')
@@ -42,7 +42,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   requests.push(captured)
   const suggestionCalls = requests.filter((request) => request.path === 'matrix/suggestions').length
-  if (captured.path === 'matrix/suggestions' && failSuggestionsFrom > 0 && suggestionCalls >= failSuggestionsFrom) {
+  if (captured.path === 'matrix/suggestions' && suggestionFails(suggestionCalls)) {
     return new Response(JSON.stringify({ success: false, message: '算不出来' }), { status: 500, headers: { 'content-type': 'application/json' } })
   }
   return new Response(JSON.stringify({ success: true, data: respond(captured) }), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -191,11 +191,23 @@ try {
   assert.deepEqual(suggestionCalls()[1].codes, ['HB-INTERNAL-2'])
   assert.equal(unloaded.rows[3][8], 999, '页面上没有数的时候，用导出时取到的')
 
-  // ---- 建议量取不到：不挡导出，库存和配货量照常；文件最上面写明有多少个商品的建议量没取到 ----
+  // ---- 某一批偶然没取到（网络抖动、网关超时）：原样再取一次，取到了就和没出过事一样 ----
+  // 几十批里偶然有一批失败，不该让后面所有商品都写「没取到」。
   requests.length = 0
-  failSuggestionsFrom = 2
+  suggestionFails = (call) => call === 2
+  const retried = await saved((deps) => exportAllocation({ filters, draft, today: TODAY, t, loaded: null }, deps))
+  assert.deepEqual(retried.result, { count: 101, missingSuggestions: 0 })
+  assert.deepEqual(suggestionCalls().map((request) => request.codes?.length), [100, 1, 1], '第 2 批失败后只多取了一次')
+  assert.deepEqual(suggestionCalls()[2].codes, suggestionCalls()[1].codes, '重取的是同一批')
+  assert.equal(retried.rows[0][0], '仓库配货')
+  assert.deepEqual(retried.rows[retried.rows.length - 1].slice(6, 10).concat(retried.rows[retried.rows.length - 1].slice(18)), [14, null, 12, null, 12, 6])
+
+  // ---- 建议量取不到（再取一次还是不行）：不挡导出，库存和配货量照常；文件最上面写明有多少个商品的建议量没取到 ----
+  requests.length = 0
+  suggestionFails = (call) => call >= 2
   const partial = await saved((deps) => exportAllocation({ filters, draft, today: TODAY, t, loaded: null }, deps))
   assert.deepEqual(partial.result, { count: 101, missingSuggestions: 1 })
+  assert.equal(suggestionCalls().length, 3, '第 1 批、第 2 批、第 2 批再取一次')
   assert.equal(partial.rows.length, 3 + 101)
   assert.equal(partial.rows[0][0], '仓库配货（有 1 个商品的建议量没取到，「建议合计」那一列写着「没取到」，不代表不用配）')
   assert.deepEqual(partial.rows[partial.rows.length - 1].slice(6, 10), [14, null, null, null], '没取到的商品建议列留空，库存照常')
@@ -204,12 +216,12 @@ try {
   assert.deepEqual(partial.rows[3].slice(8, 9).concat(partial.rows[3].slice(18)), [999, 999, 36], '取到了的那一批照常写')
   assert.equal(partial.rows[4][18], null, '取到了、只是不用配的商品，合计照旧空着')
 
-  // 一批没取到，后面的不再一批一批去试。
+  // 一批连着两次都没取到，后面的不再一批一批去试（每一批都可能要等到超时）。
   requests.length = 0
-  failSuggestionsFrom = 1
+  suggestionFails = () => true
   const none = await saved((deps) => exportAllocation({ filters, draft, today: TODAY, t, loaded: null }, deps))
   assert.deepEqual(none.result, { count: 101, missingSuggestions: 101 })
-  assert.equal(suggestionCalls().length, 1)
+  assert.deepEqual(suggestionCalls().map((request) => request.codes?.length), [100, 100], '只试了第 1 批两次，第 2 批没有去取')
   assert.deepEqual(none.rows[3].slice(5, 10), [12, 38.5, 18, null, 12], '建议量没取到：最小订货量写仓库档案里的，配货量照常')
   assert.ok(none.rows.slice(3).every((row) => row[18] === '没取到'))
   // 页面上那一页的不受影响：用的是页面手上那一份，本来就不用取。
@@ -220,7 +232,7 @@ try {
   assert.deepEqual(pageOnly.result, { count: 101, missingSuggestions: 100 })
   assert.deepEqual(pageOnly.rows[3].slice(5, 10), [24, 38.5, 18, 48, 12])
   assert.deepEqual([pageOnly.rows[3][18], pageOnly.rows[4][18]], [84, '没取到'])
-  failSuggestionsFrom = 0
+  suggestionFails = () => false
 
   // ---- 没有商品：不生成文件，也不去取建议量 ----
   requests.length = 0

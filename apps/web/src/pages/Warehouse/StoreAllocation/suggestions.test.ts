@@ -9,10 +9,12 @@ import {
   EMPTY_SUGGESTIONS,
   hasSuggestedQuantity,
   indexSuggestions,
+  loadKeyedSuggestions,
   pageFills,
   resolveShownItems,
   resolveSuggestions,
   suggestedItems,
+  SuggestionLoadError,
   summarizeCover,
 } from './suggestions'
 
@@ -103,19 +105,32 @@ assert.equal(
 
 // ---- 这一页的建议量现在能不能用 ----
 const loaded = { key: 'K2', data }
-const ready = { matrixPending: false, key: 'K2', loaded, failed: false }
+const ready = { matrixPending: false, key: 'K2', loaded, error: null as unknown }
 assert.deepEqual(resolveSuggestions(ready), { phase: 'ready', data }, '键对得上：就是为这一页、这一次取的')
 assert.equal(resolveSuggestions({ ...ready, matrixPending: true }).phase, 'pending', '矩阵在取（翻页、换筛选、刷新）：手上的是上一页的，不能再让人填')
 assert.equal(resolveSuggestions({ ...ready, key: 'K3' }).phase, 'pending', '换了商品、点了刷新或重试、刚生成过配货单：键变了，手上那份当场作废')
 assert.equal(resolveSuggestions({ ...ready, loaded: null }).phase, 'pending', '还没取到过')
 assert.equal(resolveSuggestions({ ...ready, loaded: undefined }).phase, 'pending')
-assert.equal(resolveSuggestions({ ...ready, loaded: null, failed: true }).phase, 'failed', '没取到：不影响手填，可以重试')
-assert.equal(resolveSuggestions({ ...ready, key: 'K3', failed: true }).phase, 'failed')
-assert.equal(resolveSuggestions({ ...ready, failed: true }).phase, 'ready', '键对得上就用：失败标记是上一次留下的')
-assert.equal(resolveSuggestions({ ...ready, matrixPending: true, loaded: null, failed: true }).phase, 'pending', '矩阵在取的时候不说没取到')
+// 没取到也只认键：取数钩子上的「出错」要等下一次请求开始才清，比键晚一次渲染。
+const failedK2 = new SuggestionLoadError('K2')
+assert.equal(resolveSuggestions({ ...ready, loaded: null, error: failedK2 }).phase, 'failed', '没取到：不影响手填，可以重试')
+assert.equal(
+  resolveSuggestions({ ...ready, key: 'K3', loaded: null, error: failedK2 }).phase,
+  'pending',
+  '上一页、上一次没取到留下的不算这一页的：翻到下一页的头一帧不能被当成没取到（开着「本页只看有建议的」会整页先摆出来）',
+)
+assert.equal(resolveSuggestions({ ...ready, key: 'K3', error: failedK2 }).phase, 'pending')
+assert.equal(resolveSuggestions({ ...ready, loaded: null, error: new Error('别的错') }).phase, 'pending', '不带键的错分不出是哪一次的，不当成这一页没取到')
+assert.equal(resolveSuggestions({ ...ready, error: failedK2 }).phase, 'ready', '键对得上就用')
+assert.equal(resolveSuggestions({ ...ready, matrixPending: true, loaded: null, error: failedK2 }).phase, 'pending', '矩阵在取的时候不说没取到')
 // 这一页没有商品（搜不到、矩阵没取到）：没有什么可取的，不能一直显示「正在算」，也不能拿上一页的来用。
-assert.deepEqual(resolveSuggestions({ matrixPending: false, key: null, loaded, failed: false }), { phase: 'ready', data: null })
-assert.deepEqual(resolveSuggestions({ matrixPending: false, key: null, loaded: null, failed: true }), { phase: 'ready', data: null })
+assert.deepEqual(resolveSuggestions({ matrixPending: false, key: null, loaded, error: null }), { phase: 'ready', data: null })
+assert.deepEqual(resolveSuggestions({ matrixPending: false, key: null, loaded: null, error: failedK2 }), { phase: 'ready', data: null })
+
+// ---- 取一次建议量：取到的、没取到的都带上是用哪个键取的 ----
+assert.deepEqual(await loadKeyedSuggestions('K2', async () => data), { key: 'K2', data })
+const rejected = await loadKeyedSuggestions('K2', async () => { throw new Error('算不出来') }).then(() => null, (error: unknown) => error)
+assert.ok(rejected instanceof SuggestionLoadError && rejected.key === 'K2', '没取到：抛出去的错带着键')
 
 // ---- 覆盖天数怎么说 ----
 assert.deepEqual(summarizeCover([]), { kind: 'none' }, '没有算得出建议量的店')

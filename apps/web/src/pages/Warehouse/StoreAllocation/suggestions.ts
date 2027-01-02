@@ -98,6 +98,26 @@ export interface LoadedSuggestions {
   data: AllocationSuggestions
 }
 
+/** 取建议量没取到：和取到的那一份一样，带上是用哪个查询键取的。 */
+export class SuggestionLoadError extends Error {
+  readonly key: string
+
+  constructor(key: string) {
+    super('allocation suggestions could not be loaded')
+    this.name = 'SuggestionLoadError'
+    this.key = key
+  }
+}
+
+/** 用这个键取一次建议量：取到的、没取到的都带着键交回去，下面 resolveSuggestions 只认键对得上的。 */
+export async function loadKeyedSuggestions(key: string, load: () => Promise<AllocationSuggestions>): Promise<LoadedSuggestions> {
+  try {
+    return { key, data: await load() }
+  } catch {
+    throw new SuggestionLoadError(key)
+  }
+}
+
 export type SuggestionState =
   /** 还没到：矩阵在取，或者这一页的建议量在取 */
   | { phase: 'pending' }
@@ -115,6 +135,8 @@ const NOTHING_TO_LOAD: SuggestionState = { phase: 'ready', data: null }
  * - 矩阵还没到（第一次打开、翻页、换筛选、刷新）：表格马上要换内容，手上的建议量是上一页的；
  * - 手上那份不是用现在这个键取的（换了商品、点了刷新或重试、刚生成过配货单）：等新的。
  * 只认键，不看请求的「加载中」标记：那个标记比键晚一拍才变，键一变这里当场就知道手上那份作废了。
+ * 「没取到」也只认键：请求留下的错同样要等下一次请求开始才清，翻到下一页的头一帧它还是上一页的。
+ * 当成这一页没取到的话，开着「本页只看有建议的」会把整页先摆出来，等建议量到了再抽掉一部分。
  */
 export function resolveSuggestions(input: {
   /** 矩阵正在取，或者还没取到过 */
@@ -123,13 +145,13 @@ export function resolveSuggestions(input: {
   key: string | null
   /** 手上取回来的那一份 */
   loaded: LoadedSuggestions | null | undefined
-  /** 最近一次取建议量失败了 */
-  failed: boolean
+  /** 最近一次取建议量留下的错（loadKeyedSuggestions 抛的那个，带着键）；没出过错、已经在重新取时为空 */
+  error: unknown
 }): SuggestionState {
   if (input.matrixPending) return PENDING
   if (input.key === null) return NOTHING_TO_LOAD
   if (input.loaded && input.loaded.key === input.key) return { phase: 'ready', data: input.loaded.data }
-  return input.failed ? FAILED : PENDING
+  return input.error instanceof SuggestionLoadError && input.error.key === input.key ? FAILED : PENDING
 }
 
 /** 这一页所有有建议量的格子，按页面上的商品顺序。 */

@@ -50,7 +50,7 @@ import {
   coverRangeText,
   displayMinOrder,
   indexSuggestions,
-  type LoadedSuggestions,
+  loadKeyedSuggestions,
   pageFills,
   resolveShownItems,
   resolveSuggestions,
@@ -255,11 +255,9 @@ export default function StoreAllocationPage() {
   const suggestionKey = productCodes.length > 0 ? JSON.stringify([productCodes, version, suggestionVersion]) : null
   const suggestionRequest = useKeyedRequest(
     suggestionKey,
-    // 取回来的那一份带上它是用哪个键取的：下面只认键对得上的，上一页、上一次的不会被当成这一页的。
-    async (signal): Promise<LoadedSuggestions> => ({
-      key: suggestionKey ?? '',
-      data: await getAllocationSuggestions(productCodes, signal),
-    }),
+    // 取回来的那一份带上它是用哪个键取的，没取到时抛的错也带着：下面只认键对得上的，
+    // 上一页、上一次的（取到的也好，没取到的也好）不会被当成这一页的。
+    (signal) => loadKeyedSuggestions(suggestionKey ?? '', () => getAllocationSuggestions(productCodes, signal)),
     active,
   )
   // 矩阵在取的时候（翻页、换筛选、刷新）建议量也先收起来：表格马上要换内容，
@@ -268,7 +266,7 @@ export default function StoreAllocationPage() {
     matrixPending: matrixRequest.loading || (matrix === null && !matrixRequest.error),
     key: suggestionKey,
     loaded: suggestionRequest.data,
-    failed: Boolean(suggestionRequest.error),
+    error: suggestionRequest.error,
   })
   const suggestionPhase = suggestionState.phase
   const suggestionData = suggestionState.phase === 'ready' ? suggestionState.data : null
@@ -351,8 +349,9 @@ export default function StoreAllocationPage() {
     return t(suggestionKey === null ? 'warehouseUi.storeAllocation.legend.suggestRule' : 'warehouseUi.storeAllocation.legend.suggestNone')
   })()
   useEffect(() => {
-    // 只记算好之后的那一句（一定是一段文字）；没取到时的那一句带着「重试」，不记。
-    if (suggestionPhase === 'ready' && typeof suggestionNote === 'string') readyNoteRef.current = suggestionNote
+    // 只记说「按几天算」的那一句（一定是一段文字）。「这一页没有」说的是这一页，带到下一页就说错了，不记；
+    // 没取到时的那一句带着「重试」，也不记。
+    if (suggestionPhase === 'ready' && cover.kind !== 'none' && typeof suggestionNote === 'string') readyNoteRef.current = suggestionNote
   })
 
   // ---- 文案：格子多，翻译好整份传下去 ----

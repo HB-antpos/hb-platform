@@ -439,29 +439,43 @@
 /* 翻页条：左边「本页只看有建议的」和它的说明，右边翻页。
    翻页条有几行只看屏幕有多宽，不看说明有多长：说明放不下就截断（整句在 title 里），
    不然它的字数一变（在算、算好、没取到），翻页条和下面的按钮就跟着上下挪。 */
+/*
+ * 翻页条不折行。翻页的宽度会随页码变（翻到中间的页多出两个省略号，宽出几十像素），
+ * 让它决定折不折行的话，翻页条会一行、两行来回变，底下「生成配货单」跟着上下挪。
+ * 所以勾选框这一边占翻页左边剩下的宽度，放不下就自己截断：先是说明，再是勾选框的字（整句在悬停提示里），
+ * 勾选框本身一直在。连翻页自己都放不下时，它在自己里面折行，和没有勾选框的时候一样。
+ */
 .store-allocation-pager {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px 16px;
   padding: 8px 12px;
   border-top: 1px solid #f0f2f5;
 }
 
-/* 220px 是开关本身要的宽度（英文标签更长）：连它都放不下时（手机宽度），开关和翻页各占一行。 */
 .store-allocation-pager-filter {
   display: flex;
-  flex: 1 1 220px;
+  flex: 1 1 0;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  min-width: 28px;
 }
 
 .store-allocation-pager-filter .ant-checkbox-wrapper {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
+.store-allocation-pager-filter .ant-checkbox-wrapper > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 说明从 0 起分勾选框右边剩下的宽度：勾选框的字放得下时，被截的只有它。 */
 .store-allocation-pager-note {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -469,6 +483,8 @@
 }
 
 .store-allocation-pager-pages {
+  flex: 0 1 auto;
+  min-width: 0;
   margin-left: auto;
 }
 
@@ -538,6 +554,15 @@
   .store-allocation-toolbar-end,
   .store-allocation-footer-actions {
     margin-left: 0;
+  }
+
+  /* 手机宽度：勾选框单独一行，翻页在下面（这个宽度下翻页自己本来就要折行）。 */
+  .store-allocation-pager {
+    flex-wrap: wrap;
+  }
+
+  .store-allocation-pager-filter {
+    flex-basis: 100%;
   }
 }
 

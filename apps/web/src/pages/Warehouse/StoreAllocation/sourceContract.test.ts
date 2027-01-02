@@ -57,14 +57,16 @@ assert.ok(submit.includes('if (!confirmLines || submitting) return'), '提交中
 assert.ok(page.includes('const suggestionKey = productCodes.length > 0 ? JSON.stringify([productCodes, version, suggestionVersion]) : null'))
 assert.match(
   page,
-  /useKeyedRequest\(\s*suggestionKey,[\s\S]{0,240}?key: suggestionKey \?\? '',\s*data: await getAllocationSuggestions\(productCodes, signal\),\s*\}\),\s*active,\s*\)/,
-  '取回来的建议量要带上它是用哪个键取的',
+  /useKeyedRequest\(\s*suggestionKey,[\s\S]{0,240}?\(signal\) => loadKeyedSuggestions\(suggestionKey \?\? '', \(\) => getAllocationSuggestions\(productCodes, signal\)\),\s*active,\s*\)/,
+  '取回来的建议量要带上它是用哪个键取的，没取到时抛的错也带着',
 )
 // 只认「这一页、这一次取的」那一份：矩阵在取的时候、键对不上的时候都先收起来（判断在 resolveSuggestions 里，有单独的测试）。
 assert.match(
   page,
-  /resolveSuggestions\(\{\s*matrixPending: matrixRequest\.loading \|\| \(matrix === null && !matrixRequest\.error\),\s*key: suggestionKey,\s*loaded: suggestionRequest\.data,\s*failed: Boolean\(suggestionRequest\.error\),\s*\}\)/,
+  /resolveSuggestions\(\{\s*matrixPending: matrixRequest\.loading \|\| \(matrix === null && !matrixRequest\.error\),\s*key: suggestionKey,\s*loaded: suggestionRequest\.data,\s*error: suggestionRequest\.error,\s*\}\)/,
 )
+// 「没取到」不能只看请求上有没有错：那个错不带键，要晚一次渲染才清，翻到下一页的头一帧会被当成这一页没取到。
+assert.ok(!/Boolean\(suggestionRequest\.error\)|suggestionRequest\.error\s*(!==|!=|===|==)\s*null/.test(page), '没取到也要认键，交给 resolveSuggestions 判断')
 assert.ok(page.includes("const suggestionData = suggestionState.phase === 'ready' ? suggestionState.data : null"))
 assert.ok(page.includes('indexSuggestions(suggestionData, storeCodes, productCodes)'), '不在这一页、不在列里的建议不要')
 assert.ok(!/suggestionRequest\.(loading|reload)\b/.test(page), '不靠请求的加载中标记判断建议量是不是这一页的：它比键晚一拍')
@@ -110,7 +112,8 @@ for (const key of ['label', 'hint', 'count', 'none', 'pending', 'failed', 'empty
 // 版面不能跟着建议量的状态上下挪（整页的高度是按表格上面、下面各留多少算死的）：
 // 1）图例里那一句重新算的时候照着上一次算好的不动，第一次进来才写「正在算…」——换成短句图例会少一行；
 assert.ok(page.includes("if (suggestionPhase === 'pending') return readyNoteRef.current ?? t('warehouseUi.storeAllocation.legend.suggestLoading')"))
-assert.ok(page.includes("if (suggestionPhase === 'ready' && typeof suggestionNote === 'string') readyNoteRef.current = suggestionNote"))
+// 只记说「按几天算」的那一句：「这一页没有」说的是这一页，不能带到下一页去。
+assert.ok(page.includes("if (suggestionPhase === 'ready' && cover.kind !== 'none' && typeof suggestionNote === 'string') readyNoteRef.current = suggestionNote"))
 // 2）「本页只看有建议的」开着时表格不跟着筛出的行数变矮，合计行也一直在（这一页有商品就在）；
 assert.ok(page.includes("className={suggestedOnly ? 'store-allocation-table is-page-filtered' : 'store-allocation-table'}"))
 assert.ok(page.includes('summary={() => (matrixItems.length === 0 ? null : ('))
@@ -165,6 +168,22 @@ assert.ok(
 // 3）翻页条上那句说明放不下就截断、不折行：它的字数跟着建议量的状态变。
 assert.match(css, /\.store-allocation-pager-note \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;[^}]*\}/)
 assert.ok(pager.includes('className="store-allocation-muted store-allocation-pager-note"') && pager.includes('title={suggestedOnlyNote ?? undefined}'))
+// 4）翻页条不折行：翻页的宽度随页码变（翻到中间的页多出两个省略号），让它决定折不折行的话，
+//    翻页条会一行、两行来回变，底下的按钮跟着上下挪。勾选框那一边占剩下的宽度，放不下就自己截断。
+const desktopCss = css.slice(0, css.indexOf('@media (max-width: 767px)'))
+const pagerRule = /\.store-allocation-pager \{([^}]*)\}/.exec(desktopCss)?.[1] ?? ''
+assert.ok(pagerRule.includes('display: flex;') && !pagerRule.includes('flex-wrap'), '翻页条在电脑上不折行')
+assert.match(desktopCss, /\.store-allocation-pager-filter \{[^}]*flex: 1 1 0;[^}]*min-width: 28px;[^}]*\}/, '勾选框那一边从 0 起分剩下的宽度，至少留住勾选框本身')
+assert.match(desktopCss, /\.store-allocation-pager-note \{[^}]*flex: 1 1 0;[^}]*min-width: 0;/, '说明先让：勾选框的字放得下时不截')
+assert.match(
+  desktopCss,
+  /\.store-allocation-pager-filter \.ant-checkbox-wrapper > span:last-child \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;[^}]*\}/,
+  '实在放不下时勾选框的字也截断，勾选框本身一直在',
+)
+// 手机宽度：勾选框单独一行，翻页在下面（那里翻页自己本来就会折行）。
+const phoneCss = css.slice(css.indexOf('@media (max-width: 767px)'), css.indexOf('@media (prefers-reduced-motion'))
+assert.match(phoneCss, /\.store-allocation-pager \{\s*flex-wrap: wrap;\s*\}/)
+assert.match(phoneCss, /\.store-allocation-pager-filter \{\s*flex-basis: 100%;\s*\}/)
 // 样式是全局的：类名都带本页前缀，不会碰到别的页面。
 // 先去掉注释和声明块，只剩选择器，再逐条看：每条选择器都要从本页的类开始（后面再接 antd 的类、状态类都可以）。
 const selectors = css
