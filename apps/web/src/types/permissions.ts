@@ -58,9 +58,11 @@ export const P = {
     Reopen: 'StorePacking.Reopen',
   },
   // 分店库存：View / Receive 默认给店长和订货账号，只对所属分店有效；Manage 看全部分店、改设置（后端按别名自动有 View，没有入库）。
+  // Reorder 是供应商订货推荐，同样默认给店长和订货账号；改订货参数、门槛、排除、最小订货量要 Manage（按别名自动有 Reorder）。
   Inventory: {
     View: 'Inventory.View',
     Receive: 'Inventory.Receive',
+    Reorder: 'Inventory.Reorder',
     Manage: 'Inventory.Manage',
   },
   Warehouse: {

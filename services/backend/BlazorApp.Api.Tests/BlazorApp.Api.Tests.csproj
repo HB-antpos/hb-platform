@@ -73,6 +73,7 @@
     <Compile Include="StoreReorderOpportunityTests.cs" />
     <Compile Include="ProductOrderInnerTests.cs" />
     <Compile Include="StoreReorderAccessTests.cs" />
+    <Compile Include="StoreReorderWebMenuTests.cs" />
     <Compile Include="StoreReorderWorkerTests.cs" />
     <Compile Include="StoreReorderSqlServerTests.cs" />
     <Compile Include="PackBlankCartonTests.cs" />

@@ -30,6 +30,7 @@ namespace BlazorApp.Api.Tests;
 /// 时钟停在悉尼 2026-12-07 13:00；账号 staff 关联 1002、1003 两家店，1002 启用了库存。
 /// 菜单里的那一项由网页后台、员工 App 各自的改动登记（连同各自的页面），所以是分部类：
 /// 它们各加一个分部文件，测自己菜单里那一项；这里测的是闸门问的那个判断。
+/// 网页后台的那一项已经登记，见 StoreReorderWebMenuTests.cs；员工 App 的还没有。
 /// </summary>
 public sealed partial class StoreReorderAccessTests : IDisposable
 {
@@ -236,14 +237,14 @@ public sealed partial class StoreReorderAccessTests : IDisposable
     }
 
     [Theory]
-    // 这一批只有后端：网页后台、员工 App 的菜单里都还没有这一项（各自的改动连同页面一起登记）。
-    // 在那之前，就算分店启用了库存、店员打了卡，谁的菜单都和闸门不认识这个入口时一字不差——包括给在班店员补临时入口的那一步。
+    // 员工 App 的菜单里还没有这一项（App 的改动连同页面一起登记）。
+    // 在那之前，就算分店启用了库存、店员打了卡，谁的 App 菜单都和闸门不认识这个入口时一字不差——包括给在班店员补临时入口的那一步。
     [InlineData("Admin", null)]
     [InlineData("WarehouseManager", Permissions.Inventory.Manage)]
     [InlineData("StoreManager", Permissions.Inventory.Reorder)]
     [InlineData("Order", Permissions.Inventory.Reorder)]
     [InlineData("StoreStaff", null)]
-    public async Task 菜单里还没登记这一项时_启用了库存的店_谁的菜单都和原来一字不差(string role, string? permission)
+    public async Task 员工App菜单里还没登记这一项时_启用了库存的店_谁的App菜单都和原来一字不差(string role, string? permission)
     {
         SetRole(role == "Admin" ? Permissions.SuperAdminRoleNames[0] : role);
         if (permission != null)
@@ -252,7 +253,6 @@ public sealed partial class StoreReorderAccessTests : IDisposable
         }
         _host.AddPunch("ClockIn", "09:00");
 
-        Assert.Equal(Json(await WebMenuAsync(withEntry: false)), Json(await WebMenuAsync()));
         Assert.Equal(Json(await AppMenuAsync(temporaryAccess: true, withEntry: false)), Json(await AppMenuAsync(temporaryAccess: true)));
         Assert.Equal(Json(await AppMenuAsync(temporaryAccess: false, withEntry: false)), Json(await AppMenuAsync(temporaryAccess: false)));
     }
@@ -314,6 +314,44 @@ public sealed partial class StoreReorderAccessTests : IDisposable
 
         _permissions.Clear();
         Assert.Equal(403, Assert.IsType<ObjectResult>(await controller.GetStores()).StatusCode);
+    }
+
+    [Fact]
+    public async Task 控制器_重新计算不跟着请求取消_网关先断开了也接着算完_出错照样按服务器出错处理()
+    {
+        _permissions.Add(Permissions.Inventory.Reorder);
+        var commands = new Mock<IStoreReorderCommandService>();
+        // 只认「不会被取消」的信号：把请求的取消信号传下去的话，这里对不上，下面的断言会失败。
+        commands
+            .Setup(service => service.RefreshAsync(
+                It.IsAny<StoreReorderOperator>(), "1002", It.Is<CancellationToken>(token => !token.CanBeCanceled)))
+            .ReturnsAsync(StoreInventoryResult<ReorderOverviewDto>.Fail(409, StoreReorderErrorCodes.JustRefreshed, "刚算过"));
+        commands
+            .Setup(service => service.RefreshAsync(It.IsAny<StoreReorderOperator>(), "boom", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("算到一半出错"));
+        var queries = new Mock<IStoreReorderQueryService>();
+        queries
+            .Setup(service => service.GetInnerAsync(It.IsAny<StoreReorderOperator>(), "P1", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        await using var chain = CreateChain();
+        // 算得久，网关等不及先断开了：请求的取消信号已经亮了。
+        chain.HttpContext.RequestAborted = new CancellationToken(canceled: true);
+        var controller = new StoreReorderController(
+            chain.Access, queries.Object, commands.Object, NullLogger<StoreReorderController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = chain.HttpContext },
+        };
+
+        // 重新计算照常走完，拿到的是业务结果（页面上说的「还在算」才是真的）。
+        var refreshed = Assert.IsType<ObjectResult>(await controller.Refresh(new ReorderStoreRequest { StoreCode = "1002" }));
+        Assert.Equal(409, refreshed.StatusCode);
+        Assert.Contains(StoreReorderErrorCodes.JustRefreshed, refreshed.Value!.ToString());
+        // 断开之后算出错：不是「客户端自己走了」，照样按服务器出错处理，进错误日志。
+        var failed = Assert.IsType<ObjectResult>(await controller.Refresh(new ReorderStoreRequest { StoreCode = "boom" }));
+        Assert.Equal(500, failed.StatusCode);
+        // 查询仍然跟着请求取消：客户端走了不算出错。
+        Assert.IsType<EmptyResult>(await controller.GetInner("P1", chain.HttpContext.RequestAborted));
     }
 
     // ---- 搭链路 ----
