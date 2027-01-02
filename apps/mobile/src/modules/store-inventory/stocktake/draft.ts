@@ -9,6 +9,7 @@ import type {
   CountSummary,
   EntryInput,
   EntryMode,
+  EntryOrder,
   EntryResult,
   EntryStatus,
   MissingDecision,
@@ -37,12 +38,10 @@ export interface EntryProblem {
 }
 
 /** 一条录入，从按下「确定」那一刻存到服务器答复为止。 */
-export interface PendingEntry {
+export interface PendingEntry extends EntryOrder {
   entryId: string;
   /** 录入那一刻手机上的时间（毫秒） */
   enteredAt: number;
-  /** 最早能按几点算，见 settleAttempt；没有就是 enteredAt */
-  notBefore?: number;
   mode: EntryMode;
   quantity: number;
   /** 人填的箱内件数；没有 = 按打包记录自动算 */
@@ -74,6 +73,8 @@ export interface CountSheet extends CountDetail {
 
 export interface CountDraft {
   entries: PendingEntry[];
+  /** 下一条录入的编号。录过头一条才有；都传完了也留着，接着往下编 */
+  nextOrder?: EntryOrder;
   unclaimed: PendingUnclaimed[];
   /** 核对时给「上次盘到、这次没盘到」选的，提交之前一直留着 */
   choices: MissingDecision[];
@@ -134,11 +135,6 @@ export function rowKeyOf({ slot, code }: Pick<PendingEntry, "slot" | "code">): s
   return slot ? slotKey(slot) : `code:${code}`;
 }
 
-/** 这条录入按几点算。 */
-function effectiveAt(entry: PendingEntry): number {
-  return Math.max(entry.enteredAt, entry.notBefore ?? entry.enteredAt);
-}
-
 /**
  * 盘到现在一共有哪些行。没传上去的录入按录的先后接在服务器的行后面重放：add 累加、set 覆盖、remove 去掉。
  * 要人处理的不算在内。刚录的排最前面。
@@ -189,7 +185,7 @@ export function remainingExpected(sheet: CountSheet | null, lines: readonly Draf
 }
 
 // ---- 队列 ----
-// 谁先谁后只看排队的位置。时刻会往后挪（见 settleAttempt），不能拿来比。
+// 谁先谁后只看排队的位置，传上去就是序号。不能拿时刻比：手机的钟会中途对准。
 
 /** 接口一次最多收这么多条。 */
 const ENTRIES_PER_REQUEST = 100;
@@ -203,27 +199,19 @@ function productCodesOf({ slot, problem }: PendingEntry): string[] | undefined {
   return [problem.product, ...problem.candidates].flatMap((product) => product?.productCode ?? []);
 }
 
-/**
- * 两条录入的先后要不要紧。同一格的要紧。断网时只记了条码的、还没选子项的，说不准是不是同一格：
- * 都是累加就无所谓谁先谁后，有重数或者删除就当它是同一格。
- */
-function mustKeepOrder(left: PendingEntry, right: PendingEntry): boolean {
-  if (!left.problem && !right.problem) {
-    if (rowKeyOf(left) === rowKeyOf(right)) return true;
-    if (left.slot && right.slot) return false;
-  }
-  if (left.mode === "add" && right.mode === "add") return false;
-  const [mine, others] = [productCodesOf(left), productCodesOf(right)];
+/** 前后两条录入的先后要不要紧。都是累加就无所谓谁先谁后；有重数或者删除的，可能记到同一个商品就要紧。 */
+function mustKeepOrder(before: PendingEntry, entry: PendingEntry): boolean {
+  if (before.mode === "add" && entry.mode === "add") return false;
+  const [mine, others] = [productCodesOf(before), productCodesOf(entry)];
   // 前面那条不会再记进这张单了：不用等它。
   if (mine?.length === 0) return false;
   return !mine || !others || mine.some((code) => others.includes(code));
 }
 
-/** 新录的一条接到队尾。 */
-export function appendEntry(draft: CountDraft, entry: PendingEntry): CountDraft {
-  // 手机的钟往回拨过的话，先录的那条看起来反而更晚：后录的跟着它算，不能排到它前面。
-  const latest = Math.max(...draft.entries.filter((item) => mustKeepOrder(item, entry)).map(effectiveAt));
-  return { ...draft, entries: [...draft.entries, latest > entry.enteredAt ? { ...entry, notBefore: latest } : entry] };
+/** 新录的一条编上号，接到队尾。草稿的编号就用它头一条录入的编号，一样不会重。 */
+export function appendEntry(draft: CountDraft, entry: Omit<PendingEntry, keyof EntryOrder>): CountDraft {
+  const order = draft.nextOrder ?? { draftId: entry.entryId, sequence: 1 };
+  return { ...draft, entries: [...draft.entries, { ...entry, ...order }], nextOrder: { ...order, sequence: order.sequence + 1 } };
 }
 
 /** 在等服务器答复的。要人处理的不算，它们不会自己再传。 */
@@ -256,17 +244,17 @@ export function refusedUnclaimed(draft: CountDraft): PendingUnclaimed[] {
 }
 
 /**
- * 这一次传哪些。先后要紧的一次只传最前面的一条，得到答复了才轮到下一条：没收到答复的可能还在路上，手机早就放弃了的，
- * 信号回来照样会送到；要是后录的先记下、它才到，「录 10，马上重数成 8」就变成 18。有了答复，它再迟到服务器也只当重复。
- * 前面那条还在等人选的也一样要等：选好之后它是按原来录的时刻补进去的。
+ * 这一次传哪些。谁先到、到几遍都不要紧，服务器按序号排先后。只有一种要等：前面那条还没定下来是哪一格（只有条码的，
+ * 在等人选的），先后又要紧。后录的先记下了，前面那条选好之后再叠上去，传上去之前屏幕上就多算了一遍。
  */
 export function nextBatch(draft: CountDraft): PendingEntry[] {
   const batch: PendingEntry[] = [];
-  const earlier: PendingEntry[] = [];
+  const unsettled: PendingEntry[] = [];
   for (const entry of draft.entries) {
-    if (!entry.problem && !earlier.some((before) => mustKeepOrder(before, entry))) batch.push(entry);
+    const isReady = !entry.problem && !unsettled.some((before) => mustKeepOrder(before, entry));
+    if (isReady) batch.push(entry);
     if (batch.length === ENTRIES_PER_REQUEST) break;
-    earlier.push(entry);
+    if (!isReady || !entry.slot) unsettled.push(entry);
   }
   return batch;
 }
@@ -278,43 +266,20 @@ export function canSend(draft: CountDraft): boolean {
 
 /** 手机只报「多少秒之前录的」，不报几点：手机的钟可能不准，由服务器按自己的钟倒推。 */
 export function toEntryInput(entry: PendingEntry, now: number): EntryInput {
-  const { entryId, slot, code, mode, quantity, boxQuantity } = entry;
+  const { entryId, draftId, sequence, slot, code, mode, quantity, boxQuantity } = entry;
   return {
     entryId,
+    draftId,
+    sequence,
     ...(slot ? { productCode: slot.productCode, setCodeId: slot.setCodeId } : { code }),
     mode,
     quantity,
     boxQuantity,
-    // 接口收整数。只舍不入：后录的宁可算晚半秒，也不能排到先录的前面。
-    secondsAgo: Math.max(0, Math.floor((now - effectiveAt(entry)) / 1000)),
+    secondsAgo: Math.max(0, Math.floor((now - entry.enteredAt) / 1000)),
   };
 }
 
 const isStored = (status: EntryStatus) => status === "saved" || status === "duplicate";
-
-/**
- * 得到了答复，把先后要紧的、后录的往后挪到一定不会排到前面去的时刻。服务器按「自己处理的那一刻 − 几秒之前」倒推，
- * 所以传得慢的一条会被算晚：最多晚整个请求的时长，也不会晚过收到答复的那一刻。平时请求很快，挪不到一两秒。
- * 答复说「重复」的，是以前哪一次传的记下的，那一次可能刚刚才到：只能按收到答复的那一刻算。
- */
-export function settleAttempt(draft: CountDraft, results: readonly EntryResult[], sentAt: number, endedAt: number): CountDraft {
-  const answers = new Map(results.map((result) => [result.entryId, result]));
-  /** 排在前面、刚记下的，和服务器最晚把它记成几点 */
-  const stored: { entry: PendingEntry; latest: number }[] = [];
-  const entries = draft.entries.map((entry) => {
-    const notBefore = Math.max(...stored.filter((before) => mustKeepOrder(before.entry, entry)).map((before) => before.latest));
-    const answer = answers.get(entry.entryId);
-    if (answer && isStored(answer.status)) {
-      stored.push({
-        // 只有条码的，看答复才知道记到了哪一格：别的商品不用跟着挪。
-        entry: answer.line ? { ...entry, slot: slotOfLine(answer.line) } : entry,
-        latest: answer.status === "duplicate" ? endedAt : Math.min(endedAt, effectiveAt(entry) + (endedAt - sentAt) + 1000),
-      });
-    }
-    return notBefore > effectiveAt(entry) ? { ...entry, notBefore } : entry;
-  });
-  return { ...draft, entries };
-}
 
 /** 服务器的答复并进来：存上的移出队列、行换成最新的；没存上的留着，写明原因等人处理。没答复到的原样留着。 */
 export function applyResults(

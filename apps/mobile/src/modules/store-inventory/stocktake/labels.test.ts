@@ -98,7 +98,7 @@ test("别的区域：之后卖过的写卖了几件；另有进出的提醒去�
 
 test("要处理的、待认领的：不认识的情况照服务器的话说，没有话就说没收下", () => {
   const problem = (status: EntryProblem["status"], message?: string) =>
-    problemLabel({ entryId: "e", enteredAt: 0, mode: "add", quantity: 1, problem: { status, message, candidates: [] } }, t);
+    problemLabel({ entryId: "e", draftId: "d", sequence: 1, enteredAt: 0, mode: "add", quantity: 1, problem: { status, message, candidates: [] } }, t);
   assert.equal(problem("choose-child"), "是套装，还没选是哪个子项");
   assert.equal(problem("choose-product"), "对上了几个商品，还没选");
   assert.equal(problem("not-found"), "系统不认识这个码");

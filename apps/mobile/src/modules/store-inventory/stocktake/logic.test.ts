@@ -34,7 +34,7 @@ test("换顺序：只和挨着的换，停用的不参与，到头了就不动",
 });
 
 test("手机上没盘完的：服务器上列着的不重复；已经提交、手机上又没剩下的不再列", () => {
-  const entry: PendingEntry = { entryId: "e1", enteredAt: 0, mode: "add", quantity: 1, code: "931" };
+  const entry: PendingEntry = { entryId: "e1", draftId: "d1", sequence: 1, enteredAt: 0, mode: "add", quantity: 1, code: "931" };
   const stateOf = (countGuid: string, storeCode: string, status: CountStatus, entries: PendingEntry[] = []): CountState => ({
     local: { countGuid, storeCode, startedAt: `${TODAY}T09:00:00` },
     sheet: { ...countDetailOf({ count: countOf({ countGuid, status }) }), products: [] },

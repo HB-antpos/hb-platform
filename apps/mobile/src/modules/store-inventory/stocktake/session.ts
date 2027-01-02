@@ -15,7 +15,6 @@ import {
   mergeChoices,
   nextBatch,
   refusedUnclaimed,
-  settleAttempt,
   toEntryInput,
   waitingUnclaimed,
   type CountDraft,
@@ -184,10 +183,9 @@ export function createStocktakeSession(deps: SessionDeps) {
     for (;;) {
       const batch = nextBatch(state.counts[countGuid]?.draft ?? EMPTY_DRAFT);
       if (batch.length === 0 || !deps.isCurrent()) return;
-      const sentAt = deps.now();
-      const { count, results } = await deps.api.saveEntries(countGuid, batch.map((entry) => toEntryInput(entry, sentAt)));
-      const endedAt = deps.now();
-      await edit(countGuid, ({ sheet, draft }) => applyResults(sheet, settleAttempt(draft, results, sentAt, endedAt), count, results));
+      const now = deps.now();
+      const { count, results } = await deps.api.saveEntries(countGuid, batch.map((entry) => toEntryInput(entry, now)));
+      await edit(countGuid, ({ sheet, draft }) => applyResults(sheet, draft, count, results));
       const answered = new Set(results.map((result) => result.entryId));
       // 一条都没答复，再传还是一样：停下来，不然会一直空转。
       if (!batch.some((entry) => answered.has(entry.entryId))) throw new Error();
@@ -336,7 +334,7 @@ export function createStocktakeSession(deps: SessionDeps) {
   // ---- 录入 ----
 
   async function record(countGuid: string, entry: NewEntry): Promise<void> {
-    const pending: PendingEntry = { ...entry, entryId: deps.newId(), enteredAt: deps.now() };
+    const pending = { ...entry, entryId: deps.newId(), enteredAt: deps.now() };
     await edit(countGuid, ({ draft }) => ({ draft: appendEntry(draft, pending) }));
     void sync();
   }

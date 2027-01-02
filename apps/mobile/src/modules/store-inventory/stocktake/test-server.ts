@@ -1,5 +1,5 @@
 // 测试用的小服务器，照后端 StocktakeCountService 的规则记录入：同一格里按编号去重、按录入时刻先后重放，
-// 时刻是「处理到这一条的那一刻 − 几秒之前」。另外能断网、丢响应、变慢、报错。
+// 时刻是「处理到这一条的那一刻 − 几秒之前」，同一份草稿的再按序号摆正。另外能断网、丢响应、变慢、报错。
 import { AxiosError, type AxiosResponse } from "axios";
 import { lookupKnownCode } from "./codes";
 import { slotKey } from "./draft";
@@ -7,19 +7,24 @@ import { countLineOf, countOf } from "./test-data";
 import type { SessionDeps } from "./session";
 import type { CountDetail, CountLine, CountProduct, EntryInput, EntryResult, ExpectedProduct, Unclaimed } from "./types";
 
-interface Recorded {
-  entryId: string;
-  mode: EntryInput["mode"];
-  quantity: number;
-  boxQuantity?: number;
+interface Recorded extends Pick<EntryInput, "entryId" | "draftId" | "sequence" | "mode" | "quantity" | "boxQuantity"> {
   at: number;
+}
+
+/** 照后端 StocktakeEntryLog.Add：同一份草稿的只看序号，时刻对不上就挪到前后两条之间，排在后录的前面。 */
+function addTo(history: readonly Recorded[], entry: Recorded): Recorded[] {
+  const isSameDraft = (other: Recorded) => entry.draftId !== undefined && other.draftId === entry.draftId;
+  const earlier = history.filter((other) => isSameDraft(other) && other.sequence! < entry.sequence!).at(-1);
+  const laterIndex = history.findIndex((other) => isSameDraft(other) && other.sequence! > entry.sequence!);
+  const at = Math.min(Math.max(entry.at, earlier?.at ?? entry.at), history[laterIndex]?.at ?? Infinity);
+  return history.toSpliced(laterIndex < 0 ? history.length : laterIndex, 0, { ...entry, at });
 }
 
 export const networkError = () => new AxiosError("Network Error", "ERR_NETWORK");
 export const rejection = (status: number, errorCode: string) =>
   new AxiosError("x", "ERR_BAD_REQUEST", undefined, undefined, { status, data: { success: false, errorCode, message: errorCode } } as AxiosResponse);
 
-/** 手机和服务器用同一个钟；测试自己往前拨。 */
+/** 测试自己往前拨。 */
 export function createClock(start = Date.parse("2027-01-01T04:00:00Z")) {
   const clock = { now: start, advance: (ms: number) => { clock.now += ms; } };
   return clock;
@@ -73,8 +78,9 @@ export function createTestServer(clock: ReturnType<typeof createClock>, products
     const line = () => lines().find((item) => slotKey(item) === key);
     if (history.some((item) => item.entryId === entry.entryId)) return { ...base, status: "duplicate", line: line() };
     if (server.status !== "in-progress") return { ...base, status: "closed", message: "这张盘点单已经提交" };
-    const { entryId, mode, quantity, boxQuantity, secondsAgo } = entry;
-    slots.set(key, { ...slot, history: [...history, { entryId, mode, quantity, boxQuantity, at: processedAt - secondsAgo * 1000 }] });
+    const { entryId, draftId, sequence, mode, quantity, boxQuantity, secondsAgo } = entry;
+    const recorded = { entryId, draftId, sequence, mode, quantity, boxQuantity, at: processedAt - secondsAgo * 1000 };
+    slots.set(key, { ...slot, history: addTo(history, recorded) });
     return { ...base, status: "saved", line: line() };
   }
 
