@@ -42,6 +42,10 @@ public sealed class StoreStocktakeAfterwardsTests : IDisposable
         Assert.True(undone.Success, undone.Message);
     }
 
+    private void FillInboundDate(string invoice, DateTime date) =>
+        _data.Db.Updateable<StoreLocalSupplierInvoice>()
+            .SetColumns(row => row.InboundDate == date).Where(row => row.InvoiceGUID == invoice).ExecuteCommand();
+
     /// <summary>几个商品启用前就各有几件，都没盘过。</summary>
     private void AddProductsWithStock(decimal quantity, params string[] productCodes)
     {
@@ -86,11 +90,41 @@ public sealed class StoreStocktakeAfterwardsTests : IDisposable
 
         // 撤销之后人另外填了入库日期的，以填的为准。
         await UndoAsync("invoice", invoice, "wrong-quantity");
-        var filled = At(12, 30);
-        _data.Db.Updateable<StoreLocalSupplierInvoice>()
-            .SetColumns(row => row.InboundDate == filled).Where(row => row.InvoiceGUID == invoice).ExecuteCommand();
+        FillInboundDate(invoice, At(12, 30));
         await ReceiveAsync("invoice", invoice);
         Assert.Equal((54m, 34m, 5m), (Quantity("P1"), Quantity("P2"), Quantity("NEW")));
+    }
+
+    [Theory]
+    [InlineData(12, 30, 1, 5)] // 没人动过，预填的那天还没到
+    [InlineData(1, 6, 1, 5)] // 没人动过，预填的那天已经过了
+    [InlineData(12, 30, 1, 8)] // 又改成另一个以后的日期：货早就到了，那不是到货的日子
+    [InlineData(12, 30, 12, 28)] // 改成货真到的那天
+    public async Task 入库日期预填的是以后某天_货提前到了_撤销改好再入_也照原来那一刻算(int redoMonth, int redoDay, int month, int day)
+    {
+        AddProductsWithStock(14, "P1");
+        var invoice = _data.AddInvoice(At(12, 27), [("P1", 24m)], inboundDate: At(1, 5));
+        await _shop.MoveToAsync(At(12, 28, 10));
+        await ReceiveAsync("invoice", invoice);
+        await _shop.MoveToAsync(At(12, 29, 10));
+        await _shop.CountAsync(await _shop.AddAreaAsync("过道 3"), ("9P1", 38m));
+
+        // 撤销把入库日期还原成预填的那一天：和入库那一刻对不上，但不是人另填的。
+        await _shop.MoveToAsync(At(redoMonth, redoDay, 10));
+        await UndoAsync("invoice", invoice, "wrong-quantity");
+        Assert.Equal(At(1, 5), _data.Invoice(invoice).InboundDate);
+        FillInboundDate(invoice, At(month, day));
+        await ReceiveAsync("invoice", invoice);
+        Assert.Equal(38m, Quantity("P1"));
+        Assert.Equal(At(12, 28, 10), _data.Movements(invoice).Single(row => !row.IsReversal && !row.IsReversed).EffectiveAt);
+        Assert.Equal(At(12, 28), _data.Invoice(invoice).InboundDate);
+
+        // 人另外填了一个到货的日子，还是以填的为准。
+        await _shop.MoveToAsync(At(redoMonth, redoDay, 11));
+        await UndoAsync("invoice", invoice, "wrong-quantity");
+        FillInboundDate(invoice, At(12, 30));
+        await ReceiveAsync("invoice", invoice);
+        Assert.Equal(62m, Quantity("P1"));
     }
 
     [Fact]

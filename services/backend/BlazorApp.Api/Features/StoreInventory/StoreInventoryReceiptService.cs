@@ -244,7 +244,7 @@ internal sealed class StoreInventoryReceiptService(
         // 进货单后来才匹配好的行，货是和第一次那批一起到的，跟第一次的时间走。
         // 签收自动入库的按签收那一刻：订单隔天才标完成、由每小时的任务补的，这中间卖掉的才减得对。
         // 因为「数量不对」撤过、改好再入的，照原来那次的时刻。
-        var redone = active.Count == 0 && !actor.IsAutomatic ? await FindRedoneArrivalAsync(document, setting.StoreCode) : null;
+        var redone = active.Count == 0 && !actor.IsAutomatic ? await FindRedoneArrivalAsync(document, setting.StoreCode, localNow) : null;
         var effectiveAt = document.MovementType == StoreStockMovementTypes.SupplierInvoice && first != null
             ? first.EffectiveAt
             : signedAt
@@ -464,7 +464,7 @@ internal sealed class StoreInventoryReceiptService(
     /// 按现在算的话，中间盘过的商品，这批货已经在实盘数里，会再加一遍。
     /// 别的原因撤的不沿用：点错单是货还没到，货退回去了是要等它再来。
     /// </summary>
-    private async Task<RedoneArrival?> FindRedoneArrivalAsync(StockDocument document, string storeCode)
+    private async Task<RedoneArrival?> FindRedoneArrivalAsync(StockDocument document, string storeCode, DateTime localNow)
     {
         var history = await _db.Queryable<StoreStockMovement>()
             .Where(movement => movement.SourceGuid == document.DocumentGuid && movement.MovementType == document.MovementType && movement.StoreCode == storeCode)
@@ -479,8 +479,13 @@ internal sealed class StoreInventoryReceiptService(
             .Select(movement => movement.ReversesMovementGuid)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var arrival = new RedoneArrival(history.Where(movement => undone.Contains(movement.MovementGuid)).ToList());
-        // 撤销之后又另填了入库日期的，以填的为准。
-        return document.InboundDate is { } filled && filled.Date != arrival.Earliest.Date ? null : arrival;
+        // 撤销之后人又另填了入库日期的，以填的为准。这两种不算另填：还是入库之前那一天的，是撤销时还原的，没人动过
+        // （预填的是以后某天、货提前到了的，和入库那一刻本来就对不上）；填的是以后某天的，货早就到过了，那不是到货的日子。
+        var refilled = document.InboundDate is { } filled
+            && filled.Date <= localNow.Date
+            && filled.Date != arrival.Earliest.Date
+            && filled.Date != arrival.PriorInboundDate?.Date;
+        return refilled ? null : arrival;
     }
 
     /// <summary>被撤掉的那一次入库，各行原来是从哪一刻起算的。分几次签收的订单，每一行的时刻不一样。</summary>
@@ -491,6 +496,9 @@ internal sealed class StoreInventoryReceiptService(
             .ToDictionary(line => line.Key, line => line.Min(movement => movement.EffectiveAt));
 
         public DateTime Earliest { get; } = undone.Min(movement => movement.EffectiveAt);
+
+        /// <summary>那一次入库之前，单据上填的入库日期。</summary>
+        public DateTime? PriorInboundDate { get; } = undone.First().PriorInboundDate;
 
         /// <summary>改单时新加的行，货也是和那一批一起到的。</summary>
         public DateTime Of(ReceiptDraft draft) => _byLine.GetValueOrDefault(Key(draft.LineGuid, draft.SetCodeId), Earliest);
