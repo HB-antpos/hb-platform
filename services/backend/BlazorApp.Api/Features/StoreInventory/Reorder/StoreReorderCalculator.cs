@@ -221,20 +221,18 @@ internal sealed class StoreReorderCalculator(
             {
                 continue;
             }
-            // 当前库存和来源只从库存的读取入口拿：套装是各子项合计折成套，来源取子项里最不可信的那种。
-            var stock = StockFigures.BuildItem(stockProduct, stocks.GetValueOrDefault(code) ?? [], null);
-            var hasStock = stock.Source != StoreInventoryCodes.NoStock;
+            // 当场刷新（StoreReorderOnOrderRefresher）读库存用的也是这一个入口。
+            var stock = ReorderStock.Read(stockProduct, stocks.GetValueOrDefault(code) ?? []);
             var forecast = plan.Forecasts.GetValueOrDefault(code) ?? SalesForecast.None;
-            if (!hasStock && forecast.RecentQuantity <= 0)
+            if (stock.Quantity == null && forecast.RecentQuantity <= 0)
             {
                 continue;
             }
             var parameters = plan.Settings.For(product.SupplierCode);
             var pending = onOrder.GetValueOrDefault(code) ?? OnOrder.None;
             var inner = plan.Inners.GetValueOrDefault(code, 1);
-            decimal? stockQuantity = hasStock ? (stockProduct.IsSet ? stock.SetQuantity : stock.Quantity) ?? 0m : null;
             if (StoreReorderRules.Decide(
-                    stockQuantity, forecast.ForecastDaily, parameters.CoverDays, parameters.LeadSafetyDays, pending.Quantity, inner)
+                    stock.Quantity, forecast.ForecastDaily, parameters.CoverDays, parameters.LeadSafetyDays, pending.Quantity, inner)
                 is not { } decision)
             {
                 continue;
@@ -247,11 +245,11 @@ internal sealed class StoreReorderCalculator(
                 SupplierCode = product.SupplierCode,
                 RunDate = plan.RunDate,
                 Status = decision.Status,
-                StockQuantity = Round2(stockQuantity),
-                StockSource = StoreInventoryCodes.SourceValue(stock.Source) ?? 0,
-                StockConfidence = StoreReorderCodes.ConfidenceValue(stock.Confidence),
+                StockQuantity = Round2(stock.Quantity),
+                StockSource = stock.Source,
+                StockConfidence = stock.Confidence,
                 LastCountedAt = stock.LastCountedAt,
-                ChildCount = stockProduct.Children.Count,
+                ChildCount = stock.ChildCount,
                 OutOfStockChildCount = stock.OutOfStockChildCount,
                 Sales28Days = Round2(forecast.RecentQuantity),
                 LastYearSales28Days = Round2(forecast.LastYearQuantity),
@@ -324,49 +322,6 @@ internal sealed class StoreReorderCalculator(
             }
         }
         return rows;
-    }
-
-    /// <summary>
-    /// 标了「已下单」或取消之后，当场把这几个商品的已订未到和状态改过来，不用等明天重算。
-    /// 库存、预计日均都用重算时存下的数，只有已订未到是现查的。要在拿着这家店的锁的事务里调。
-    /// </summary>
-    public async Task RefreshOnOrderAsync(StoreStockSetting setting, DateTime today, IReadOnlyCollection<string> productCodes)
-    {
-        var storeCode = setting.StoreCode;
-        var codes = StoreInventoryReader.DistinctCodes(productCodes);
-        if (codes.Count == 0)
-        {
-            return;
-        }
-        var onOrder = await _onOrder.LoadAsync(
-            storeCode, today, setting.EnabledDate.Date,
-            await _reader.LoadDocumentsAsync(storeCode), await _reader.LoadProductsAsync(codes), codes);
-        var rows = await _db.Queryable<StoreReorderSuggestion>()
-            .Where(row => row.StoreCode == storeCode && codes.Contains(row.ProductCode))
-            .ToListAsync();
-        foreach (var row in rows)
-        {
-            var pending = onOrder.GetValueOrDefault(row.ProductCode) ?? OnOrder.None;
-            var decision = StoreReorderRules.Decide(
-                row.Status == StoreReorderStatuses.NoStockData ? null : row.StockQuantity ?? 0m,
-                row.ForecastDailySales, row.CoverDays, row.LeadSafetyDays, pending.Quantity, row.MinOrderQuantity);
-            row.OnOrderQuantity = pending.Quantity;
-            row.OnOrderDate = pending.Quantity > 0 ? pending.Since : null;
-            // 这一行本来就是缺货才列出来的，重算不会变成「库存够」；万一是，就当已订够了留着，明天整店重算再清。
-            row.Status = decision?.Status ?? StoreReorderStatuses.Ordered;
-            row.SuggestedQuantity = decision?.SuggestedQuantity ?? 0;
-            await _db.Updateable(row)
-                .UpdateColumns(item => new { item.OnOrderQuantity, item.OnOrderDate, item.Status, item.SuggestedQuantity })
-                .ExecuteCommandAsync();
-        }
-        // 在等货的商品已经算「本店有」，别店好卖里不再列。
-        var ordered = codes.Where(onOrder.ContainsKey).ToList();
-        if (ordered.Count > 0)
-        {
-            await _db.Deleteable<StoreReorderOpportunity>()
-                .Where(row => row.StoreCode == storeCode && ordered.Contains(row.ProductCode))
-                .ExecuteCommandAsync();
-        }
     }
 
     private Task SaveRunAsync(

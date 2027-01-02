@@ -70,6 +70,7 @@
     <Compile Include="StoreReorderTestDatabase.cs" />
     <Compile Include="StoreReorderRulesTests.cs" />
     <Compile Include="StoreReorderCalculationTests.cs" />
+    <Compile Include="StoreReorderOrderSubmittedTests.cs" />
     <Compile Include="StoreReorderOpportunityTests.cs" />
     <Compile Include="ProductOrderInnerTests.cs" />
     <Compile Include="StoreReorderAccessTests.cs" />

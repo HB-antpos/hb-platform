@@ -32,6 +32,7 @@ internal sealed class SubmitOrderHandler(
     IStoreOrderPlacementGateCoordinator gateCoordinator,
     IStoreOrderPlacementExecutionContext executionContext,
     IOrderNumberGenerator orderNumberGenerator,
+    IStoreOrderSubmittedListener submittedListener,
     ILogger<SubmitOrderHandler> logger
 )
 {
@@ -54,9 +55,10 @@ internal sealed class SubmitOrderHandler(
         var bypassPreorderGate = request.BypassPreorderGate
             || ownerScope.IsWarehouseStaffOnly
             || await executionContext.CanBypassPreorderCompletionAsync();
+        ApiResponse<SubmitStoreOrderResultDto> response;
         try
         {
-            return await gateCoordinator.ExecuteWithProcessGateAsync(
+            response = await gateCoordinator.ExecuteWithProcessGateAsync(
                 storeCode,
                 bypassPreorderGate,
                 "React.SubmitOrder",
@@ -242,6 +244,16 @@ internal sealed class SubmitOrderHandler(
                 Message = "订单提交失败，请稍后重试",
             };
         }
+
+        // 走到这里事务已经结束、门禁已经放开。提交成功的，把订货推荐里这张单上的商品当场刷新，
+        // 它们从现在起算已订未到。这一步放在上面的 try 外面：它自己不抛异常、不跟着请求的取消令牌走、
+        // 有自己的时限，也不改提交的结果，客户端这时断开不会让已经提交的订单被当成没提交。
+        if (response.Success && !string.IsNullOrWhiteSpace(response.Data?.OrderGUID))
+        {
+            await submittedListener.OrderSubmittedAsync(storeCode, response.Data.OrderGUID);
+        }
+
+        return response;
     }
 
     /// <summary>

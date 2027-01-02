@@ -52,7 +52,7 @@
     "noStockNote": "These products have no stock data, so there is no quantity to suggest. Count them first, or check again after the next delivery is received.",
     "waitNote": "There is enough stock to last until the next order. Add a quantity if you want to order these now.",
     "opportunityNote": "Products that sell well in other stores and that this store does not have yet. The first order quantity is estimated from average store sales. You can change it.",
-    "warehouseOrderNote": "After a warehouse order is submitted, the quantities here only drop at the next update (early each morning). Don't add products you've already ordered today."
+    "warehouseOrderNote": "Once you submit an order, the quantities here drop right away. Stock that head office allocates directly, or quantities the warehouse changes later, only count from the next update (early each morning)."
   },
   "tab": {
     "order": "To order {{total}}",
@@ -176,7 +176,7 @@
     "placed": "Marked as ordered. It lapses on {{date}} if nothing is delivered.",
     "cart": "Add to cart",
     "cartProgress": "Adding to cart {{done}} / {{total}}",
-    "cartDone": "Added to the cart. Once the order is submitted, it counts as on order from the next update (early each morning).",
+    "cartDone": "Added to the cart. Once the order is submitted, it counts as on order right away.",
     "cartAlreadyThere": "The cart already has these quantities. Nothing more was added.",
     "cartAdded_one": "{{count}} that sells well in other stores is already in the cart",
     "cartAdded_other": "{{count}} that sell well in other stores are already in the cart",

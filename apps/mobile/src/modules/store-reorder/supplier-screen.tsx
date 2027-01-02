@@ -414,7 +414,7 @@ function SupplierOrder({ store, supplier, today, items, opportunityList, cart, m
   const note = tab === "no-stock" ? t("detail.noStockNote")
     : tab === "wait" ? t("detail.waitNote")
     : tab === "opportunity" ? t("detail.opportunityNote")
-    // 仓库的货提交订单后，这里的建议量要等下次重算才减掉（那之前看不出已经订过）：常驻提醒一句，免得当天再订一遍。
+    // 分店自己提交的仓库订单，这里的建议量当场减掉；总部直接配的货、仓库后来改的数量要等下次重算才算进来：常驻说明一句。
     : supplier.isWarehouse ? t("detail.warehouseOrderNote")
     : null;
 
