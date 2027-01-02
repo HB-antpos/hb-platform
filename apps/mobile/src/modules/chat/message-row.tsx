@@ -21,6 +21,9 @@ import { PunchCardView } from "./punch-card";
 import { punchDayKey } from "./punch-day";
 import { PunchDayCardView } from "./punch-day-card";
 import type { RoomRow } from "./room-rows";
+import type { RosterTarget, RosterView } from "./roster";
+import { describeRosterMessageCard, rosterCardOf } from "./roster-card";
+import { RosterMessageCardView } from "./roster-card-views";
 import { TranslationNote } from "./translate-views";
 import type { MessageTranslation } from "./translation";
 import type { ChatMessage, ChatPerson, ChatReply, PendingMessage } from "./types";
@@ -48,8 +51,10 @@ export interface RoomRowContext {
   onOpenFile: (file: ChatFileInfo) => Promise<void>;
   /** 点「某某置顶了一条消息」：跳到被置顶的那条。 */
   onJumpTo: (seq: number) => void;
-  /** 点排班提示后面的「查看」。没有排班可看（不是门店群、还没同步过）时为空，提示就只是一行字。 */
-  onOpenRoster?: () => void;
+  /** 现在的排班（只有门店群有）。群里的排班卡片上每天几人、我的班用它，和顶上那张一致。 */
+  roster?: RosterView;
+  /** 点排班提示后面的「查看」、排班卡片上的「查看排班」。没有排班可看（不是门店群、还没同步过）时为空，提示就只是一行字。 */
+  onOpenRoster?: (target?: RosterTarget) => void;
   /** 译文下面的「收起」和「重试」。 */
   onHideTranslation: (message: ChatMessage) => void;
   onRetryTranslation: (message: ChatMessage) => void;
@@ -88,12 +93,16 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean, trans
     case "notice": {
       const text = row.message.kind === "system" ? describeSystemMessage(t, row.message, myGuid) : describeRecalled(t, row.message, myGuid);
       const pinnedSeq = pinnedSeqOf(row.message);
-      if (rosterWeekOf(row.message) && context.onOpenRoster) {
+      // 同一周后面又出了新的排班卡片：这一条只留一行字，不再给「查看」，要看点新的那张。
+      if (row.superseded) return <Text style={styles.center}>{`${text} · ${t("roster.card.superseded")}`}</Text>;
+      const rosterWeek = rosterWeekOf(row.message);
+      const openRoster = context.onOpenRoster;
+      if (rosterWeek && openRoster) {
         // 「Mia 发布了排班 12/14–12/20 查看」：点「查看」打开排班弹层。
         return (
           <Text style={styles.center}>
             {text}{" "}
-            <Text accessibilityRole="button" onPress={context.onOpenRoster} style={styles.centerLink}>{t("roster.view")}</Text>
+            <Text accessibilityRole="button" onPress={() => openRoster({ weekStart: rosterWeek })} style={styles.centerLink}>{t("roster.view")}</Text>
           </Text>
         );
       }
@@ -104,6 +113,19 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean, trans
         <Text accessibilityRole="button" accessibilityHint={t("pins.open")} onPress={() => context.onJumpTo(pinnedSeq)} style={styles.center}>
           {text}
         </Text>
+      );
+    }
+    case "roster": {
+      const content = rosterCardOf(row.message);
+      // 排行的时候已经确认过有卡片内容，这里只是让类型对上。
+      if (!content) return <Text style={styles.center}>{describeSystemMessage(t, row.message, myGuid)}</Text>;
+      const card = describeRosterMessageCard(t, row.message, content, context.roster, myGuid, new Date());
+      const openRoster = context.onOpenRoster;
+      return (
+        <RosterMessageCardView
+          card={card}
+          onOpen={openRoster && card.canOpen ? () => openRoster({ weekStart: content.weekStart }) : undefined}
+        />
       );
     }
     case "punch": {
