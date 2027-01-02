@@ -2,7 +2,15 @@ import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Text } from "react-native-paper";
 import { PACK_COLORS } from "@/modules/packing/components/pack-ui";
-import { dateLabel, dayLabel, joinParts, movementDocumentLabel, movementLabel, movementOperatorLabel, undoReasonLabel } from "./labels";
+import {
+  dateLabel,
+  dayLabel,
+  movementDocumentLabel,
+  movementLabel,
+  movementOperatorLabel,
+  movementReasonLabel,
+  reversedLabel,
+} from "./labels";
 import { formatSigned, isSaleMovement, timeOf } from "./logic";
 import type { StockMovement } from "./types";
 import { useInventoryText } from "./ui";
@@ -20,12 +28,13 @@ export function MovementRow({ movement, today, right, onPress, expanded }: {
   // 销售是一整天合计，启用前的单据只有日期，都没有几点。
   const hasTime = !isSaleMovement(movement) && !movement.isBeforeEnabled;
   const isUndone = movement.isReversed || movement.isReversal;
+  const reversed = reversedLabel(movement, t);
   const details = [
-    movementDocumentLabel(movement),
+    movementDocumentLabel(movement, t),
     movementOperatorLabel(movement, t),
     movement.isBeforeEnabled && t("movements.beforeEnabled"),
     movement.effectiveDate && t("movements.effectiveFrom", { date: dateLabel(movement.effectiveDate, today, t) }),
-    movement.reason && joinParts(undoReasonLabel(movement.reason, t), movement.note),
+    movementReasonLabel(movement, t),
   ].filter((line): line is string => Boolean(line));
   const content = (
     <>
@@ -36,7 +45,7 @@ export function MovementRow({ movement, today, right, onPress, expanded }: {
       <View style={styles.what}>
         <Text style={[styles.label, isUndone ? styles.undone : null]}>
           {movementLabel(movement, t)}
-          {movement.isReversed ? <Text style={styles.detail}>{`  ${t("movements.reversed")}`}</Text> : null}
+          {reversed ? <Text style={styles.detail}>{`  ${reversed}`}</Text> : null}
         </Text>
         {details.map((line, index) => <Text key={index} style={styles.detail}>{line}</Text>)}
       </View>

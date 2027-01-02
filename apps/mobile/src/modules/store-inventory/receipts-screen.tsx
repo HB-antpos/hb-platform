@@ -1,7 +1,8 @@
-// 入库：还没入完的单据在前，今天入过的跟在后面；另一个页签是全部入过库的。
+// 入库：还没入完的单据在前，今天入过的跟在后面，最底下是没有单据的到货；另一个页签是全部入过库的。
 import { memo, useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { Button, Searchbar, Snackbar, Text } from "react-native-paper";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useRouter, type Href } from "expo-router";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PACK_COLORS, packStyles, SectionTitle, Segmented, Tag } from "@/modules/packing/components/pack-ui";
@@ -19,7 +20,7 @@ import {
   undoneLabel,
 } from "./labels";
 import { formatQuantity, mergePages, openReceiptCount, receiptAction } from "./logic";
-import { receiptHref } from "./routes";
+import { adjustHref, receiptHref } from "./routes";
 import type { InventoryStore, ReceiptDocument } from "./types";
 import { UndoReceiptSheet } from "./undo-receipt-sheet";
 import { InventoryFrame, InventoryStoreGate, ListTail, LoadFailed, useInventoryText } from "./ui";
@@ -109,7 +110,21 @@ function OpenReceipts({ store, onOpen, onUndo, onViewAll }: CardListProps & { on
       renderItem={renderItem}
       empty={<EmptyState title={t("receipts.emptyOpen")} />}
       // 没入完的都列出来了，才接着列今天入过的。
-      tail={<ReceivedToday store={store} onOpen={onOpen} onUndo={onUndo} onViewAll={onViewAll} />}
+      tail={(
+        <View style={styles.tail}>
+          <ReceivedToday store={store} onOpen={onOpen} onUndo={onUndo} onViewAll={onViewAll} />
+          {store.canAdjust ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push(adjustHref(store.storeCode, "other-in") as Href)}
+              style={({ pressed }) => [styles.otherIn, pressed ? styles.pressed : null]}
+            >
+              <MaterialCommunityIcons name="plus" size={18} color={PACK_COLORS.action} />
+              <Text style={[styles.link, styles.otherInText]}>{t("receipts.otherIn")}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      )}
     />
   );
 }
@@ -310,7 +325,22 @@ const styles = StyleSheet.create({
   search: { paddingHorizontal: 12, paddingTop: 10 },
   searchBox: { borderRadius: 8, borderWidth: 1, borderColor: PACK_COLORS.outline, backgroundColor: PACK_COLORS.white },
   searchInput: { fontSize: 15, minHeight: 0 },
+  tail: { gap: 10 },
   today: { gap: 10 },
+  otherIn: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: PACK_COLORS.action,
+  },
+  otherInText: { flexShrink: 1, textAlign: "center" },
   link: { fontSize: 13, lineHeight: 18, fontWeight: "600", color: PACK_COLORS.action },
   pressed: { opacity: 0.6 },
   cardHead: { flexDirection: "row", alignItems: "center", gap: 8 },

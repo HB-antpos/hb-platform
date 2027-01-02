@@ -1,0 +1,66 @@
+{
+  "title": {
+    "leaving": "自用和损耗",
+    "other": "其它出入库"
+  },
+  "kindLabel": "登记哪一种",
+  "placeholder": "扫码，或输入货号、条码",
+  "scanHint": "扫一下商品的码，填几件、为什么，就记上了。",
+  "notFound": "没有这个货号或条码：{{code}}",
+  "notTracked": "这是无码商品，不管库存，不用登记",
+  "stockNow": "当前库存",
+  "quantity": "数量",
+  "quantityOf": "{{item}} 的数量",
+  "decrease": "{{item}}，减 1",
+  "increase": "{{item}}，加 1",
+  "reason": "原因",
+  "note": "备注",
+  "notePlaceholder": "可不填",
+  "photos": "照片",
+  "photosHint": "最多 {{total}} 张，可不拍",
+  "camera": "拍照",
+  "library": "从相册选",
+  "photo": "第 {{index}} 张照片",
+  "photoFailed": "这张没传上去。",
+  "removePhoto": "删掉这张",
+  "after": "提交后库存",
+  "statsOnly": "没有库存数据：只记进统计，不改库存",
+  "startsStock": "现在没有库存数据，登记之后就有了",
+  "submit": "提交{{kind}}",
+  "missing": {
+    "product": "先找到商品",
+    "quantity": "还没填数量",
+    "reason": "还没选原因",
+    "photos": "照片还在传",
+    "failedPhotos": "有照片没传上，重传或删掉"
+  },
+  "done": "已登记：{{kind}} {{product}} {{quantity}} 件",
+  "earlier": "上一次提交其实已经记上了，记的是那一次填的：{{reason}}，{{quantity}} 件。后来改的没记上，要改就先撤销那笔，再重新登记。",
+  "undone": "上一次提交其实记上过，后来被撤销了，所以这次没有再记。要登记的话，请再点一次提交。",
+  "unknown": "没收到回音，不确定记上了没有。再点一次提交不会记两笔；要离开的话，先看看下面「今天登记的」里有没有这一笔。",
+  "conflict": "上一次提交其实已经记上了，下面看得到。现在填的这笔还没记，请再点一次提交。",
+  "today": "今天登记的",
+  "todayTotal_one": "{{count}} 笔",
+  "todayTotal_other": "{{count}} 笔",
+  "empty": "今天还没有登记",
+  "reversed": "已撤销",
+  "photoCount_one": "{{count}} 张照片",
+  "photoCount_other": "{{count}} 张照片",
+  "undo": {
+    "button": "撤销",
+    "label": "撤销：{{product}}",
+    "title": "撤销这笔登记？",
+    "message": "{{product}} {{quantity}} 件：从统计里去掉，库存也改回来。流水里留一条反向记录。",
+    "done": "已撤销"
+  },
+  "switch": {
+    "title": "「{{product}}」还没提交",
+    "message": "换成「{{product}}」的话，刚才填的就没了。",
+    "confirm": "换成这个"
+  },
+  "leave": {
+    "title": "填的还没提交",
+    "message": "现在离开，填的就没了。",
+    "stay": "继续填"
+  }
+}

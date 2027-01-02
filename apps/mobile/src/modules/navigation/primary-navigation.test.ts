@@ -226,6 +226,12 @@ assert.equal(shouldHidePrimaryTabBar("/seasonal-cards"), false, "贺卡任务列
 assert.equal(shouldHidePrimaryTabBar("/store-inventory/receipt"), true, "核对实收页底部是「确认入库」，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/store-inventory/receipts"), false, "入库单据列表仍显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/store-inventory"), false, "库存管理首页仍显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/store-inventory/count"), true, "录数量页底部是数字键盘，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/store-inventory/count-review"), true, "提交前核对底部是提交按钮，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/store-inventory/adjust"), true, "自用损耗登记底部是提交按钮，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/store-inventory/stocktake"), false, "盘点区域仍显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/store-inventory/count-records"), false, "盘点记录仍显示全局底栏，不能被 count 误伤");
+assert.equal(shouldHidePrimaryTabBar("/store-inventory/count-record"), false, "一张盘点单仍显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/policy"), true, "策略编辑底部是保存栏，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/policy/kiosk"), true, "策略分类页同样不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/enroll"), true, "开通新平板底部是「生成开通码」按钮，不显示全局底栏");

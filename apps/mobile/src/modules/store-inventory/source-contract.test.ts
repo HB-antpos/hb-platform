@@ -13,15 +13,22 @@ function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
+/** 各目录里 t() 用的是哪份文案。子目录里 tr() 是各页共用的 storeInventory。 */
+const NAMESPACES = { "": "storeInventory", "stocktake/": "storeStocktake", "adjustments/": "storeStockAdjust" };
+type Directory = keyof typeof NAMESPACES;
+
+/** 源码，键是「子目录/文件名」。测试和测试用的造数、假后端不算。 */
 const sources = new Map(
-  readdirSync(moduleDir)
-    .filter((name) => /\.tsx?$/.test(name) && !/\.test\.ts$/.test(name) && name !== "test-data.ts")
-    .map((name) => [name, stripComments(readFileSync(join(moduleDir, name), "utf8"))]),
+  Object.keys(NAMESPACES).flatMap((directory) =>
+    readdirSync(join(moduleDir, directory))
+      .filter((name) => /\.tsx?$/.test(name) && !/\.test\.ts$/.test(name) && !name.startsWith("test-"))
+      .map((name): [string, string] => [directory + name, stripComments(readFileSync(join(moduleDir, directory, name), "utf8"))])),
 );
 
 type Tree = { [key: string]: string | Tree };
-const locales = { zh: JSON.parse(read("src/locales/zh/screens/storeInventory.json")) as Tree, en: JSON.parse(read("src/locales/en/screens/storeInventory.json")) as Tree };
-const common = { zh: JSON.parse(read("src/locales/zh/common.json")) as Tree, en: JSON.parse(read("src/locales/en/common.json")) as Tree };
+const LANGUAGES = ["zh", "en"] as const;
+const readLocale = (language: string, namespace: string) =>
+  JSON.parse(read(`src/locales/${language}/${namespace === "common" ? "" : "screens/"}${namespace}.json`)) as Tree;
 
 function flatten(tree: Tree, prefix = ""): string[] {
   return Object.entries(tree).flatMap(([key, value]) => (typeof value === "string" ? [prefix + key] : flatten(value, `${prefix}${key}.`)));
@@ -30,12 +37,15 @@ function flatten(tree: Tree, prefix = ""): string[] {
 /** 带单复数的键在文案里是 xxx_one / xxx_other，代码里写 xxx。 */
 const withoutPlural = (key: string) => key.replace(/_(one|other)$/, "");
 
-/** t("…")、tr("…")、fallbackKey: "…" 里写死的键，加上错误码对照表里的。 */
+/** 代码里写死的键，写成「文案文件:键」：t("…")、tr("…")、fallbackKey: "…"，加上错误码对照表里的。 */
 function usedKeys(): Set<string> {
   const keys = new Set<string>();
   for (const [name, code] of sources) {
-    for (const match of code.matchAll(/\b(?:t|tr)\(\s*"([^"]+)"|fallbackKey: "([^"]+)"/g)) keys.add(match[1] ?? match[2]);
-    if (name === "errors.ts") for (const match of code.matchAll(/"(errors\.\w+)"/g)) keys.add(match[1]);
+    const own = NAMESPACES[name.slice(0, name.indexOf("/") + 1) as Directory];
+    const add = (key: string, namespace: string) => keys.add(key.includes(":") ? key : `${namespace}:${key}`);
+    for (const [, call, key] of code.matchAll(/\b(t|tr)\(\s*"([^"]+)"/g)) add(key, call === "t" ? own : "storeInventory");
+    for (const [, key] of code.matchAll(/fallbackKey: "([^"]+)"/g)) add(key, "storeInventory");
+    if (name === "errors.ts") for (const [, key] of code.matchAll(/"(errors\.\w+)"/g)) add(key, "storeInventory");
   }
   return keys;
 }
@@ -49,27 +59,31 @@ test("页面和组件里没有写死的中文", () => {
 
 test("用到的文案键中英文都有，也没有没人用的键", () => {
   const used = usedKeys();
-  assert.ok(used.size > 150, "应当扫到大量文案键");
-  const ours = new Set<string>();
-  for (const key of used) {
-    const isCommon = key.startsWith("common:");
-    const name = key.replace(/^(common|storeInventory):/, "");
+  assert.ok(used.size > 400, "应当扫到大量文案键");
+  for (const language of LANGUAGES) {
+    const available = new Set(["common", ...Object.values(NAMESPACES)].flatMap((namespace) =>
+      flatten(readLocale(language, namespace)).map((key) => `${namespace}:${withoutPlural(key)}`)));
     // salesOrders 的键是打开整张小票时用的，那边有自己的测试。
-    if (key.startsWith("salesOrders:")) continue;
-    for (const lang of ["zh", "en"] as const) {
-      const available = new Set(flatten(isCommon ? common[lang] : locales[lang]).map(withoutPlural));
-      assert.ok(available.has(name), `${lang} 缺少 ${key}`);
-    }
-    if (!isCommon) ours.add(name);
+    const missing = [...used].filter((key) => !key.startsWith("salesOrders:") && !available.has(key));
+    assert.deepEqual(missing, [], `${language} 缺少`);
+    assert.deepEqual([...available].filter((key) => !key.startsWith("common:") && !used.has(key)), [], `${language} 里没人用`);
+    // 唯一拼出来的键：上次盘点是星期几。
+    for (let day = 0; day < 7; day += 1) assert.ok(available.has(`common:dateWheel.weekdays.${day}`));
   }
-  assert.deepEqual(flatten(locales.zh).map(withoutPlural).filter((key) => !ours.has(key)), []);
 });
 
 test("扫码：请求在途只暂停交付，不能写进 enabled", () => {
-  const stocks = sources.get("stocks-screen.tsx") ?? "";
-  const options = /useHidBarcodeScanner\(\{([\s\S]*?)\}\)/.exec(stocks)?.[1] ?? "";
-  assert.match(options, /enabled: focused && !inputFocused && !cameraVisible && !sortVisible,/);
-  assert.match(options, /paused: resolving,/);
+  const expected: Record<string, [enabled: string, paused: string]> = {
+    "stocks-screen.tsx": ["focused && !inputFocused && !cameraVisible && !sortVisible", "resolving"],
+    "stocktake/count-entry.tsx": ["focused && !inputFocused && !cameraVisible && !voidVisible", "working"],
+    "adjustments/adjust-screen.tsx": ["focused && !isTyping && !cameraVisible", "working || busy"],
+  };
+  const scanners = [...sources].filter(([, code]) => code.includes("useHidBarcodeScanner({"));
+  assert.deepEqual(scanners.map(([name]) => name).sort(), Object.keys(expected).sort());
+  for (const [name, code] of scanners) {
+    const options = /useHidBarcodeScanner\(\{([\s\S]*?)\}\)/.exec(code)?.[1] ?? "";
+    assert.deepEqual([/enabled: (.*),/.exec(options)?.[1], /paused: (.*),/.exec(options)?.[1]], expected[name], name);
+  }
 });
 
 test("离开守卫：先解除拦截，再原样重发", () => {

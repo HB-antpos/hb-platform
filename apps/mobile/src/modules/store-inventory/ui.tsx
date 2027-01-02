@@ -1,15 +1,16 @@
 // 库存各页共用的小组件：页面框架、来源标、库存数字、提示条。
 // 卡片、扫码框、分段、胶囊沿用打包页的（packing/components/pack-ui.tsx），这里只放库存自己的。
 import { useCallback, type ComponentProps, type ReactNode } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { Button, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { PACK_COLORS, packStyles } from "@/modules/packing/components/pack-ui";
+import { Chip, PACK_COLORS, packStyles, type Option } from "@/modules/packing/components/pack-ui";
 import { PickHeader } from "@/modules/warehouse-picking/components/PickHeader";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { isNetworkUnavailableError } from "@/shared/network/network-error";
 import { inventoryErrorMessage } from "./errors";
 import { sourceLabel, type Tr } from "./labels";
 import { APPROX, formatQuantity } from "./logic";
@@ -84,9 +85,11 @@ export function ListTail({ query, children }: { query: PagedQuery; children?: Re
  * 首页以外各页的入口：按路由里的分店去找，没启用或者看不到这家店就说清楚，不悄悄换成别家。
  * 找到之后才画里面的页面，页面里的 store 一定有。
  */
-export function InventoryStoreGate({ title, fullScreen, children }: {
+export function InventoryStoreGate({ title, fullScreen, offlineStore, children }: {
   title: string;
   fullScreen?: boolean;
+  /** 断网也要能接着干活的页面才传（盘点）：连不上、手机上又没有分店缓存时，先拿它顶着。 */
+  offlineStore?: (storeCode: string) => InventoryStore;
   children: (store: InventoryStore) => ReactNode;
 }) {
   const { t } = useInventoryText();
@@ -96,9 +99,12 @@ export function InventoryStoreGate({ title, fullScreen, children }: {
   const hasMenu = useHasInventoryMenu();
   const storesQuery = useInventoryStores(hasMenu);
   const storeCode = firstParam(params.storeCode);
-  const store = hasMenu
-    ? storesQuery.data?.stores.find((item) => item.isEnabled && item.storeCode === storeCode)
-    : undefined;
+  const isOffline = !storesQuery.data && isNetworkUnavailableError(storesQuery.error);
+  const store = !hasMenu
+    ? undefined
+    : isOffline && storeCode
+      ? offlineStore?.(storeCode)
+      : storesQuery.data?.stores.find((item) => item.isEnabled && item.storeCode === storeCode);
   if (store) return <>{children(store)}</>;
   return (
     <InventoryFrame title={title} fullScreen={fullScreen}>
@@ -184,6 +190,27 @@ export function CountBadge({ count, style }: { count: number; style?: ComponentP
   );
 }
 
+/** 一排可换行的单选胶囊。打包页的胶囊只有 36 高，外面再包一层，点到上下边也算，站着单手不容易点空。 */
+export function ChoiceChips<T extends string>({ label, options, value, onChange }: {
+  label: string;
+  options: readonly Option<T>[];
+  value: T | null;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.chips}>
+      {options.map((option) => {
+        const choose = () => onChange(option.key);
+        return (
+          <Pressable key={option.key} accessible={false} onPress={choose} style={styles.chip}>
+            <Chip label={option.label} selected={value === option.key} onPress={choose} />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 /** 灰底的说明，或者橙底的提醒。 */
 export function NoteCard({ tone = "info", children }: { tone?: "info" | "warning"; children: string }) {
   const isWarning = tone === "warning";
@@ -224,6 +251,8 @@ const styles = StyleSheet.create({
     backgroundColor: STOCK_COLORS.badge,
   },
   badgeText: { fontSize: 11.5, lineHeight: 15, fontWeight: "700", color: PACK_COLORS.white, fontVariant: ["tabular-nums"] },
+  chips: { flexDirection: "row", flexWrap: "wrap", columnGap: 8 },
+  chip: { minWidth: 44, minHeight: 44, justifyContent: "center" },
   note: {
     flexDirection: "row",
     alignItems: "flex-start",

@@ -35,9 +35,16 @@
     "unit_one": "个",
     "unit_other": "个",
     "untracked": "在售没数据",
+    "view": "查看",
+    "stocktake": "盘点",
     "stocks": "库存列表",
     "receipts": "入库",
     "todo": "待处理",
+    "progressTitle": "盘点进度",
+    "progress": "本月已盘 {{counted}} / {{total}} 个区域",
+    "counting": "{{areas}} 进行中",
+    "areaSeparator": "、",
+    "noAreas": "还没有盘点区域，先建一个",
     "watch": "要留意",
     "pendingTitle": "待入库",
     "pendingInvoices_one": "进货单 {{count}} 张",
@@ -112,13 +119,20 @@
     "children": "各子项的库存",
     "setHint": "入库按整套：到 1 套，每个子项各加 1 件。卖的时候扫哪个子项的码，就扣哪个子项。",
     "viewSet": "看整套的库存",
-    "notInSet": "这个子项已经不在套装里了，下面是整套的库存。"
+    "notInSet": "这个子项已经不在套装里了，下面是整套的库存。",
+    "count": "盘点这个商品"
   },
   "calc": {
     "title": "怎么算出来的",
     "start": "{{date}} 启用，从 0 开始",
+    "counted": "{{time}} 盘点：{{parts}}",
+    "plus": " ＋ ",
+    "shelf": "货架 {{quantity}}",
+    "boxes": "存放的箱 {{quantity}}",
+    "otherAreas": "其它区域 {{quantity}}",
     "receipt": "{{date}} 进货",
     "out": "{{date}} 退货等减少",
+    "in": "{{date}} 其它入库等增加",
     "sold": "{{from}} 到 {{to}} 卖出",
     "soldOn": "{{date}} 卖出",
     "soldToday": "今天卖出",
@@ -131,8 +145,17 @@
     "referenceNote": "半年内只有 1 次进货：只作参考",
     "accumulatedNote": "从启用那天起按入库累加",
     "oversoldNote": "卖得比进得多，待核对",
-    "none": "半年内没有进货记录，算不出库存。",
-    "retired": "已停用的子项，库存留着、不再计算：{{items}}"
+    "soldBefore": "盘点之前当天卖过 {{quantity}} 件，已经不在货架上，不再扣",
+    "none": "半年内没有进货记录，也没盘过，算不出库存。",
+    "retired": "已停用的子项，库存留着、不再计算：{{items}}",
+    "comparison": "预测对比",
+    "predictedAtCount": "盘点时的预测",
+    "countedQuantity": "实盘",
+    "overestimated": "多估 {{quantity}}",
+    "underestimated": "少估 {{quantity}}",
+    "sameAsCounted": "和实盘一样",
+    "gapPercent": "差 {{percent}}%",
+    "comparisonNote": "以后以实盘为准；这个差用来校验没盘过的商品。"
   },
   "movements": {
     "title": "流水",
@@ -143,10 +166,15 @@
       "sale": "销售",
       "unresolvedSale": "销售，没分出子项",
       "undo": "撤销入库",
+      "count": "盘点",
+      "voidCount": "作废盘点",
+      "undoAdjustment": "撤销{{kind}}",
       "other": "其它"
     },
     "beforeEnabled": "启用前，只参与预测",
     "reversed": "已撤销",
+    "voided": "已作废",
+    "singleCount": "单品盘点",
     "effectiveFrom": "从 {{date}} 起算",
     "empty": "还没有进出记录"
   },
@@ -176,7 +204,32 @@
     "wrongQuantity": "数量不对，要重录",
     "goodsReturned": "货退回去了",
     "documentRemoved": "单据删除、退回或换了分店",
+    "transferDispatchUndone": "撤销发出",
+    "transferReceiveUndone": "撤销签收",
     "other": "其它"
+  },
+  "adjustKind": {
+    "storeUse": "自用",
+    "writeOff": "损耗",
+    "otherIn": "其它入库",
+    "otherOut": "其它出库"
+  },
+  "adjustReason": {
+    "cleaning": "清洁用",
+    "display": "陈列用",
+    "office": "办公用",
+    "damaged": "破损",
+    "expired": "过期",
+    "stolen": "被盗",
+    "gift": "赠品",
+    "noDocument": "没有单据的到货",
+    "returnToSupplier": "退给供应商",
+    "other": "其它"
+  },
+  "photo": {
+    "cameraPermission": "没有相机权限，到手机设置里打开。",
+    "libraryPermission": "没有相册权限，到手机设置里打开。",
+    "failed": "照片没拿到，请再试一次。"
   },
   "receipts": {
     "title": "入库",
@@ -208,7 +261,8 @@
     "searchPlaceholder": "单据号、供应商",
     "empty": "没有符合条件的单据",
     "emptyOpen": "没有待入库的单据",
-    "emptyReceived": "还没有入过库的单据"
+    "emptyReceived": "还没有入过库的单据",
+    "otherIn": "其它入库（赠品、没有单据的到货）"
   },
   "receive": {
     "product": "商品",
@@ -286,6 +340,21 @@
     "notReceived": "这张单还没有入库。",
     "orderNotCompleted": "订单还没完成，不能入库。",
     "nothingToReceive": "没有可以入库的行。",
+    "undoDispatchFirst": "这张订单有箱已经从本店发出去，发出时库存减过了，再撤销入库会多减一次。先在打包里撤销发出；只是数量不对，原因选「数量不对，要重录」。",
+    "notReady": "这家店刚启用库存，还没算完，过几分钟再核对。录好的数量不会丢。",
+    "areaNotFound": "这个区域已经停用或删除了：重新启用它，或者作废这张单。",
+    "areaNameExists": "已经有叫这个名字的区域；停用了的重新启用就行。",
+    "areaInUse": "这个区域还有一张没提交的盘点单，先提交或作废。",
+    "countNotFound": "找不到这张盘点单。",
+    "countNotOpen": "这张盘点单已经提交或作废。",
+    "countChanged": "这张盘点单刚刚有变化，请重新看一下。",
+    "countEmpty": "还没有录商品，没有东西可以提交。",
+    "countUndecided": "还有上次盘到、这次没盘到的商品没有选。",
+    "countLineInvalid": "有商品已经删除或改过套装，先把它们从单子里删掉。",
+    "adjustmentNotFound": "找不到这笔登记。",
+    "adjustmentConflict": "这个登记编号已经用过了，请重新登记。",
+    "photoInvalid": "照片打不开，请重拍。",
+    "photoStorageFailed": "照片没有存上，请过一会儿再试。",
     "unknown": "没有成功，请重试。"
   }
 }

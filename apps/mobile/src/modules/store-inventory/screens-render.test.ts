@@ -1,219 +1,25 @@
-// 库存各页的真实渲染：真页面 + 真取数（TanStack Query）+ 真文案，只把 react-native / paper 换成空壳、把接口客户端换成审核模式的假后端。
-// 钉住：没有菜单、没启用库存时一个请求都不多发；扫码去哪；改实收、入库、撤销、别人先动过单据、改到一半下班时页面怎么跟上。
+// 库存各页的真实渲染（壳在 test-render.ts；盘点和登记各有自己的一份，在各自目录里）。
+// 钉住：没有菜单、没启用库存、没有盘点和登记权限时一个请求都不多发，入口也不显示；扫码去哪；改实收、入库、撤销、别人先动过单据、改到一半下班时页面怎么跟上。
 import assert from "node:assert/strict";
-import Module from "node:module";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
-import { createInstance } from "i18next";
 import React, { act } from "react";
-import { createIosReviewDataStore } from "../ios-review/data-store";
-import { createIosReviewAxiosAdapter, createIosReviewTransport } from "../ios-review/transport";
-import { unwrapApiEnvelope } from "../../shared/api/api-envelope";
-import commonZh from "../../locales/zh/common.json";
-import zh from "../../locales/zh/screens/storeInventory.json";
 import { documentOf, lineOf, partOf } from "./test-data";
-import type { ReceiptDetail } from "./types";
+import { createRenderKit, INVENTORY_API } from "./test-render";
+import type { InventoryStores, ReceiptDetail } from "./types";
 
-type Node = { type: string; props: Record<string, any>; children: (Node | string)[] };
-const textOf = (node: Node | string): string => (typeof node === "string" ? node : node.children.map(textOf).join(""));
-
-const BASE = "/react/v1/store-inventory/";
+const h = React.createElement;
 
 async function run() {
-  Object.assign(globalThis, { __DEV__: false, IS_REACT_ACT_ENVIRONMENT: true, React });
-  const mockModule = (name: string, exports: object) => {
-    const filename = require.resolve(name);
-    const module = new Module(filename);
-    module.filename = filename;
-    module.loaded = true;
-    module.exports = exports;
-    require.cache[filename] = module;
-  };
-  const rendererReactFilename = require.resolve("react", { paths: [require.resolve("test-renderer")] });
-  if (rendererReactFilename !== require.resolve("react")) mockModule(rendererReactFilename, React);
-  const h = React.createElement;
-  const host = (type: string) => {
-    const Stub = (props: Record<string, unknown>) => h(type, props);
-    Stub.displayName = type;
-    return Stub;
-  };
-  const hosts = (...names: string[]) => Object.fromEntries(names.map((name) => [name, host(name)]));
-  const slot = (value: unknown) => (typeof value === "function" ? h(value as React.FC) : value as React.ReactNode);
-
-  // ───────── 空壳 ─────────
-  const alerts: { title: string; buttons: { text: string; onPress?: () => void }[] }[] = [];
-  mockModule("react-native", {
-    ...hosts("View", "Pressable", "ScrollView", "ActivityIndicator", "TextInput", "RefreshControl", "KeyboardAvoidingView"),
-    StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
-    Platform: { OS: "ios", select: (values: Record<string, unknown>) => values.ios ?? values.default },
-    Keyboard: { dismiss: () => undefined },
-    Alert: { alert: (title: string, _: string, buttons: { text: string; onPress?: () => void }[]) => alerts.push({ title, buttons }) },
-    FlatList: (props: Record<string, any>) => h(
-      "FlatList",
-      null,
-      slot(props.ListHeaderComponent),
-      props.data.length === 0
-        ? slot(props.ListEmptyComponent)
-        : props.data.map((item: unknown, index: number) => h(React.Fragment, { key: props.keyExtractor(item, index) }, props.renderItem({ item, index }))),
-      slot(props.ListFooterComponent),
-    ),
-  });
-  mockModule("react-native-paper", {
-    ...hosts("Text", "ActivityIndicator"),
-    Button: ({ children, ...props }: { children?: React.ReactNode }) => h("Pressable", props, children),
-    Searchbar: host("TextInput"),
-    Snackbar: ({ visible, children }: { visible: boolean; children?: React.ReactNode }) => (visible ? h("Snackbar", null, children) : null),
-  });
-  mockModule("@expo/vector-icons", { MaterialCommunityIcons: host("Icon") });
-  mockModule("react-native-safe-area-context", { SafeAreaView: host("SafeAreaView") });
-  const pushed: string[] = [];
-  let params: Record<string, string> = {};
-  const noGuard = { prevent: false, intercept: (_: object): void => undefined };
-  let guard = noGuard;
-  let focused = true;
-  const router = { push: (href: string) => pushed.push(href), replace: (href: string) => pushed.push(`replace ${href}`), back: () => undefined, canGoBack: () => true };
-  const dispatched: unknown[] = [];
-  mockModule("expo-router", {
-    useRouter: () => router,
-    useLocalSearchParams: () => params,
-    useIsFocused: () => focused,
-    useNavigation: () => ({ dispatch: (action: unknown) => dispatched.push(action) }),
-  });
-  mockModule("expo-router/react-navigation", {
-    // 和真的一样：布局阶段登记，页面卸载时解除。
-    usePreventRemove: (prevent: boolean, intercept: (event: object) => void) => {
-      React.useLayoutEffect(() => {
-        guard = { prevent, intercept };
-        return () => { guard = noGuard; };
-      });
-      return () => undefined;
-    },
-  });
-
-  // ───────── 别的模块：只留接口 ─────────
-  const components = (path: string, stubs: object) => mockModule(require.resolve(path), stubs);
-  components("../warehouse-picking/components/PickHeader", {
-    PickHeader: ({ title, subtitle, right }: { title: string; subtitle?: string; right?: React.ReactNode }) =>
-      h("Header", null, h("Text", null, title), subtitle ? h("Text", null, subtitle) : null, right),
-  });
-  components("../warehouse-picking/components/PickCameraSheet", { PickCameraSheet: () => null });
-  components("../warehouse-picking/components/ProductThumb", { ProductThumb: () => null });
-  components("../../components/ui/PreviewableImage", { PreviewableImage: () => null });
-  components("../../components/ui/OptionPickerSheet", { OptionPickerSheet: () => null });
-  components("../../components/ui/StorePickerModal", { StorePickerModal: () => null });
-  components("../../components/ui/BusinessSheet", {
-    BusinessSheet: ({ visible, title, children, footer }: { visible: boolean; title: string; children: React.ReactNode; footer: React.ReactNode }) =>
-      (visible ? h("Sheet", null, h("Text", null, title), children, footer) : null),
-  });
-  components("../../components/attendance/approvals/approval-ui", { PatternFill: () => null });
-  components("../../components/sales-orders", { SalesOrderDetailSheet: () => null });
-  components("../sales-orders/api", { fetchSalesOrderDetail: async () => null });
-  components("../sales-orders/invoice", {});
-  const sounds: string[] = [];
-  components("../scanner/scan-sound", { playScanFeedbackSound: (sound: string) => sounds.push(sound), preloadScanFeedbackSounds: () => undefined });
-  let scan: (code: string) => Promise<void> = async () => undefined;
-  components("../scanner/use-hid-barcode-scanner", {
-    useHidBarcodeScanner: (options: { onScan: typeof scan }) => {
-      scan = options.onScan;
-      return { pauseHiddenInputFocus: () => undefined, resumeHiddenInputFocus: () => undefined, textInputProps: null };
-    },
-  });
-  let routeNames: string[] = [];
-  components("../navigation/access-context", { useAppNavigationAccess: () => ({ orderedVisibleRouteNames: routeNames }) });
-  components("../../store/cart-store", { useCartStore: (pick: (state: object) => unknown) => pick({ selectedStore: { storeCode: "REV001" } }) });
-  components("../../store/auth-store", {
-    useAuthStore: (pick: (state: object) => unknown) =>
-      pick({ isAuthenticated: true, access: { hasPermission: () => false }, iosReviewOfflineGuardActive: true }),
-  });
-  const i18n = createInstance();
-  await i18n.init({
-    lng: "zh",
-    resources: { zh: { storeInventory: zh, common: commonZh } },
-    ns: ["storeInventory", "common"],
-    defaultNS: "storeInventory",
-    interpolation: { escapeValue: false },
-  });
-  components("../../shared/i18n/use-app-translation", { useAppTranslation: () => ({ t: i18n.t, language: "zh" }) });
-
-  // ───────── 假后端：记下每个请求；可以让下一个提交失败、让返回晚一点到、换掉某个请求的返回（演示数据里没有的情况）─────────
-  const requests: string[] = [];
-  const bodies: { version?: string; [key: string]: unknown }[] = [];
-  let failNextPost: { status: number; errorCode: string; message: string } | null = null;
-  let hold: Promise<void> | null = null;
-  let answerOf: (request: string) => object | null = () => null;
-  const backend = createIosReviewAxiosAdapter(createIosReviewTransport(createIosReviewDataStore(new Date("2027-01-01T04:30:00Z"))));
-  const apiClient = axios.create({
-    adapter: async (config: InternalAxiosRequestConfig) => {
-      const method = (config.method ?? "get").toUpperCase();
-      const request = `${method} ${config.url?.replace(BASE, "")}`;
-      requests.push(request);
-      if (hold) await hold;
-      if (method === "POST") bodies.push(JSON.parse(String(config.data)));
-      if (method === "POST" && failNextPost) {
-        const { status, ...data } = failNextPost;
-        failNextPost = null;
-        throw new AxiosError("Request failed", "ERR_BAD_REQUEST", config, undefined, { status, data: { success: false, ...data } } as AxiosResponse);
-      }
-      const answer = answerOf(request);
-      return answer ? ({ data: answer, status: 200, statusText: "OK", headers: {}, config } as AxiosResponse) : backend(config);
-    },
-  });
-  apiClient.interceptors.response.use((response) => ({ ...response, data: unwrapApiEnvelope(response.data) }));
-  components("../../shared/api/client", { apiClient });
-
-  const { createRoot } = await import("test-renderer");
+  const kit = await createRenderKit();
+  const { requests, bodies, pushed, dispatched, alerts, sounds, client, apiClient, scan, flush, mount, guard } = kit;
   const { InventoryHomeScreen } = await import("./home-screen");
   const { ProductStockCard } = await import("./product-stock-card");
   const { ProductStockScreen } = await import("./product-screen");
   const { ReceiptScreen } = await import("./receipt-screen");
+  const { MovementsScreen } = await import("./movements-screen");
   const { ReceiptsScreen } = await import("./receipts-screen");
   const { StocksScreen } = await import("./stocks-screen");
   const { UndoReceiptSheet } = await import("./undo-receipt-sheet");
   const { refreshInventory, useInventoryBadge } = await import("./use-store-inventory");
-
-  const flush = async () => {
-    for (let index = 0; index < 8; index += 1) await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
-  };
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const mount = async (render: () => React.ReactElement) => {
-    requests.length = bodies.length = pushed.length = alerts.length = sounds.length = 0;
-    client.clear();
-    const root = createRoot();
-    const draw = async () => {
-      await act(async () => root.render(h(QueryClientProvider, { client }, render())));
-      await flush();
-    };
-    await draw();
-    const container = root.container as unknown as { queryAll: (predicate: (node: Node) => boolean) => Node[] };
-    const all = (type: string) => container.queryAll((node) => node.type === type);
-    const buttons = (label: string) => all("Pressable").filter((node) => node.props.accessibilityLabel === label || textOf(node) === label);
-    return {
-      draw,
-      texts: () => all("Text").map(textOf),
-      has: (text: string) => all("Text").some((node) => textOf(node).includes(text)),
-      isEmpty: () => container.queryAll(() => true).length === 0,
-      snackbar: () => all("Snackbar").map(textOf).join(),
-      isDisabled: (label: string) => Boolean(buttons(label)[0]?.props.disabled),
-      count: (label: string) => buttons(label).length,
-      /** 输入框里现在的字；label 写开头就行。 */
-      valueOf: (label: string) => all("TextInput").find((node) => String(node.props.accessibilityLabel).startsWith(label))?.props.value as string | undefined,
-      /** 弹层画在页面后面；页面和弹层有同名按钮时，最后一个才是弹层里的。 */
-      press: async (label: string, where: "first" | "last" = "first") => {
-        const matches = buttons(label);
-        const node = where === "first" ? matches[0] : matches[matches.length - 1];
-        assert.ok(node, `找不到「${label}」，现有：${all("Pressable").map((item) => item.props.accessibilityLabel ?? textOf(item)).join(" | ")}`);
-        assert.ok(!node.props.disabled, `「${label}」点不了`);
-        await act(async () => { node.props.onPress(); });
-        await flush();
-      },
-      type: async (label: string, value: string) => {
-        const node = all("TextInput").find((item) => String(item.props.accessibilityLabel).startsWith(label));
-        assert.ok(node, `找不到输入框「${label}」，现有：${all("TextInput").map((item) => item.props.accessibilityLabel).join(" | ")}`);
-        await act(async () => { node.props.onChangeText(value); });
-      },
-      unmount: () => act(async () => root.unmount()),
-    };
-  };
 
   // ───────── 没开库存的：和原来一样 ─────────
   const badges: number[] = [];
@@ -226,12 +32,12 @@ async function run() {
   let productCode = "REV-PROD-001";
   const card = () => h(ProductStockCard, { storeCode, productCode, focusSetCodeId, enabled: true });
 
-  routeNames = ["product-query", "workbench"];
+  kit.routeNames = ["product-query", "workbench"];
   let page = await mount(() => h(React.Fragment, null, card(), h(Badge)));
   assert.deepEqual([requests, page.isEmpty(), badges[badges.length - 1]], [[], true, 0], "菜单里没有「库存管理」：不请求、不显示、没有角标");
   await page.unmount();
 
-  routeNames = ["product-query", "store-inventory"];
+  kit.routeNames = ["product-query", "store-inventory"];
   storeCode = "REV002";
   page = await mount(card);
   assert.deepEqual(requests, ["GET settings/stores"], "这家店没启用：只看了一眼有没有启用");
@@ -241,7 +47,7 @@ async function run() {
   // ───────── 商品查询页的库存卡片 ─────────
   storeCode = "REV001";
   page = await mount(card);
-  assert.ok(page.has("当前库存") && page.has("43") && page.has("入库累计"), page.texts().join(" | "));
+  assert.ok(page.has("当前库存") && page.has("57") && page.has("实盘 12-29"), page.texts().join(" | "));
   await page.unmount();
   productCode = "REV-PROD-004";
   page = await mount(card);
@@ -260,7 +66,7 @@ async function run() {
   await page.unmount();
   focusSetCodeId = "review-set-003-1";
   page = await mount(card);
-  assert.ok(page.has("子项 REV-CANDLE-003-01") && page.has("13"), "扫到子项的码，直接显示这个子项的");
+  assert.ok(page.has("子项 REV-CANDLE-003-01") && page.texts().includes("14"), "扫到子项的码，直接显示这个子项的");
   assert.equal(page.has("27"), false);
   await page.unmount();
 
@@ -268,32 +74,68 @@ async function run() {
   page = await mount(() => h(Badge));
   assert.equal(badges[badges.length - 1], 4);
   assert.deepEqual(requests.splice(0).sort(), ["GET receipts/summary", "GET settings/stores"]);
-  routeNames = ["product-query"];
+  kit.routeNames = ["product-query"];
   await page.draw();
   await act(async () => { await refreshInventory(client); });
   await flush();
   assert.deepEqual([badges[badges.length - 1], requests], [0, []]);
   await page.unmount();
-  routeNames = ["product-query", "store-inventory", "packing"];
+  kit.routeNames = ["product-query", "store-inventory", "packing"];
 
   // ───────── 首页 ─────────
-  params = {};
+  kit.params = {};
   page = await mount(() => h(InventoryHomeScreen));
   assert.ok(page.has("进货单 1 张 · 部分入库 3 张") && page.has("截至 14:30"), page.texts().join(" | "));
-  await page.press("入库 4");
-  assert.deepEqual(pushed, ["/store-inventory/receipts?storeCode=REV001"]);
-  for (const later of ["盘点", "自用", "损耗", "订货推荐"]) assert.equal(page.has(later), false, `${later} 是后面批次的`);
+  assert.ok(page.has("本月已盘 0 / 4 个区域 · Aisle 2 进行中") && page.has("查看"), page.texts().join(" | "));
+  for (const [label, href] of [
+    ["盘点", "/store-inventory/stocktake?storeCode=REV001"],
+    ["入库 4", "/store-inventory/receipts?storeCode=REV001"],
+    ["自用", "/store-inventory/adjust?storeCode=REV001&kind=store-use"],
+    ["损耗", "/store-inventory/adjust?storeCode=REV001&kind=write-off"],
+  ]) {
+    await page.press(label);
+    assert.deepEqual(pushed.splice(0), [href]);
+  }
+  await page.press(/^盘点进度/);
+  assert.deepEqual(pushed.splice(0), ["/store-inventory/stocktake?storeCode=REV001"]);
+  assert.equal(page.count("库存列表"), 0, "四格放常用的，库存列表点上面那张卡进去");
+  assert.equal(page.has("订货推荐"), false, "后面批次的");
+  await page.unmount();
+  kit.answerOf = (request) => (request === "GET stocktake/overview" ? { areas: [], areaCount: 0, countedAreaCountThisMonth: 0 } : null);
+  page = await mount(() => h(InventoryHomeScreen));
+  assert.ok(page.has("还没有盘点区域，先建一个"), page.texts().join(" | "));
   await page.unmount();
 
+  // ───────── 没有盘点、登记权限：入口都不显示，也不去问盘点进度 ─────────
+  kit.answerOf = () => null;
+  const settings = (await apiClient.get<InventoryStores>(`${INVENTORY_API}settings/stores`)).data;
+  const viewOnly = { ...settings, stores: settings.stores.map((store) => ({ ...store, canReceive: false, canCount: false, canAdjust: false })) };
+  kit.answerOf = (request) => (request === "GET settings/stores" ? viewOnly : null);
+  page = await mount(() => h(InventoryHomeScreen));
+  assert.deepEqual(requests.sort(), ["GET receipts/summary", "GET settings/stores", "GET stocks/summary"]);
+  for (const hidden of ["盘点", "自用", "损耗", "盘点进度"]) assert.equal(page.texts().includes(hidden), false, hidden);
+  await page.press("库存列表");
+  assert.deepEqual(pushed.splice(0), ["/store-inventory/stocks?storeCode=REV001"], "只能看的，第一格还是库存列表");
+  await page.unmount();
+  kit.params = { storeCode: "REV001", productCode: "REV-PROD-001" };
+  page = await mount(() => h(ProductStockScreen));
+  assert.ok(page.has("57"));
+  assert.deepEqual([page.count("自用"), page.count("损耗"), page.count("盘点这个商品")], [0, 0, 0]);
+  await page.unmount();
+  page = await mount(() => h(ReceiptsScreen));
+  assert.equal(page.count(/^其它入库/), 0);
+  await page.unmount();
+  kit.answerOf = () => null;
+
   // ───────── 路由里的店没启用：说清楚，不悄悄换成别家 ─────────
-  params = { storeCode: "REV002" };
+  kit.params = { storeCode: "REV002" };
   page = await mount(() => h(StocksScreen));
   assert.ok(page.has("这家店没有启用库存。"));
   assert.deepEqual(requests, ["GET settings/stores"]);
   await page.unmount();
 
   // ───────── 库存列表：扫码直接打开；连着扫的不重复去查 ─────────
-  params = { storeCode: "REV001" };
+  kit.params = { storeCode: "REV001" };
   page = await mount(() => h(StocksScreen));
   assert.ok(page.has("6 个商品") && page.has("卖超"));
   await act(async () => { await Promise.all([scan("9330000000017"), scan("9330000000024")]); });
@@ -307,40 +149,70 @@ async function run() {
   // 扫完马上点进了别的页，结果才回来：不能再把人带走，也不再响。
   sounds.length = 0;
   let release = (): void => undefined;
-  hold = new Promise((done) => { release = done; });
+  kit.hold = new Promise((done) => { release = done; });
   let late = Promise.resolve();
   await act(async () => { late = scan("9330000000017"); });
-  focused = false;
+  kit.isFocused = false;
   await page.draw();
-  hold = null;
+  kit.hold = null;
   release();
   await act(async () => { await late; });
   assert.deepEqual([pushed, sounds], [[], []]);
-  focused = true;
+  kit.isFocused = true;
   await page.unmount();
 
   // ───────── 商品页：预测是怎么一步步算出来的 ─────────
-  params = { storeCode: "REV001", productCode: "REV-PROD-002" };
+  kit.params = { storeCode: "REV001", productCode: "REV-PROD-002" };
   page = await mount(() => h(ProductStockScreen));
   for (const text of ["≈16", "结余 ≈−8，按 0 接着算", "半年内有 2 次进货：较可信", "供应商"]) {
     assert.equal(page.has(text), text !== "供应商", `${text}：${page.texts().join(" | ")}`);
   }
+  assert.equal(page.has("预测对比"), false, "没盘过的没有");
   await page.unmount();
-  params = { storeCode: "REV001", productCode: "REV-PROD-003", setCodeId: "gone" };
+  kit.params = { storeCode: "REV001", productCode: "REV-PROD-003", setCodeId: "gone" };
   page = await mount(() => h(ProductStockScreen));
   assert.ok(page.has("这个子项已经不在套装里了") && page.has("当前库存（各子项合计）"));
+  await page.press("盘点这个商品");
+  assert.deepEqual(pushed.splice(0), ["/store-inventory/count?storeCode=REV001&productCode=REV-PROD-003"], "没选到具体哪个子项，就不带");
+  await page.unmount();
+
+  // ───────── 商品页：盘过的从盘点那一步算起，写清楚怎么凑的、盘之前估得准不准；登记、盘点带上正在看的子项 ─────────
+  kit.params = { storeCode: "REV001", productCode: "REV-PROD-001" };
+  page = await mount(() => h(ProductStockScreen));
+  assert.ok(page.has("12-29 10:15 盘点：货架 21 ＋ 存放的箱 24 ＋ 其它区域 3") && page.texts().includes("48"), page.texts().join(" | "));
+  for (const text of ["预测对比", "≈34", "少估 14", "差 29%"]) assert.ok(page.has(text), text);
+  await page.press("损耗");
+  assert.deepEqual(pushed.splice(0), ["/store-inventory/adjust?storeCode=REV001&kind=write-off&productCode=REV-PROD-001"]);
+  await page.unmount();
+  kit.params = { storeCode: "REV001", productCode: "REV-PROD-003", setCodeId: "review-set-003-2" };
+  page = await mount(() => h(ProductStockScreen));
+  await page.press("自用");
+  await page.press("盘点这个商品");
+  assert.deepEqual(pushed.splice(0), [
+    "/store-inventory/adjust?storeCode=REV001&kind=store-use&productCode=REV-PROD-003&setCodeId=review-set-003-2",
+    "/store-inventory/count?storeCode=REV001&productCode=REV-PROD-003&setCodeId=review-set-003-2",
+  ]);
+  await page.unmount();
+
+  // ───────── 流水：盘点那条点进去看那张盘点单 ─────────
+  kit.params = { storeCode: "REV001", productCode: "REV-PROD-001" };
+  page = await mount(() => h(MovementsScreen));
+  await page.press(/盘点Aisle 1/);
+  assert.deepEqual(pushed.splice(0), ["/store-inventory/count-record?storeCode=REV001&countGuid=review-count-2"]);
   await page.unmount();
 
   // ───────── 入库列表 ─────────
-  params = { storeCode: "REV001" };
+  kit.params = { storeCode: "REV001" };
   page = await mount(() => h(ReceiptsScreen));
   assert.ok(page.has("待入库 4") && page.has("今天已入库"));
   await page.press("去签收 REV-ORDER-0002");
   assert.deepEqual(pushed.splice(0), ["/packing/receive-order?orderGuid=review-order-002"]);
   await page.press("核对入库 Demo Local Supplier");
   assert.deepEqual(pushed.splice(0), ["/store-inventory/receipt?storeCode=REV001&documentType=invoice&documentGuid=review-invoice-002"]);
+  await page.press("其它入库（赠品、没有单据的到货）");
+  assert.deepEqual(pushed.splice(0), ["/store-inventory/adjust?storeCode=REV001&kind=other-in"]);
   await page.unmount();
-  routeNames = ["store-inventory"];
+  kit.routeNames = ["store-inventory"];
   page = await mount(() => h(ReceiptsScreen));
   assert.equal(page.count("去签收 REV-ORDER-0002"), 0, "没有「分店打包」的账号不给签收入口");
   await page.press("查看 REV-ORDER-0002");
@@ -348,10 +220,10 @@ async function run() {
   await page.unmount();
 
   // ───────── 核对实收：只交改过的行；没填好不能提交；改了没入库离开要问 ─────────
-  params = { storeCode: "REV001", documentType: "invoice", documentGuid: "review-invoice-002" };
+  kit.params = { storeCode: "REV001", documentType: "invoice", documentGuid: "review-invoice-002" };
   page = await mount(() => h(ReceiptScreen));
   assert.ok(page.has("入库 3 行 · 120 件") && page.has("和单据一样，少收多收的改一下 · 套装按子项件数算"), page.texts().join(" | "));
-  assert.equal(guard.prevent, false);
+  assert.equal(guard().prevent, false);
   await page.type("Demo Ceramic Mug 实收", "");
   assert.equal(page.isDisabled("确认入库"), true, "清空的格子不能当成按单据全收");
   assert.ok(page.has("还有 1 格没填好"));
@@ -361,14 +233,14 @@ async function run() {
   await page.type("Demo Greeting Card 实收", "65");
   assert.ok(page.has("入库 3 行 · 120 件") && page.has("比单据少 5 件 · 比单据多 5 件"), "抵消了也不能说和单据一样");
   await page.type("Demo Greeting Card 实收", "60");
-  assert.equal(guard.prevent, true);
-  act(() => guard.intercept({ data: { action: { type: "GO_BACK" } } }));
+  assert.equal(guard().prevent, true);
+  act(() => guard().intercept({ data: { action: { type: "GO_BACK" } } }));
   assert.deepEqual([alerts[0].title, dispatched], ["改过的实收还没入库", []]);
   alerts[0].buttons[1].onPress?.();
   assert.deepEqual(dispatched, [{ type: "GO_BACK", source: undefined }], "确认离开后才放行");
 
   // 库存正忙：填好的数留着，可以再点一次。
-  failNextPost = { status: 409, errorCode: "INVENTORY_BUSY", message: "库存正在更新，请稍后再试" };
+  kit.failNextPost = { status: 409, errorCode: "INVENTORY_BUSY", message: "库存正在更新，请稍后再试" };
   requests.length = bodies.length = 0;
   await page.press("确认入库");
   assert.equal(page.snackbar(), "库存正在更新，请稍后再试");
@@ -394,7 +266,7 @@ async function run() {
   assert.equal(page.snackbar(), "已入库 3 行、115 件");
   assert.ok(page.has("今天 14:30 · App Review Demo · 3 行 · 115 件 · 套装按子项件数算"), "入完之后页面自己变成已入库");
   assert.equal(page.count("确认入库"), 0);
-  assert.equal(guard.prevent, false, "入完就不用再拦");
+  assert.equal(guard().prevent, false, "入完就不用再拦");
 
   // 撤销：说清楚减回去多少，选原因，撤完回到可以重新入库。
   await page.press("撤销入库");
@@ -410,17 +282,17 @@ async function run() {
   // ───────── 别人先入过了：说清楚，并换成最新的 ─────────
   page = await mount(() => h(ReceiptScreen));
   await page.type("Demo Ceramic Mug 实收", "20");
-  await apiClient.post(`${BASE}receipts/invoice/review-invoice-002/receive`, { version, lines: [] });
+  await apiClient.post(`${INVENTORY_API}receipts/invoice/review-invoice-002/receive`, { version, lines: [] });
   await page.press("确认入库");
   assert.equal(page.snackbar(), "核对之后这张单有变化，请再核对一遍");
   assert.ok(page.has("3 行 · 120 件"), "显示的是别人入的数，不是自己填的");
-  assert.deepEqual([page.count("确认入库"), guard.prevent], [0, false]);
+  assert.deepEqual([page.count("确认入库"), guard().prevent], [0, false]);
   await page.press("撤销入库");
   await page.press("撤销入库", "last");
   await page.unmount();
 
   // ───────── 核对到一半单据被改了：一行都不入，没变的格子留着填过的，变了的换成新的数 ─────────
-  const original = (await apiClient.get<ReceiptDetail>(`${BASE}receipts/invoice/review-invoice-002`)).data;
+  const original = (await apiClient.get<ReceiptDetail>(`${INVENTORY_API}receipts/invoice/review-invoice-002`)).data;
   page = await mount(() => h(ReceiptScreen));
   await page.type("Demo Ceramic Mug 实收", "20");
   await page.type("Demo Greeting Card 实收", "50");
@@ -429,31 +301,31 @@ async function run() {
     version: "changed",
     lines: original.lines.map((line) => (line.productName === "Demo Greeting Card" ? { ...line, documentQuantity: 48, remainingQuantity: 48 } : line)),
   };
-  answerOf = (request) => (request === "GET receipts/invoice/review-invoice-002" ? changed : null);
-  failNextPost = { status: 409, errorCode: "DOCUMENT_CHANGED", message: "核对之后这张单有变化，请再核对一遍" };
+  kit.answerOf = (request) => (request === "GET receipts/invoice/review-invoice-002" ? changed : null);
+  kit.failNextPost = { status: 409, errorCode: "DOCUMENT_CHANGED", message: "核对之后这张单有变化，请再核对一遍" };
   await page.press("确认入库");
   assert.deepEqual([page.valueOf("Demo Ceramic Mug 实收"), page.valueOf("Demo Greeting Card 实收")], ["20", "48"]);
   assert.ok(page.has("入库 3 行 · 104 件"), page.texts().join(" | "));
-  assert.equal(guard.prevent, true, "填过的还在，离开照旧要问");
+  assert.equal(guard().prevent, true, "填过的还在，离开照旧要问");
   bodies.length = 0;
   await page.press("确认入库");
   assert.deepEqual(bodies, [{ version: "changed", lines: [{ lineGuid: "REV-INV-0002-line-1", quantity: 20 }] }], "再提交的是新的那一版");
-  answerOf = () => null;
+  kit.answerOf = () => null;
   await page.unmount();
 
   // ───────── 改到一半下班了：外壳要退回工作台，守卫不能再拦；页面收起来，不再去问 ─────────
   const exits: boolean[] = [];
   const Shell = ({ children }: { children?: React.ReactNode }) => {
-    const hasMenu = routeNames.includes("store-inventory");
+    const hasMenu = kit.routeNames.includes("store-inventory");
     React.useEffect(() => {
-      if (!hasMenu) exits.push(guard.prevent);
+      if (!hasMenu) exits.push(guard().prevent);
     }, [hasMenu]);
     return children;
   };
   page = await mount(() => h(Shell, null, h(ReceiptScreen)));
   await page.type("Demo Ceramic Mug 实收", "20");
-  assert.equal(guard.prevent, true);
-  routeNames = ["workbench"];
+  assert.equal(guard().prevent, true);
+  kit.routeNames = ["workbench"];
   requests.length = 0;
   await page.draw();
   assert.deepEqual(exits, [false]);
@@ -462,10 +334,10 @@ async function run() {
   await flush();
   assert.deepEqual(requests, []);
   await page.unmount();
-  routeNames = ["store-inventory"];
+  kit.routeNames = ["store-inventory"];
 
   // ───────── 单据上写的就是某一个子项的码：一行，写清楚进的是哪个子项，不说「几套」 ─────────
-  answerOf = (request) => (request === "GET receipts/invoice/review-invoice-002" ? {
+  kit.answerOf = (request) => (request === "GET receipts/invoice/review-invoice-002" ? {
     document: documentOf({ lineCount: 1, quantity: 12 }), storeCode: "REV001", version: "v1",
     lines: [lineOf("one", {
       itemNumber: "REV-CANDLE-003", productName: "Demo Candle Set", documentQuantity: 12, remainingQuantity: 12,
@@ -481,7 +353,7 @@ async function run() {
   // ───────── 撤销退货单：当时减掉的要说成加回来 ─────────
   const messages: string[] = [];
   const returned = documentOf({ status: "received", receivedLineCount: 1, receivedQuantity: -3, canUndo: true });
-  answerOf = (request) => (request === "POST receipts/invoice/doc-1/undo" ? { status: "pending", lineCount: 1, quantity: 3 } : null);
+  kit.answerOf = (request) => (request === "POST receipts/invoice/doc-1/undo" ? { status: "pending", lineCount: 1, quantity: 3 } : null);
   page = await mount(() => h(UndoReceiptSheet, {
     document: returned, storeName: "Demo Brisbane", onClose: () => undefined, onDone: (message: string) => messages.push(message),
   }));
@@ -496,5 +368,6 @@ async function run() {
 
 void run().catch((error) => {
   console.error(error);
-  process.exitCode = 1;
+  // 没收掉的页面里还有定时器，不主动退出会一直挂着。
+  process.exit(1);
 });

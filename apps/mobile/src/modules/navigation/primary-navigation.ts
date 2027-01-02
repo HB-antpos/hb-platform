@@ -135,7 +135,8 @@ function resolveActivePrimaryKey(routeName: string | undefined): PrimaryNavigati
 // 群聊的聊天页底部是输入栏；群聊列表仍显示全局底栏。
 // 拍本人头像是全屏相机；审核头像底部是退回、通过。
 // 贺卡填数量页底部是合计和提交按钮；任务列表仍显示全局底栏。
-const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/attendance-overtime", "/supplier-assistant", "/device-agent/policy", "/device-agent/enroll", "/pos-messages", "/mail", "/chat/room", "/chat/new", "/chat/info", "/chat/members", "/chat/add-members", "/chat/call-people", "/chat/calls", "/chat/call-check", "/chat/new-direct", "/chat/direct-info", "/chat/history", "/employee-avatar", "/employee-avatar-review", "/seasonal-card-count", "/store-inventory/receipt"] as const;
+// 分店库存：录数量页底部是数字键盘，提交前核对、自用损耗登记底部是提交按钮；盘点区域和盘点记录仍显示全局底栏。
+const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/attendance-overtime", "/supplier-assistant", "/device-agent/policy", "/device-agent/enroll", "/pos-messages", "/mail", "/chat/room", "/chat/new", "/chat/info", "/chat/members", "/chat/add-members", "/chat/call-people", "/chat/calls", "/chat/call-check", "/chat/new-direct", "/chat/direct-info", "/chat/history", "/employee-avatar", "/employee-avatar-review", "/seasonal-card-count", "/store-inventory/receipt", "/store-inventory/count", "/store-inventory/count-review", "/store-inventory/adjust"] as const;
 
 export function shouldHidePrimaryTabBar(pathname: string | null | undefined) {
   if (!pathname) return false;

@@ -1,11 +1,16 @@
-// 离开页面的守卫：改过的实收还没入库时先确认；提交进行中不允许离开，不然不知道到底入没入。
+// 离开页面的守卫：改过的实收还没入库、填的登记还没提交时先确认；提交进行中不允许离开，不然不知道到底成没成。
 import { useRef } from "react";
 import { Alert } from "react-native";
 import { useNavigation } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 
-export function useLeaveGuard(options: { dirty: boolean; busy: boolean }) {
+export function useLeaveGuard(options: {
+  dirty: boolean;
+  busy: boolean;
+  /** 不传就是核对实收那一页的话 */
+  text?: { title: string; message: string; stay: string };
+}): () => void {
   const { t } = useAppTranslation(["storeInventory", "common"]);
   const navigation = useNavigation();
   const optionsRef = useRef(options);
@@ -16,8 +21,9 @@ export function useLeaveGuard(options: { dirty: boolean; busy: boolean }) {
       Alert.alert(t("leave.busyTitle"), t("leave.busyMessage"), [{ text: t("common:actions.confirm") }]);
       return;
     }
-    Alert.alert(t("leave.discardTitle"), t("leave.discardMessage"), [
-      { text: t("leave.keepEditing"), style: "cancel" },
+    const { text } = optionsRef.current;
+    Alert.alert(text?.title ?? t("leave.discardTitle"), text?.message ?? t("leave.discardMessage"), [
+      { text: text?.stay ?? t("leave.keepEditing"), style: "cancel" },
       { text: t("leave.discard"), style: "destructive", onPress: () => leave(data.action) },
     ]);
   });
@@ -31,4 +37,8 @@ export function useLeaveGuard(options: { dirty: boolean; busy: boolean }) {
     disablePrevention();
     navigation.dispatch({ ...action, source: action.source });
   }
+
+  // 提交成了自己要跳走的页面，跳之前先调它：这时 busy 还是 true，不解除会被自己拦住。
+  // 也不能等拦下来再重发：「收掉两页、再打开结果」是连着的两个动作，前一个晚一步，结果页就被一起收掉了。
+  return disablePrevention;
 }

@@ -1,14 +1,17 @@
-// 商品库存页：现在有几件、这个数怎么算出来的、最近的进出。套装先看合计，再逐个子项看。
+// 商品库存页：现在有几件、这个数怎么算出来的、盘点前的预测准不准、最近的进出；底下直接去登记自用、损耗或者盘一下。
+// 套装先看合计，再逐个子项看。
 import { useMemo } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
-import { Text } from "react-native-paper";
+import { Button, Text } from "react-native-paper";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { PreviewableImage } from "@/components/ui/PreviewableImage";
 import { Chevron, PACK_COLORS, packStyles, SectionTitle } from "@/modules/packing/components/pack-ui";
 import { StockChildRow } from "./child-row";
 import {
+  adjustKindLabel,
   asOfLabel,
   childName,
+  forecastGapLabel,
   joinParts,
   retiredLabel,
   stepLabel,
@@ -17,9 +20,19 @@ import {
   supplierLabel,
   totalNote,
 } from "./labels";
-import { barcodeTail, coverOf, EMPTY_CELL, formatAverage, formatQuantity, formatSigned, formatStock } from "./logic";
+import {
+  barcodeTail,
+  coverOf,
+  EMPTY_CELL,
+  forecastGapOf,
+  formatAverage,
+  formatQuantity,
+  formatSigned,
+  formatStock,
+  isOpeningStep,
+} from "./logic";
 import { MovementRow } from "./movement-row";
-import { firstParam, movementsHref, productHref } from "./routes";
+import { adjustHref, countHref, firstParam, movementsHref, productHref } from "./routes";
 import type { InventoryStore, StockChild, StockDetail, StockFigures, StockItem, StockStep } from "./types";
 import { InventoryFrame, InventoryStoreGate, LoadFailed, Mark, NoteCard, SourceMark, StockNumber, useInventoryText } from "./ui";
 import { useInventoryRefresh, useStockDetail, useStockMovements } from "./use-store-inventory";
@@ -45,12 +58,15 @@ function ProductView({ store }: { store: InventoryStore }) {
           ? <LoadFailed error={query.error} onRetry={() => void query.refetch()} />
           : <ActivityIndicator style={packStyles.loading} />
       ) : (
-        <ScrollView
-          contentContainerStyle={packStyles.body}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
-        >
-          <ProductDetail store={store} detail={query.data} setCodeId={setCodeId} fromSet={firstParam(params.fromSet) === "1"} />
-        </ScrollView>
+        <>
+          <ScrollView
+            contentContainerStyle={packStyles.body}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
+          >
+            <ProductDetail store={store} detail={query.data} setCodeId={setCodeId} fromSet={firstParam(params.fromSet) === "1"} />
+          </ScrollView>
+          <ActionBar store={store} item={query.data.item} setCodeId={setCodeId} />
+        </>
       )}
     </InventoryFrame>
   );
@@ -84,7 +100,12 @@ function ProductDetail({ store, detail, setCodeId, fromSet }: {
       ) : (
         <NoteCard>{t("calculating")}</NoteCard>
       )}
-      {detail.stockDate && !isWholeSet ? <CalculationCard figures={child ?? item} steps={steps} today={store.today} /> : null}
+      {detail.stockDate && !isWholeSet ? (
+        <>
+          <CalculationCard figures={child ?? item} steps={steps} today={store.today} />
+          <ForecastCard steps={steps} />
+        </>
+      ) : null}
       {isWholeSet ? (
         <>
           <SectionTitle title={t("product.children")} />
@@ -222,8 +243,8 @@ function CalculationCard({ figures, steps, today }: { figures: StockFigures; ste
                   {stepLabel(step, today, t)}
                   {note ? <Text style={packStyles.muted}>{`  ${note}`}</Text> : null}
                 </Text>
-                <Text style={[styles.stepValue, step.quantity > 0 ? styles.positive : null]}>
-                  {step.kind === "start" ? formatQuantity(0) : formatSigned(step.quantity)}
+                <Text style={[styles.stepValue, step.quantity > 0 && !isOpeningStep(step) ? styles.positive : null]}>
+                  {isOpeningStep(step) ? formatQuantity(step.balance) : formatSigned(step.quantity)}
                 </Text>
               </View>
             );
@@ -237,6 +258,74 @@ function CalculationCard({ figures, steps, today }: { figures: StockFigures; ste
       ) : (
         <Text style={styles.cardLabel}>{t("calc.none")}</Text>
       )}
+    </View>
+  );
+}
+
+/** 盘过的：盘之前估的是几件、实际几件、差多少。没估过的（新店、半年内没进货的）不显示。 */
+function ForecastCard({ steps }: { steps: readonly StockStep[] }) {
+  const { t } = useInventoryText();
+  const count = steps.find((step) => step.count)?.count;
+  if (count?.predictedQuantity === undefined) return null;
+  const { predictedQuantity, countedQuantity } = count;
+  const { difference, percent } = forecastGapOf(predictedQuantity, countedQuantity);
+  return (
+    <View style={packStyles.card}>
+      <Text style={styles.cardTitle}>{t("calc.comparison")}</Text>
+      <View style={[styles.metrics, styles.comparison]}>
+        <View style={styles.metric}>
+          <Text style={styles.metricValue}>{formatStock("predicted", predictedQuantity)}</Text>
+          <Text style={packStyles.muted}>{t("calc.predictedAtCount")}</Text>
+        </View>
+        <View style={styles.metric}>
+          <Text style={styles.metricValue}>{formatStock("counted", countedQuantity)}</Text>
+          <Text style={packStyles.muted}>{t("calc.countedQuantity")}</Text>
+        </View>
+        <View style={styles.metric}>
+          <Text style={[styles.metricValue, difference === 0 ? null : styles.danger]}>{forecastGapLabel(predictedQuantity, countedQuantity, t)}</Text>
+          {difference !== 0 && percent !== null ? <Text style={packStyles.muted}>{t("calc.gapPercent", { percent })}</Text> : null}
+        </View>
+      </View>
+      <Text style={[packStyles.muted, styles.comparisonNote]}>{t("calc.comparisonNote")}</Text>
+    </View>
+  );
+}
+
+/** 正在看套装里的哪一个，就带着那一个去登记、去盘；已经停用的不能登记，只带商品。 */
+function ActionBar({ store, item, setCodeId }: { store: InventoryStore; item: StockItem; setCodeId: string }) {
+  const { t } = useInventoryText();
+  const router = useRouter();
+  const { storeCode, canAdjust, canCount } = store;
+  const { productCode } = item;
+  if (!canAdjust && !canCount) return null;
+  const childId = item.children.find((child) => child.isActive && child.setCodeId === setCodeId)?.setCodeId;
+  const go = (href: string) => router.push(href as Href);
+  return (
+    <View style={[packStyles.bar, styles.actions]}>
+      {canAdjust ? (["store-use", "write-off"] as const).map((kind) => (
+        <Button
+          key={kind}
+          mode="outlined"
+          onPress={() => go(adjustHref(storeCode, kind, productCode, childId))}
+          style={[packStyles.button, canCount ? null : packStyles.flex]}
+          contentStyle={packStyles.buttonContent}
+          labelStyle={styles.actionLabel}
+        >
+          {adjustKindLabel(kind, t)}
+        </Button>
+      )) : null}
+      {canCount ? (
+        <Button
+          mode="contained"
+          icon="clipboard-check-outline"
+          onPress={() => go(countHref(storeCode, undefined, { productCode, setCodeId: childId }))}
+          style={[packStyles.button, packStyles.flex]}
+          contentStyle={packStyles.buttonContent}
+          labelStyle={styles.countLabel}
+        >
+          {t("product.count")}
+        </Button>
+      ) : null}
     </View>
   );
 }
@@ -316,5 +405,12 @@ const styles = StyleSheet.create({
   stepTotal: { marginTop: 4, paddingTop: 8 },
   totalLabel: { fontSize: 14, lineHeight: 20, fontWeight: "700", color: PACK_COLORS.ink },
   footnote: { paddingHorizontal: 4, fontSize: 12, lineHeight: 17, color: PACK_COLORS.textSecondary },
+  comparison: { marginTop: 8 },
+  comparisonNote: { marginTop: 8 },
+  actions: { flexDirection: "row" },
+  // 三个按钮并排，窄屏上默认的左右留白放不下英文。
+  actionLabel: { marginHorizontal: 12 },
+  // 组件库把图标往右收了 16：左边距压到 12 的话，图标会叠在字上。
+  countLabel: { marginLeft: 22, marginRight: 12 },
   movementsLoading: { marginVertical: 12 },
 });

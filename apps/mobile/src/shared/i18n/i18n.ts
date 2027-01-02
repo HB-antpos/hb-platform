@@ -38,6 +38,8 @@ import settingsEn from "@/locales/en/screens/settings.json";
 import storeVouchersEn from "@/locales/en/screens/storeVouchers.json";
 import storeCashEn from "@/locales/en/screens/storeCash.json";
 import storeInventoryEn from "@/locales/en/screens/storeInventory.json";
+import storeStocktakeEn from "@/locales/en/screens/storeStocktake.json";
+import storeStockAdjustEn from "@/locales/en/screens/storeStockAdjust.json";
 import posSettingsEn from "@/locales/en/screens/posSettings.json";
 import chatEn from "@/locales/en/screens/chat.json";
 import posMessagesEn from "@/locales/en/screens/posMessages.json";
@@ -104,6 +106,8 @@ import settingsZh from "@/locales/zh/screens/settings.json";
 import storeVouchersZh from "@/locales/zh/screens/storeVouchers.json";
 import storeCashZh from "@/locales/zh/screens/storeCash.json";
 import storeInventoryZh from "@/locales/zh/screens/storeInventory.json";
+import storeStocktakeZh from "@/locales/zh/screens/storeStocktake.json";
+import storeStockAdjustZh from "@/locales/zh/screens/storeStockAdjust.json";
 import posSettingsZh from "@/locales/zh/screens/posSettings.json";
 import chatZh from "@/locales/zh/screens/chat.json";
 import posMessagesZh from "@/locales/zh/screens/posMessages.json";
@@ -167,6 +171,8 @@ const resources = {
     storeVouchers: storeVouchersZh,
     storeCash: storeCashZh,
     storeInventory: storeInventoryZh,
+    storeStocktake: storeStocktakeZh,
+    storeStockAdjust: storeStockAdjustZh,
     posSettings: posSettingsZh,
     chat: chatZh,
     posMessages: posMessagesZh,
@@ -237,6 +243,8 @@ const resources = {
     storeVouchers: storeVouchersEn,
     storeCash: storeCashEn,
     storeInventory: storeInventoryEn,
+    storeStocktake: storeStocktakeEn,
+    storeStockAdjust: storeStockAdjustEn,
     posSettings: posSettingsEn,
     chat: chatEn,
     posMessages: posMessagesEn,
@@ -308,7 +316,7 @@ if (!i18n.isInitialized) {
     lng: DEFAULT_APP_LANGUAGE,
     fallbackLng: DEFAULT_APP_LANGUAGE,
     defaultNS: "common",
-    ns: ["appDownloads", "wpfVersions", "common", "advertisements", "attendance", "login", "home", "cart", "domesticPurchase", "deviceManagement", "employeeProfile", "employeeProfileReview", "minorEmployment", "installmentOrders", "localSupplierInvoices", "orders", "promotions", "preorder", "seasonalCards", "settings", "storeVouchers", "storeCash", "storeInventory", "dailyCloses", "pricingStrategies", "specialProductCategories", "faceMatch", "notifications", "push", "productQuery", "productInsights", "priceUpdates", "warehouseProductInsights", "warehousePicking", "packing", "posSettings", "chat", "posMessages", "mail", "deviceAgent", "deviceAgentPolicy", "seasonalProductInsights", "containerNewProducts", "containerDetail", "appInstall", "salesOrders", "legacyEmployeeLogs", "userManagement", "people", "cashRegisterUsers", "warehouse", "workbench", "peopleDetail", "peopleProfiles", "peopleForm", "peoplePos", "peopleRoles", "peopleAccess", "accountSwitch", "employeeAvatar", "networkTest", "staffNotices", "temporaryAccess"],
+    ns: ["appDownloads", "wpfVersions", "common", "advertisements", "attendance", "login", "home", "cart", "domesticPurchase", "deviceManagement", "employeeProfile", "employeeProfileReview", "minorEmployment", "installmentOrders", "localSupplierInvoices", "orders", "promotions", "preorder", "seasonalCards", "settings", "storeVouchers", "storeCash", "storeInventory", "storeStocktake", "storeStockAdjust", "dailyCloses", "pricingStrategies", "specialProductCategories", "faceMatch", "notifications", "push", "productQuery", "productInsights", "priceUpdates", "warehouseProductInsights", "warehousePicking", "packing", "posSettings", "chat", "posMessages", "mail", "deviceAgent", "deviceAgentPolicy", "seasonalProductInsights", "containerNewProducts", "containerDetail", "appInstall", "salesOrders", "legacyEmployeeLogs", "userManagement", "people", "cashRegisterUsers", "warehouse", "workbench", "peopleDetail", "peopleProfiles", "peopleForm", "peoplePos", "peopleRoles", "peopleAccess", "accountSwitch", "employeeAvatar", "networkTest", "staffNotices", "temporaryAccess"],
     interpolation: {
       escapeValue: false,
     },

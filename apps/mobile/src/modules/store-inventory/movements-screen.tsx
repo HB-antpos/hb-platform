@@ -1,4 +1,4 @@
-// 一个商品（或套装里一个子项）半年内的全部进出：单据点进去看核对实收，销售点开看当天的小票。
+// 一个商品（或套装里一个子项）半年内的全部进出：单据点进去看核对实收，盘点点进去看那张盘点单，销售点开看当天的小票。
 import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -8,7 +8,7 @@ import { Chevron, PACK_COLORS, packStyles } from "@/modules/packing/components/p
 import { childName, joinParts } from "./labels";
 import { isSaleMovement, mergePages } from "./logic";
 import { MovementRow } from "./movement-row";
-import { firstParam, receiptHref } from "./routes";
+import { countRecordHref, firstParam, receiptHref } from "./routes";
 import { TicketList } from "./ticket-list";
 import type { InventoryStore, StockMovement } from "./types";
 import { InventoryFrame, InventoryStoreGate, ListTail, LoadFailed, useInventoryText } from "./ui";
@@ -53,14 +53,18 @@ function MovementsView({ store }: { store: InventoryStore }) {
         );
       }
       // 单据后来删了就没有编号；启用前的单据没有入过库，没有核对实收可看。
-      const canOpen = documentType && documentGuid && !item.isBeforeEnabled;
+      const href = !documentGuid || item.isBeforeEnabled
+        ? null
+        : item.kind === "count"
+          ? countRecordHref(storeCode, documentGuid)
+          : documentType ? receiptHref(storeCode, documentType, documentGuid) : null;
       return (
         <View style={styles.row}>
           <MovementRow
             movement={item}
             today={today}
-            right={canOpen ? <Chevron /> : <View style={styles.noChevron} />}
-            onPress={canOpen ? () => router.push(receiptHref(storeCode, documentType, documentGuid) as Href) : undefined}
+            right={href ? <Chevron /> : <View style={styles.noChevron} />}
+            onPress={href ? () => router.push(href as Href) : undefined}
           />
         </View>
       );
