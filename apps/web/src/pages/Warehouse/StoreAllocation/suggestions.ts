@@ -5,6 +5,7 @@ import type {
   AllocationSuggestions,
   AllocationSuggestionStore,
 } from '../../../types/storeAllocation'
+import { ALLOCATION_MAX_QUANTITY } from '../../../services/storeAllocationService'
 import { draftKey } from './draftStore'
 
 /**
@@ -35,36 +36,100 @@ function compareCodes(left: string, right: string): number {
   return left < right ? -1 : 1
 }
 
+/** 商品编码对不对得上：接口给回来的是去了首尾空白的写法，大小写也不分（和后端比编码的办法一样）。 */
+function codeKey(code: string): string {
+  return code.trim().toUpperCase()
+}
+
 /**
- * @param storeCodes 矩阵现在有哪几列。不在列里的店（两次请求之间刚停用）不要：填进去了页面上看不见，却会被提交。
+ * 只留「这一页的商品 × 矩阵现在的分店列」里的建议，别的都不要：填进去了页面上看不见，却会被提交。
+ * @param storeCodes 矩阵现在有哪几列（两次请求之间刚停用的店不在里面）。
+ * @param productCodes 矩阵这一页有哪些商品。建议里的编码统一换成矩阵里的写法：格子、草稿、提交认的都是那个写法。
  */
 export function indexSuggestions(
   data: AllocationSuggestions | null | undefined,
   storeCodes: ReadonlySet<string>,
+  productCodes: readonly string[],
 ): SuggestionIndex {
   if (!data) return EMPTY_SUGGESTIONS
+  const onPage = new Map<string, string>()
+  for (const code of productCodes) {
+    if (!onPage.has(codeKey(code))) onPage.set(codeKey(code), code)
+  }
   const cells = new Map<string, AllocationSuggestion>()
   const fills = new Map<string, AllocationLine[]>()
   for (const suggestion of data.suggestions) {
-    if (!storeCodes.has(suggestion.storeCode)) continue
-    cells.set(draftKey(suggestion.productCode, suggestion.storeCode), suggestion)
+    const productCode = onPage.get(codeKey(suggestion.productCode))
+    if (productCode === undefined || !storeCodes.has(suggestion.storeCode)) continue
+    cells.set(draftKey(productCode, suggestion.storeCode), suggestion)
     if (!hasSuggestedQuantity(suggestion)) continue
-    const lines = fills.get(suggestion.productCode) ?? []
-    lines.push({ productCode: suggestion.productCode, storeCode: suggestion.storeCode, quantity: suggestion.quantity })
-    fills.set(suggestion.productCode, lines)
+    const lines = fills.get(productCode) ?? []
+    lines.push({ productCode, storeCode: suggestion.storeCode, quantity: suggestion.quantity })
+    fills.set(productCode, lines)
   }
   for (const lines of fills.values()) lines.sort((left, right) => compareCodes(left.storeCode, right.storeCode))
+  const minOrders = new Map<string, number>()
+  for (const product of data.products) {
+    const productCode = onPage.get(codeKey(product.productCode))
+    if (productCode !== undefined) minOrders.set(productCode, product.minOrderQuantity)
+  }
   return {
     cells,
     stores: new Map(data.stores.filter((store) => storeCodes.has(store.storeCode)).map((store) => [store.storeCode, store])),
-    minOrders: new Map(data.products.map((product) => [product.productCode, product.minOrderQuantity])),
+    minOrders,
     fills,
   }
 }
 
-/** 有没有建议配的数量：0 只是告诉页面有货在路上，不算。 */
+/**
+ * 有没有建议配的数量：0 只是告诉页面有货在路上，不算。
+ * 超过一格能填的上限的也不算（只有数据坏了才会这么大）：填进去的话整批配货单都会被拒。
+ */
 export function hasSuggestedQuantity(suggestion: AllocationSuggestion | undefined): suggestion is AllocationSuggestion {
-  return suggestion !== undefined && Number.isInteger(suggestion.quantity) && suggestion.quantity > 0
+  return suggestion !== undefined
+    && Number.isInteger(suggestion.quantity)
+    && suggestion.quantity > 0
+    && suggestion.quantity <= ALLOCATION_MAX_QUANTITY
+}
+
+/** 一次取回来的建议量，连同它是用哪个查询键取的。 */
+export interface LoadedSuggestions {
+  key: string
+  data: AllocationSuggestions
+}
+
+export type SuggestionState =
+  /** 还没到：矩阵在取，或者这一页的建议量在取 */
+  | { phase: 'pending' }
+  /** 这一页的建议量没取到 */
+  | { phase: 'failed' }
+  /** 到了。这一页没有商品时没有什么可取的，data 为 null */
+  | { phase: 'ready'; data: AllocationSuggestions | null }
+
+const PENDING: SuggestionState = { phase: 'pending' }
+const FAILED: SuggestionState = { phase: 'failed' }
+const NOTHING_TO_LOAD: SuggestionState = { phase: 'ready', data: null }
+
+/**
+ * 这一页的建议量现在能不能用。宁可多等一会儿，也不让人照着不是这一页、不是这一次的建议量去填：
+ * - 矩阵还没到（第一次打开、翻页、换筛选、刷新）：表格马上要换内容，手上的建议量是上一页的；
+ * - 手上那份不是用现在这个键取的（换了商品、点了刷新或重试、刚生成过配货单）：等新的。
+ * 只认键，不看请求的「加载中」标记：那个标记比键晚一拍才变，键一变这里当场就知道手上那份作废了。
+ */
+export function resolveSuggestions(input: {
+  /** 矩阵正在取，或者还没取到过 */
+  matrixPending: boolean
+  /** 现在这一页建议量的查询键；这一页没有商品时为 null */
+  key: string | null
+  /** 手上取回来的那一份 */
+  loaded: LoadedSuggestions | null | undefined
+  /** 最近一次取建议量失败了 */
+  failed: boolean
+}): SuggestionState {
+  if (input.matrixPending) return PENDING
+  if (input.key === null) return NOTHING_TO_LOAD
+  if (input.loaded && input.loaded.key === input.key) return { phase: 'ready', data: input.loaded.data }
+  return input.failed ? FAILED : PENDING
 }
 
 /** 这一页所有有建议量的格子，按页面上的商品顺序。 */

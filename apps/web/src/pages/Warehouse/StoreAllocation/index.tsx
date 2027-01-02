@@ -46,7 +46,16 @@ import {
   type AllocationRow,
   type ChildrenState,
 } from './logic'
-import { coverRangeText, displayMinOrder, EMPTY_SUGGESTIONS, indexSuggestions, pageFills, summarizeCover } from './suggestions'
+import {
+  coverRangeText,
+  displayMinOrder,
+  indexSuggestions,
+  type LoadedSuggestions,
+  pageFills,
+  resolveSuggestions,
+  type SuggestionState,
+  summarizeCover,
+} from './suggestions'
 import { useAllocationErrorText } from './text'
 import './storeAllocation.css'
 
@@ -58,17 +67,23 @@ const PAGE_SIZE_OPTIONS = [20, 50, 100]
 const STORE_ORDERS_PATH = '/warehouse/store-orders'
 
 /** 底部那一条：这次一共配了多少、填入建议量、清空、生成。单独一个组件订阅草稿，填数量时页面和表格不跟着重渲染。 */
-const AllocationFooter = memo(function AllocationFooter({ draft, fills, suggesting, onCreate }: {
+const AllocationFooter = memo(function AllocationFooter({ draft, fills, phase, onCreate }: {
   draft: AllocationDraftStore
   /** 这一页有建议配货量的格子 */
   fills: readonly AllocationLine[]
-  /** 建议量还在算 */
-  suggesting: boolean
+  /** 这一页的建议量：还在算、没取到、到了 */
+  phase: SuggestionState['phase']
   onCreate: () => void
 }) {
   const { t } = useTranslation()
   const summary = useDraftSummary(draft)
   const empty = summary.lineCount === 0
+  // 按钮为什么点不了要说对：还在算、没取到、这一页本来就没有，是三回事。
+  const fillTip = phase === 'pending'
+    ? t('warehouseUi.storeAllocation.footer.fillPending')
+    : phase === 'failed'
+      ? t('warehouseUi.storeAllocation.footer.fillFailed')
+      : t(fills.length > 0 ? 'warehouseUi.storeAllocation.footer.fillHint' : 'warehouseUi.storeAllocation.footer.fillNone')
   // 建议量不会自己进草稿：点了这里才填，而且只填还空着的格子，总部已经定好的数不动。
   const fill = () => {
     const filled = draft.fill(fills)
@@ -88,8 +103,8 @@ const AllocationFooter = memo(function AllocationFooter({ draft, fills, suggesti
       </span>
       <span className="store-allocation-footer-note">{t('warehouseUi.storeAllocation.footer.note')}</span>
       <div className="store-allocation-footer-actions">
-        <Tooltip title={t(fills.length > 0 ? 'warehouseUi.storeAllocation.footer.fillHint' : 'warehouseUi.storeAllocation.footer.fillNone')}>
-          <Button loading={suggesting} disabled={!suggesting && fills.length === 0} onClick={fill}>
+        <Tooltip title={fillTip}>
+          <Button loading={phase === 'pending'} disabled={phase !== 'pending' && fills.length === 0} onClick={fill}>
             {t('warehouseUi.storeAllocation.footer.fill')}
           </Button>
         </Tooltip>
@@ -239,28 +254,42 @@ export default function StoreAllocationPage() {
 
   // ---- 建议配货量：矩阵到了之后另外取（要读销量和各店的单据，慢一些；取不到不影响手填）----
   const productCodes = useMemo(() => (matrix?.items ?? []).map((item) => item.productCode), [matrix])
+  // 重新取（取失败后点重试、生成配货单之后）：加 1 换一个键，手上那份当场作废。
+  const [suggestionVersion, setSuggestionVersion] = useState(0)
+  const reloadSuggestions = useCallback(() => setSuggestionVersion((value) => value + 1), [])
+  const suggestionKey = productCodes.length > 0 ? JSON.stringify([productCodes, version, suggestionVersion]) : null
   const suggestionRequest = useKeyedRequest(
-    productCodes.length > 0 ? JSON.stringify([productCodes, version]) : null,
-    (signal) => getAllocationSuggestions(productCodes, signal),
+    suggestionKey,
+    // 取回来的那一份带上它是用哪个键取的：下面只认键对得上的，上一页、上一次的不会被当成这一页的。
+    async (signal): Promise<LoadedSuggestions> => ({
+      key: suggestionKey ?? '',
+      data: await getAllocationSuggestions(productCodes, signal),
+    }),
     active,
   )
-  const reloadSuggestions = suggestionRequest.reload
-  // 这一页的建议量还没回来：请求在路上，或者矩阵刚到、请求下一拍才发（这一拍不能先说成「没有建议量」）。
-  const suggesting = suggestionRequest.loading
-    || (productCodes.length > 0 && suggestionRequest.data === null && !suggestionRequest.error)
+  // 矩阵在取的时候（翻页、换筛选、刷新）建议量也先收起来：表格马上要换内容，
+  // 这时候点「填入」填的是上一页，填完就翻走了，看不见却会被提交。
+  const suggestionState = resolveSuggestions({
+    matrixPending: matrixRequest.loading || (matrix === null && !matrixRequest.error),
+    key: suggestionKey,
+    loaded: suggestionRequest.data,
+    failed: Boolean(suggestionRequest.error),
+  })
+  const suggestionPhase = suggestionState.phase
+  const suggestionData = suggestionState.phase === 'ready' ? suggestionState.data : null
   const storeCodes = useMemo(() => new Set(stores.map((store) => store.storeCode)), [stores])
-  // 重新取的时候先收起来：上一份可能已经不对了（刚生成过配货单的格子，建议量要扣掉这一批），不能让人照着旧的再填一遍。
+  // 没到、没取到、正在重新取的时候这里是空的：上一份可能已经不对了（刚生成过配货单的格子，建议量要扣掉这一批）。
   const suggestions = useMemo(
-    () => (suggesting ? EMPTY_SUGGESTIONS : indexSuggestions(suggestionRequest.data, storeCodes)),
-    [suggestionRequest.data, suggesting, storeCodes],
+    () => indexSuggestions(suggestionData, storeCodes, productCodes),
+    [suggestionData, storeCodes, productCodes],
   )
   const fills = useMemo(() => pageFills(matrix?.items ?? [], suggestions), [matrix, suggestions])
   const cover = useMemo(() => summarizeCover(suggestions.stores.values()), [suggestions])
 
   // 图例里那一句：建议量现在是什么情况、按几天算的。
   const suggestionNote = (() => {
-    if (suggesting) return t('warehouseUi.storeAllocation.legend.suggestLoading')
-    if (suggestionRequest.error) {
+    if (suggestionPhase === 'pending') return t('warehouseUi.storeAllocation.legend.suggestLoading')
+    if (suggestionPhase === 'failed') {
       return (
         <>
           {t('warehouseUi.storeAllocation.legend.suggestFailed')}
@@ -279,7 +308,8 @@ export default function StoreAllocationPage() {
     if (cover.kind === 'mixed') {
       return t('warehouseUi.storeAllocation.legend.suggestMixed', { range: coverRangeText(cover.minDays, cover.maxDays) })
     }
-    return t('warehouseUi.storeAllocation.legend.suggestNone')
+    // 这一页一个商品都没有（搜不到、矩阵没取到）：只说规则，不说「这一页没有」。
+    return t(suggestionKey === null ? 'warehouseUi.storeAllocation.legend.suggestRule' : 'warehouseUi.storeAllocation.legend.suggestNone')
   })()
 
   // ---- 文案：格子多，翻译好整份传下去 ----
@@ -303,11 +333,10 @@ export default function StoreAllocationPage() {
     suggestedHint: (daily, days) => (days === undefined
       ? t('warehouseUi.storeAllocation.cell.suggestedHintNoDays', { daily })
       : t('warehouseUi.storeAllocation.cell.suggestedHint', { daily, days })),
-    notStocked: t('warehouseUi.storeAllocation.cell.notStocked'),
     sellsElsewhere: t('warehouseUi.storeAllocation.cell.sellsElsewhere'),
     sellsElsewhereHint: (storeCount, average) => t('warehouseUi.storeAllocation.cell.sellsElsewhereHint', { stores: storeCount, average }),
     onOrder: (quantity) => t('warehouseUi.storeAllocation.cell.onOrder', { quantity }),
-    onOrderHint: t('warehouseUi.storeAllocation.cell.onOrderHint'),
+    onOrderHint: (quantity) => t('warehouseUi.storeAllocation.cell.onOrderHint', { quantity }),
     fillRow: t('warehouseUi.storeAllocation.cell.fillRow'),
     fillRowHint: t('warehouseUi.storeAllocation.cell.fillRowHint'),
     fillRowOf: (product) => t('warehouseUi.storeAllocation.cell.fillRowOf', { product }),
@@ -425,6 +454,7 @@ export default function StoreAllocationPage() {
         if (row.kind === 'note') return null
         if (row.kind === 'child') return <ChildStoreCell store={store} cell={row.cells.get(store.storeCode)} labels={labels} />
         const { item } = row
+        const suggestion = suggestions.cells.get(draftKey(item.productCode, store.storeCode))
         return (
           <StoreCell
             draft={draft}
@@ -432,8 +462,9 @@ export default function StoreAllocationPage() {
             productLabel={item.itemNumber || item.productName || item.productCode}
             store={store}
             cell={row.cells.get(store.storeCode)}
-            suggestion={suggestions.cells.get(draftKey(item.productCode, store.storeCode))}
-            coverDays={suggestions.stores.get(store.storeCode)?.coverDays}
+            suggestion={suggestion}
+            // 覆盖天数只用来解释建议量：没有建议的格子不传，建议量到了、收起来的时候这些格子不用跟着重画。
+            coverDays={suggestion ? suggestions.stores.get(store.storeCode)?.coverDays : undefined}
             isSet={Boolean(item.isSet)}
             rowIndex={itemIndex.get(item.productCode) ?? 0}
             colIndex={colIndex}
@@ -723,7 +754,7 @@ export default function StoreAllocationPage() {
                   onChange={(page, pageSize) => setPaging({ page: pageSize === paging.pageSize ? page : 1, pageSize })}
                 />
               ) : null}
-              <AllocationFooter draft={draft} fills={fills} suggesting={suggesting} onCreate={openConfirm} />
+              <AllocationFooter draft={draft} fills={fills} phase={suggestionPhase} onCreate={openConfirm} />
             </section>
           ) : null}
         </div>

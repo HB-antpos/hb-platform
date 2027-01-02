@@ -174,13 +174,13 @@ export function useDraftProductTotal(store: AllocationDraftStore, productCode: s
   return useSyncExternalStore(subscribe, () => store.productTotal(productCode))
 }
 
-/** 底部的「已选几行 · 几家店 · 数量合计」。 */
 /** 这个商品的建议量里还有几格没填（lines 都是这个商品的）：这一行任何一格变了都会重新数。 */
 export function useDraftUnfilled(store: AllocationDraftStore, productCode: string, lines: readonly AllocationLine[]): number {
   const subscribe = useCallback((listener: Listener) => store.subscribe(`product:${productCode}`, listener), [store, productCode])
   return useSyncExternalStore(subscribe, () => store.unfilled(lines))
 }
 
+/** 底部的「已选几行 · 几家店 · 数量合计」。 */
 export function useDraftSummary(store: AllocationDraftStore): DraftSummary {
   const subscribe = useCallback((listener: Listener) => store.subscribe(ALL, listener), [store])
   return useSyncExternalStore(subscribe, () => store.summary())

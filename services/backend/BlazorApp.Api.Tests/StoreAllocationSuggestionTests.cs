@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using BlazorApp.Api.Controllers.React;
 using BlazorApp.Api.Features.StoreAllocation;
+using BlazorApp.Api.Features.StoreInventory.Reorder;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.HBweb;
@@ -172,14 +173,14 @@ public sealed class StoreAllocationSuggestionTests : IDisposable
         AddWarehouseProduct("NOSALES");
         Stocked("NOSALES", 0m, 0);
         AddWarehouseProduct("OVERSOLD");
-        Stocked("OVERSOLD", -5m, 42);
+        Stocked("OVERSOLD", -7m, 42);
 
         var result = await SuggestAsync("ENOUGH", "NOSALES", "OVERSOLD");
 
         // 够卖的、没卖过的都没什么可建议的；三个商品都算过，生效的最小订货量照样带回去。
         Assert.Equal(["ENOUGH", "NOSALES", "OVERSOLD"], result.Products.Select(product => product.ProductCode));
         var cell = Assert.Single(result.Suggestions);
-        // 不为了补那 −5 多配：目标 42，按 12 取整是 48。
+        // 不为了补那 −7 多配：目标 42，按 12 取整是 48。照 −7 算的话缺 49，会取整成 60。
         Assert.Equal(("OVERSOLD", 48), (cell.ProductCode, cell.Quantity));
     }
 
@@ -230,6 +231,49 @@ public sealed class StoreAllocationSuggestionTests : IDisposable
         // 配货单是一张已提交的仓库订单：还没发出就已经算在「已订未到」里。
         var after = Cell(await SuggestAsync("W1"), "W1");
         Assert.Equal((0, 48m), (after.Quantity, after.OnOrderQuantity));
+    }
+
+    [Fact]
+    public async Task 取建议量的那几秒里有店点了入库_这批货不会既不算在路上又没进库存()
+    {
+        Data.Enable();
+        AddWarehouseProduct("W1");
+        _db.AddRecentSales("W1", 42);
+        // 这家店的 4 件是照页面的做法入库入出来的：后面再入库，库存才是接着往上加，不是被重算冲掉。
+        StoreReorderTestDatabase.Success(await Data.ReceiveAsync("order", Data.AddOrder(Today.AddDays(-2), [("W1", 4m, 4m)])));
+        Assert.Equal(4m, Data.Stock("W1")!.Quantity);
+        // 仓库发出的 24 件到店了，还没点入库：算已订未到。缺 38，路上 24，还差 14 → 24。
+        var arrival = Data.AddOrder(Today, [("W1", 24m, 24m)]);
+        var before = Cell(await SuggestAsync("W1"), "W1");
+        Assert.Equal((24, 24m), (before.Quantity, before.OnOrderQuantity));
+
+        // 这一次读数读到一半（正在取销量），店里点了入库：库存变成 28，这批货不再算在路上。
+        var service = new StoreAllocationSuggestionService(
+            Data.Context,
+            Gate(),
+            new ForecastsMeanwhile(_db.Forecasts, async () => StoreReorderTestDatabase.Success(await Data.ReceiveAsync("order", arrival))),
+            _db.Inners,
+            _db.Finder);
+        var result = await service.GetSuggestionsAsync(new StoreAllocationSuggestionRequest { ProductCodes = ["W1"] });
+
+        Assert.True(result.Success, $"{result.ErrorCode} {result.Message}");
+        Assert.Equal(28m, Data.Stock("W1")!.Quantity);
+        var cell = Cell(result.Data!, "W1");
+        // 按入库之后的库存算：目标 42，库存 28，缺 14 → 24，没有在路上的了。
+        // 库存读在单据前面的话，读到的是入库前的 4 件、单据却已经入了库，这批货两头都没算上，会建议 48，多配一整批。
+        Assert.Equal(24, cell.Quantity);
+        Assert.Null(cell.OnOrderQuantity);
+    }
+
+    [Fact]
+    public async Task 页面翻走了_请求被掐掉_服务不再往下读()
+    {
+        Data.Enable();
+        AddWarehouseProduct("W1");
+        Stocked("W1", 4m, 42);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Suggestions().GetSuggestionsAsync(
+            new StoreAllocationSuggestionRequest { ProductCodes = ["W1"] }, new CancellationToken(canceled: true)));
     }
 
     // ---- 哪些店、哪些商品给建议 ----
@@ -368,15 +412,24 @@ public sealed class StoreAllocationSuggestionTests : IDisposable
     }
 
     [Fact]
-    public async Task 别店好卖的首批建议量_也用仓库的覆盖天数()
+    public async Task 别店好卖的首批建议量_也用仓库的覆盖天数_不看商品主档上写的供应商()
     {
         Data.Enable();
+        // 仓库对所有分店：7 + 3 + 4 = 14 天；另一个供应商：30 + 10 + 10 = 50 天。
         SetDays(Warehouse, string.Empty, 7, 3, 4);
-        AddWarehouseProduct("X1", minOrder: 12);
+        SetDays(StoreReorderTestDatabase.Supplier, string.Empty, 30, 10, 10);
+        // 仓库档案里有、主档上的供应商却写成了别家：订货推荐那边按那家的 50 天算首批量，
+        // 而且要这家店近一年从那家进过货才推荐它（下面这张进货单）。
+        AddWarehouseProduct("X1", minOrder: 12, supplierCode: StoreReorderTestDatabase.Supplier);
+        Data.AddInvoice(Today.AddDays(-30), [("OTHER", 6m)], supplierCode: StoreReorderTestDatabase.Supplier);
         _db.AddSellingStores("X1");
 
-        // 1.5 × 1.2 × 14 = 25.2，按 12 向上取整。
-        Assert.Equal(36, Cell(await SuggestAsync("X1"), "X1").Quantity);
+        var cell = Cell(await SuggestAsync("X1"), "X1");
+
+        // 配的是仓库的货：1.5 × 1.2 × 14 = 25.2，按 12 向上取整。
+        Assert.Equal((36, true), (cell.Quantity, cell.SellsElsewhere));
+        // 订货推荐那边给它的首批量是按那家供应商的 50 天算的（1.5 × 1.2 × 50 = 90 → 96），配货不照搬。
+        Assert.Equal(96, Assert.Single(await _db.Finder.FindAsync(Orion, ["X1"], Today)).FirstOrderQuantity);
     }
 
     [Fact]
@@ -400,9 +453,10 @@ public sealed class StoreAllocationSuggestionTests : IDisposable
     {
         var service = new Mock<IStoreAllocationSuggestionService>();
         StoreAllocationSuggestionRequest? seen = null;
+        CancellationToken seenToken = default;
         service
             .Setup(item => item.GetSuggestionsAsync(It.IsAny<StoreAllocationSuggestionRequest?>(), It.IsAny<CancellationToken>()))
-            .Callback((StoreAllocationSuggestionRequest? request, CancellationToken _) => seen = request)
+            .Callback((StoreAllocationSuggestionRequest? request, CancellationToken token) => (seen, seenToken) = (request, token))
             .ReturnsAsync(StoreAllocationResult<StoreAllocationSuggestionsDto>.Ok(new StoreAllocationSuggestionsDto(
                 [new StoreAllocationSuggestionStoreDto(Orion, 14, 7, 7)],
                 [new StoreAllocationSuggestionProductDto("W1", 12)],
@@ -414,7 +468,8 @@ public sealed class StoreAllocationSuggestionTests : IDisposable
                     },
                 ])));
         var logger = new Mock<ILogger<StoreAllocationController>>();
-        var http = new DefaultHttpContext();
+        using var aborted = new CancellationTokenSource();
+        var http = new DefaultHttpContext { RequestAborted = aborted.Token };
         var controller = new StoreAllocationController(
             Mock.Of<IStoreAllocationMatrixService>(), service.Object, Mock.Of<IStoreAllocationOrderService>(), logger.Object)
         {
@@ -425,6 +480,8 @@ public sealed class StoreAllocationSuggestionTests : IDisposable
         var ok = Assert.IsType<OkObjectResult>(await controller.GetSuggestions(request));
 
         Assert.Same(request, seen);
+        // 传下去的是这个请求自己的取消令牌：页面翻走的时候，服务端的查询才会跟着停，不替没人看的页面读完。
+        Assert.Equal(aborted.Token, seenToken);
         // 页面认的就是这几个字段名；空着的不输出。
         const string expected = """
             {"success":true,"data":{
@@ -449,6 +506,20 @@ public sealed class StoreAllocationSuggestionTests : IDisposable
         http.RequestAborted = CancellationToken.None;
         Assert.Equal(500, Assert.IsType<ObjectResult>(await controller.GetSuggestions(request)).StatusCode);
         Assert.Single(logger.Invocations, invocation => invocation.Method.Name == nameof(ILogger.Log));
+    }
+
+    /// <summary>取销量预测之前先做一件事：好比读数读到一半，店里有人做了别的操作。</summary>
+    private sealed class ForecastsMeanwhile(IStoreSalesForecastService inner, Func<Task> meanwhile) : IStoreSalesForecastService
+    {
+        public async Task<StoreSalesForecasts> ForecastAsync(
+            IReadOnlyCollection<string> storeCodes,
+            IReadOnlyCollection<string>? productCodes,
+            DateTime today,
+            CancellationToken cancellationToken = default)
+        {
+            await meanwhile();
+            return await inner.ForecastAsync(storeCodes, productCodes, today, cancellationToken);
+        }
     }
 
     /// <summary>订单号一个接一个地给，不重复。</summary>

@@ -17,13 +17,20 @@ public interface IStoreAllocationSuggestionService
 /// 配货矩阵每一格的建议配货量（方案 3.10）。和矩阵分开取：矩阵只读库存，很快；这里要读销量、各店的单据和全公司的数，
 /// 慢一些，算不出来也不该连累矩阵。页面先把库存显示出来，建议量随后补上，补不上就由总部手填。
 ///
-/// 数字全部来自订货推荐（第 3 批）的入口，这里不另算一套，同一家店同一个商品在两个页面上的建议量才对得上：
+/// 数字全部来自订货推荐（第 3 批）的入口，这里不另算一套：同样的库存、销量和单据，两个页面算出来的是同一个数。
+/// 两边不是同一时刻算的：分店那一页是每天重算时存下来的，这里是打开页面时现算的。白天库存随销量在变、
+/// 总部刚生成的配货单这里马上扣掉，同一格可以差出一个最小订货量，这不算对不上。
 /// - 有库存数据的格子：建议配货量 = 预计日均 × 覆盖天数 − 当前库存 − 已订未到，按最小订货量向上取整；
-/// - 没有库存数据、别的店好卖的格子：标「别店好卖」，给首批建议量；
+/// - 没有库存数据、别的店好卖的格子：标「别店好卖」，给首批建议量。该不该推荐由订货推荐那边判断：
+///   主档上的供应商不是仓库的仓库商品，要这家店近一年从那个供应商进过货才标，别的店不标，由总部手填；
 /// - 覆盖天数用仓库在订货设置里的参数（订货周期 + 到货天数 + 安全天数），分店单独设过的用分店的。
 ///
 /// 不给建议量的：没启用库存的店、库存还没算出来的店、新店；主档停用、无码、仓库已下架的商品；这家店自己下架了的商品。
-/// 只读，不写任何东西。
+/// 只读，不写任何东西。分店点过「已下单」的货到了之后，那一笔要等每天的重算才结掉，在那之前这里还把它算在路上，
+/// 会少配一点（只有主档供应商不是仓库的仓库商品会这样：仓库的货不能点「已下单」）。
+///
+/// 一次请求要逐店读单据，启用库存的店越多越慢；销量预测里「店 × 供应商」的同比不按商品筛，翻一页就重读一遍。
+/// 启用的店多起来之前要量一下这个接口的耗时。
 /// </summary>
 internal sealed class StoreAllocationSuggestionService(
     SqlSugarContext context,
@@ -73,13 +80,6 @@ internal sealed class StoreAllocationSuggestionService(
 
         var products = await _reader.LoadProductsAsync(codes);
         var innerByCode = await inners.GetEffectiveAsync(codes, cancellationToken);
-        // 库存和矩阵读的是同一份（同一个查询），格子上显示多少，建议量就按多少算。
-        var stocks = (await StoreAllocationMatrixService.LoadStocksAsync(_db, stores, codes))
-            .GroupBy(stock => stock.StoreCode, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(
-                group => group.Key,
-                group => group.ToLookup(stock => stock.ProductCode, StringComparer.OrdinalIgnoreCase),
-                StringComparer.OrdinalIgnoreCase);
         var storeCodes = stores.Select(store => store.StoreCode).ToList();
         var enabledDates = (await _db.Queryable<StoreStockSetting>()
             .Where(setting => setting.IsEnabled && storeCodes.Contains(setting.StoreCode))
@@ -87,24 +87,23 @@ internal sealed class StoreAllocationSuggestionService(
             .ToListAsync())
             .ToDictionary(setting => setting.StoreCode, setting => setting.EnabledDate.Date, StringComparer.OrdinalIgnoreCase);
 
-        var parameters = new List<StoreAllocationSuggestionStoreDto>(stores.Count);
-        var suggestions = new List<StoreAllocationSuggestionDto>();
+        // 第一遍：每家店的覆盖天数、已订未到、本店下架，和这一组店的销量预测。
         // 库存算到哪一天，建议量就按哪一天算：销量看到它的前一天，和订货推荐每天重算用的是同一个日子。
         // 正常情况各店是同一天，只有一组。
+        var groups = new List<DayGroup>();
         foreach (var sameDay in stores.GroupBy(store => store.StockDate!.Value))
         {
             var today = sameDay.Key.ToDateTime(TimeOnly.MinValue);
             var forecast = await forecasts.ForecastAsync(
                 sameDay.Select(store => store.StoreCode).ToList(), codes, today, cancellationToken);
-            var noStock = new List<NoStockCell>();
+            var plans = new List<StorePlan>();
             foreach (var store in sameDay)
             {
+                // 页面翻走了（请求被掐掉）就停：一家店要读好几组单据，不替没人看的页面读完。
                 cancellationToken.ThrowIfCancellationRequested();
                 var storeCode = store.StoreCode;
                 // 覆盖天数用仓库的：配的是仓库的货，不看商品主档上写的是哪个供应商。
                 var days = (await _settings.LoadAsync(storeCode)).For(StoreReorderRules.WarehouseSupplierCode);
-                parameters.Add(new StoreAllocationSuggestionStoreDto(storeCode, days.OrderCycleDays, days.LeadTimeDays, days.SafetyDays));
-
                 // 已订未到里包括还没发出的配货单：刚生成过配货单的格子，建议量会跟着少，不会配两遍。
                 var onOrder = await _onOrder.LoadAsync(
                     storeCode,
@@ -113,16 +112,42 @@ internal sealed class StoreAllocationSuggestionService(
                     await _reader.LoadDocumentsAsync(storeCode),
                     products,
                     codes);
-                var delisted = await _products.LoadStoreDelistedAsync(storeCode, codes);
+                plans.Add(new StorePlan(storeCode, days, onOrder, await _products.LoadStoreDelistedAsync(storeCode, codes)));
+            }
+            groups.Add(new DayGroup(today, forecast, plans));
+        }
+
+        // 库存排在各店的单据之后读，和订货推荐重算时同一个次序。读单据和读库存之间有店入了库：
+        // 先读单据的话这批货顶多算重一次（已订未到里有它，库存里也有它），少配一点，重新取一次就对了；
+        // 反过来先读库存，这批货两头都没算上，建议量会多出一整批，照着配就是重复发货。
+        // 和矩阵读的是同一个查询，只是比矩阵晚读一步：格子上的库存和这里用的，隔着这一两秒。
+        var stocks = (await StoreAllocationMatrixService.LoadStocksAsync(_db, stores, codes))
+            .GroupBy(stock => stock.StoreCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                group => group.Key,
+                group => group.ToLookup(stock => stock.ProductCode, StringComparer.OrdinalIgnoreCase),
+                StringComparer.OrdinalIgnoreCase);
+
+        // 第二遍：逐格算。
+        var parameters = new List<StoreAllocationSuggestionStoreDto>(stores.Count);
+        var suggestions = new List<StoreAllocationSuggestionDto>();
+        foreach (var group in groups)
+        {
+            var noStock = new List<NoStockCell>();
+            foreach (var plan in group.Stores)
+            {
+                var storeCode = plan.StoreCode;
+                var days = plan.Days;
+                parameters.Add(new StoreAllocationSuggestionStoreDto(storeCode, days.OrderCycleDays, days.LeadTimeDays, days.SafetyDays));
                 var rows = stocks.GetValueOrDefault(storeCode);
                 foreach (var code in codes)
                 {
                     // 这家店自己下架了的不再补货；主档里刚被删掉的查不到，跳过。
-                    if (delisted.Contains(code) || !products.TryGetValue(code, out var product))
+                    if (plan.Delisted.Contains(code) || !products.TryGetValue(code, out var product))
                     {
                         continue;
                     }
-                    var pending = (onOrder.GetValueOrDefault(code) ?? OnOrder.None).Quantity;
+                    var pending = (plan.OnOrder.GetValueOrDefault(code) ?? OnOrder.None).Quantity;
                     // 当前库存和矩阵的格子同一个算法：套装是各子项合计折成套。
                     var figures = StockFigures.BuildItem(product, rows?[code] ?? [], null);
                     if (figures.Source == StoreInventoryCodes.NoStock)
@@ -132,7 +157,7 @@ internal sealed class StoreAllocationSuggestionService(
                         continue;
                     }
 
-                    var sales = forecast.Get(storeCode, code);
+                    var sales = group.Forecast.Get(storeCode, code);
                     var decision = StoreReorderRules.Decide(
                         (product.IsSet ? figures.SetQuantity : figures.Quantity) ?? 0m,
                         sales.ForecastDaily,
@@ -155,7 +180,7 @@ internal sealed class StoreAllocationSuggestionService(
                     }
                 }
             }
-            suggestions.AddRange(await FindFirstOrdersAsync(noStock, today, cancellationToken));
+            suggestions.AddRange(await FindFirstOrdersAsync(noStock, group.Today, cancellationToken));
         }
 
         return StoreAllocationResult<StoreAllocationSuggestionsDto>.Ok(new StoreAllocationSuggestionsDto(
@@ -191,7 +216,7 @@ internal sealed class StoreAllocationSuggestionService(
                 {
                     ProductCode = cell.ProductCode,
                     StoreCode = cell.StoreCode,
-                    // 按仓库的覆盖天数重算一遍：商品主档上写的供应商不是仓库时，订货推荐那边用的是那个供应商的天数。
+                    // 按仓库的覆盖天数重算一遍：商品主档上写的供应商不是仓库时，订货推荐那边的首批量是按那个供应商的天数算的。
                     Quantity = StoreReorderRules.FirstOrder(
                         opportunity.AverageStoreSales28Days, opportunity.StoreScaleFactor, cell.CoverDays, opportunity.MinOrderQuantity),
                     SellsElsewhere = true,
@@ -215,6 +240,13 @@ internal sealed class StoreAllocationSuggestionService(
     /// <summary>分店编码和商品编码都不分大小写。</summary>
     private static string CellKey(string storeCode, string productCode) =>
         $"{storeCode.Trim().ToUpperInvariant()}\u001f{productCode.Trim().ToUpperInvariant()}";
+
+    /// <summary>库存算到同一天的一组店：这一天、这组店的销量预测、每家店读好的东西。</summary>
+    private sealed record DayGroup(DateTime Today, StoreSalesForecasts Forecast, IReadOnlyList<StorePlan> Stores);
+
+    /// <summary>一家店算建议量要用的：仓库的覆盖天数、已订未到、这家店自己下架的商品。</summary>
+    private sealed record StorePlan(
+        string StoreCode, ReorderParameters Days, IReadOnlyDictionary<string, OnOrder> OnOrder, IReadOnlySet<string> Delisted);
 
     /// <summary>一个没有库存数据的格子。</summary>
     /// <param name="CoverDays">这家店按仓库的参数算出来的覆盖天数。</param>
