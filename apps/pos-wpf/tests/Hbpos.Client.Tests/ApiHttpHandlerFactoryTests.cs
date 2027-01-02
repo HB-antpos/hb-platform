@@ -62,4 +62,53 @@ public sealed class ApiHttpHandlerFactoryTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => client.GetAsync("http://127.0.0.1:9/", cancellation.Token));
     }
+
+    [Fact]
+    public async Task Keep_alive_probes_are_turned_on_when_broken_connections_must_be_detected()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endPoint = new DnsEndPoint("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port);
+
+        await using var stream = await ApiHttpHandlerFactory.ConnectAsync(
+            endPoint,
+            ConnectTimeout,
+            detectBrokenConnections: true,
+            CancellationToken.None);
+
+        // 连接静默 30 秒后开始问对端还在不在，每 10 秒问一次，连续 3 次没有回应就判定已断：
+        // 请求发出后网络半路断掉，等回应的那一侧约一分钟内就会报错，而不是一直等下去。
+        var socket = Assert.IsType<NetworkStream>(stream).Socket;
+        Assert.True(IsKeepAliveOn(socket));
+        Assert.Equal(30, ReadTcpOption(socket, SocketOptionName.TcpKeepAliveTime));
+        Assert.Equal(10, ReadTcpOption(socket, SocketOptionName.TcpKeepAliveInterval));
+        Assert.Equal(3, ReadTcpOption(socket, SocketOptionName.TcpKeepAliveRetryCount));
+    }
+
+    [Fact]
+    public async Task Keep_alive_probes_stay_off_unless_asked_for()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endPoint = new DnsEndPoint("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port);
+
+        await using var stream = await ApiHttpHandlerFactory.ConnectAsync(
+            endPoint,
+            ConnectTimeout,
+            detectBrokenConnections: false,
+            CancellationToken.None);
+
+        // 其它客户端各有自己的请求超时，连接行为保持原样。
+        Assert.False(IsKeepAliveOn(Assert.IsType<NetworkStream>(stream).Socket));
+    }
+
+    internal static bool IsKeepAliveOn(Socket socket)
+    {
+        return Convert.ToInt32(socket.GetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive)) != 0;
+    }
+
+    private static int ReadTcpOption(Socket socket, SocketOptionName name)
+    {
+        return Convert.ToInt32(socket.GetSocketOption(SocketOptionLevel.Tcp, name));
+    }
 }
