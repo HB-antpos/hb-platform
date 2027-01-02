@@ -15,7 +15,8 @@ internal static class SalesStatisticsProductStoreDailySourceQueries
         POSMSqlSugarContext posmContext,
         DateTime targetDate,
         DateTime nextDate,
-        HashSet<string> detailGuidSet)
+        HashSet<string> detailGuidSet,
+        IReadOnlySet<(string OrderGuid, string ProductCode)> negativeDetailKeys)
     {
         var returnTableName = posmContext.Db.EntityMaintenance.GetTableName(typeof(SalesReturnRecord));
         var hasReturnTable = posmContext.Db.DbMaintenance.GetTableInfoList(false)
@@ -69,6 +70,14 @@ internal static class SalesStatisticsProductStoreDailySourceQueries
                 string.IsNullOrWhiteSpace(row.ReturnDetailGuid)
                 || !detailGuidSet.Contains(row.ReturnDetailGuid)
             )
+            // 旧收银又卖又退的小票：这件退货在明细里已有负数行（行号和退货表不同），不再补减。
+            // 商品编码的取法要和下面写进 ProductCode 的一致；规则见 SupplementalReturnDuplicateRules。
+            .Where(row => !SupplementalReturnDuplicateRules.IsRecordedAsNegativeDetail(
+                negativeDetailKeys,
+                row.OrderGuid,
+                string.IsNullOrWhiteSpace(row.ReturnProductCode)
+                    ? row.DetailProductCode
+                    : row.ReturnProductCode))
             .Select(row =>
             {
                 var originalIdentityMatches = string.Equals(
@@ -468,7 +477,12 @@ internal static class SalesStatisticsProductStoreDailySourceQueries
             posmContext,
             targetDate,
             nextDate,
-            detailGuidSet
+            detailGuidSet,
+            SupplementalReturnDuplicateRules.BuildNegativeDetailKeys(
+                detailRows,
+                row => row.OrderGuid,
+                row => row.ProductCode,
+                row => row.Quantity)
         );
         var deviceBranchMap = await LoadDeviceBranchMapAsync(
             posmContext,

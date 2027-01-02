@@ -33,19 +33,37 @@ namespace BlazorApp.Api.Services
                 && o.OrderTime >= targetDate
                 && o.OrderTime < nextDate
             )
-            .Select((o, d) => new { o.OrderGuid, o.BranchCode, o.DeviceCode, d.OrderDetailGuid })
+            .Select((o, d) => new
+            {
+                o.OrderGuid,
+                o.BranchCode,
+                o.DeviceCode,
+                d.OrderDetailGuid,
+                d.ProductCode,
+                d.Quantity,
+            })
             .ToListAsync();
         var detailGuidSet = detailRows
             .Select(x => x.OrderDetailGuid)
             .Where(guid => !string.IsNullOrWhiteSpace(guid))
             .Select(guid => guid!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // 摘要要和库里那天的日统计用同一口径核对。已冻结的历史日期（旧销售库断开后不能再重算）
+        // 是按当时的口径算好的，所以不套用后来加的「同单同商品已有负数明细」排重；其余日期与统计写入一致。
+        var negativeDetailKeys = SalesStatisticsHBSalesHistoryWindow.IsFrozen(targetDate)
+            ? SupplementalReturnDuplicateRules.None
+            : SupplementalReturnDuplicateRules.BuildNegativeDetailKeys(
+                detailRows,
+                row => row.OrderGuid,
+                row => row.ProductCode,
+                row => row.Quantity);
         var supplementalReturnRows = await SalesStatisticsProductStoreDailySourceQueries
             .LoadSupplementalReturnRowsAsync(
             _posmContext,
             targetDate,
             nextDate,
-            detailGuidSet
+            detailGuidSet,
+            negativeDetailKeys
         );
         var deviceBranchMap = await SalesStatisticsProductStoreDailySourceQueries
             .LoadDeviceBranchMapAsync(
@@ -110,12 +128,14 @@ namespace BlazorApp.Api.Services
         POSMSqlSugarContext posmContext,
         DateTime targetDate,
         DateTime nextDate,
-        HashSet<string> detailGuidSet
+        HashSet<string> detailGuidSet,
+        IReadOnlySet<(string OrderGuid, string ProductCode)> negativeDetailKeys
     ) => await SalesStatisticsProductStoreDailySourceQueries.LoadSupplementalReturnRowsAsync(
         posmContext,
         targetDate,
         nextDate,
-        detailGuidSet
+        detailGuidSet,
+        negativeDetailKeys
     );
 
     internal static string NormalizeCode(string? code) => SalesStatisticsCodeRules.Normalize(code);

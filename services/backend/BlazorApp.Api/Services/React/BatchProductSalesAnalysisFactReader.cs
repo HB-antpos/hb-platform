@@ -199,8 +199,17 @@ ReturnFacts AS (
     LEFT JOIN [posm_product_supplier_mapping] returnSupplierMap
         ON returnSupplierMap.[ProductCode] = LTRIM(RTRIM(COALESCE(NULLIF(LTRIM(RTRIM(r.[ProductCode])), ''), od.[ProductCode])))
     INNER JOIN ProductScope ps ON ps.ProductCode = LTRIM(RTRIM(COALESCE(NULLIF(LTRIM(RTRIM(r.[ProductCode])), ''), od.[ProductCode])))
-    WHERE NULLIF(LTRIM(RTRIM(r.[ReturnDetailGuid])), '') IS NULL
-       OR NOT EXISTS (SELECT 1 FROM #CurrentDayDetailGuids ad WHERE ad.[OrderDetailGuid] = r.[ReturnDetailGuid])
+    WHERE (NULLIF(LTRIM(RTRIM(r.[ReturnDetailGuid])), '') IS NULL
+           OR NOT EXISTS (SELECT 1 FROM #CurrentDayDetailGuids ad WHERE ad.[OrderDetailGuid] = r.[ReturnDetailGuid]))
+      -- 旧收银又卖又退的小票：同一件退货在明细里已有负数行（行号和退货表不同），不再补减。
+      -- 与商品日统计的 SupplementalReturnDuplicateRules 同口径：同一张单 + 同一个商品。
+      -- 退货所在小票一定在 #EligibleOrders 里，它的全部明细都在 #DayDetails，所以这条判断不受商品范围影响。
+      AND NOT EXISTS (
+          SELECT 1 FROM #DayDetails nd
+          WHERE nd.[OrderGuid] = o.[OrderGuid]
+            AND nd.[Quantity] < 0
+            AND nd.NormalizedProductCode <> ''
+            AND nd.NormalizedProductCode = CONVERT(nvarchar(50), LTRIM(RTRIM(COALESCE(NULLIF(LTRIM(RTRIM(r.[ProductCode])), ''), od.[ProductCode])))))
 ),
 Facts AS (
     SELECT s.[Date], s.BranchCode, s.ProductCode, s.SupplierCode, s.Quantity, s.SalesAmount, s.[Price], s.[ActualAmount],
