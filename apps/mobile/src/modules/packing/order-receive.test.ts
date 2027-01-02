@@ -124,7 +124,7 @@ test("按订单签收入口：只在能签收时给，托盘取在途的箱，�
   const cartonLookup = {
     canReceive: true,
     pallet: null,
-    carton: { ...summary({ cartonGuid: "c-9", orderGuid: "o-9", orderNo: "2026-0500" }), remark: null, items: [], changedProductCode: null } satisfies PackCartonDetail,
+    carton: { ...summary({ cartonGuid: "c-9", orderGuid: "o-9", orderNo: "2026-0500" }), remark: null, items: [], changedProductCode: null, canUndoDispatch: false, canUndoReceive: false } satisfies PackCartonDetail,
   };
   assert.deepEqual(orderEntriesOf(cartonLookup), [{ orderGuid: "o-9", orderNo: "2026-0500" }]);
   assert.deepEqual(orderEntriesOf({ ...cartonLookup, canReceive: false }), [], "不是发给本店 / 不在途：不给入口");

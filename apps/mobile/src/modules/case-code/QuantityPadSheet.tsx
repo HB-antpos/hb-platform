@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Button, Text } from "react-native-paper";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -36,6 +36,8 @@ export interface QuantityPadSheetProps {
   labels: { existing: string; quantity: string; total: string };
   /** 传了才显示累加 / 覆盖切换；扫箱码时不传，箱码只能是往上加。 */
   modes?: { label: string; add: string; replace: string; replaceTotal: string; initial: QuantityPadMode };
+  /** 商品下面、算式上面多放一块内容（装箱时选套装的子项）；不传就什么都不多画。 */
+  extra?: ReactNode;
   confirmLabel: (value: { quantity: number; total: number; mode: QuantityPadMode }) => string;
   saving?: boolean;
   errorMessage?: string | null;
@@ -55,6 +57,7 @@ export function QuantityPadSheet({
   initialQuantity,
   labels,
   modes,
+  extra,
   confirmLabel,
   saving = false,
   errorMessage,
@@ -64,7 +67,9 @@ export function QuantityPadSheet({
   const { t } = useAppTranslation("common");
   const compact = useWindowDimensions().height < COMPACT_HEIGHT;
   const [pad, setPad] = useState(() => createQuantityPadState(initialQuantity));
-  const [mode, setMode] = useState<QuantityPadMode>(modes?.initial ?? "add");
+  const [pickedMode, setMode] = useState<QuantityPadMode>(modes?.initial ?? "add");
+  // 没有累加 / 覆盖切换时一律按累加：弹层开着时切换可以消失（换到箱里还没有的子项），之前选的「覆盖」不能留着生效。
+  const mode: QuantityPadMode = modes ? pickedMode : "add";
   const [remember, setRemember] = useState(true);
   const [remembered, setRemembered] = useState<number | null>(null);
   const [noticeVisible, setNoticeVisible] = useState(false);
@@ -191,6 +196,8 @@ export function QuantityPadSheet({
             </Text>
           </View>
         ) : null}
+
+        {extra}
 
         {modes ? (
           <View accessibilityRole="tablist" accessibilityLabel={modes.label} style={styles.segment}>

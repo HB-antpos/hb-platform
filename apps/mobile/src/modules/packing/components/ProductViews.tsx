@@ -4,7 +4,7 @@ import { Text } from "react-native-paper";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { ImagePreviewModal } from "@/components/ui/ImagePreviewModal";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
-import { itemsByQuantity, productCodesText, visibleItemCount } from "../packing-logic";
+import { itemsByQuantity, productCodesText, setChildSummary, visibleItemCount } from "../packing-logic";
 import type { PackCartonItem, PackProductCandidate } from "../types";
 import { MONO_FONT, PACK_COLORS, packStyles } from "./pack-ui";
 
@@ -100,12 +100,15 @@ export function PackThumb({
 export function PackProductRow({
   product,
   quantity,
+  note,
   divider = false,
   right,
   onPress,
 }: {
   product: PackProductCandidate;
   quantity?: number;
+  /** 套装分到各子项的件数（「A ×2 · B ×1 · 整套 ×3」）；不记子项的商品不传，这一行和原来一样。 */
+  note?: string | null;
   divider?: boolean;
   right?: ReactNode;
   onPress?: () => void;
@@ -129,6 +132,7 @@ export function PackProductRow({
         </Text>
         {/* 不限行数：窄屏（320）上条码要换行显示完整，截断了就没法核对。 */}
         <Text style={styles.rowCodes}>{codes}</Text>
+        {note ? <Text style={styles.rowCodes}>{t("setChild.summary", { parts: note })}</Text> : null}
       </View>
       {quantity == null ? null : (
         <Text style={styles.rowQty}>
@@ -159,7 +163,13 @@ export function CartonItemsCard({ items }: { items: readonly PackCartonItem[] })
   return (
     <View style={packStyles.cardList}>
       {sorted.slice(0, shown).map((item, index) => (
-        <PackProductRow key={item.productCode} product={item} quantity={item.quantity} divider={index > 0} />
+        <PackProductRow
+          key={item.productCode}
+          product={item}
+          quantity={item.quantity}
+          note={setChildSummary(item, t("setChild.whole"))}
+          divider={index > 0}
+        />
       ))}
       {collapsible ? (
         <Pressable

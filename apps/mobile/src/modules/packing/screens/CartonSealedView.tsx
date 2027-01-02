@@ -16,9 +16,10 @@ import {
   reopenCarton,
   resolvePackCode,
   setCartonLocation,
+  undoReceiveCarton,
 } from "../api";
 import { readPackingError } from "../api-normalization";
-import { packingErrorMessage, printErrorDetail } from "../packing-errors";
+import { packingErrorMessage, printErrorDetail, undoErrorMessage } from "../packing-errors";
 import {
   destinationLabel,
   destinationRequestOf,
@@ -241,6 +242,30 @@ export function CartonSealedView({
       },
     ]);
 
+  /**
+   * 撤销签收：签收后原样没动的箱退回「在路上」、还给发出方，这次签收记的库存一并冲回。
+   * 只有启用了库存的分店有（箱详情的 canUndoReceive），权限和重新开箱同一档。
+   */
+  const undoReceive = () =>
+    Alert.alert(t("undo.receive"), t("undo.receiveCartonBody"), [
+      { text: t("actions.cancel"), style: "cancel" },
+      {
+        text: t("undo.receive"),
+        style: "destructive",
+        onPress: () =>
+          void run("undoReceive", async () => {
+            try {
+              // 箱还给发出方后不再归本店，页面按返回的状态自动切到「发给你、还没签收」。
+              onApply(await undoReceiveCarton(carton.cartonGuid));
+              playScanFeedbackSound("added");
+              onMessage(t("undo.receiveCartonDone"));
+            } catch (error) {
+              onMessage(undoErrorMessage(error, t, language));
+            }
+          }),
+      },
+    ]);
+
   // 页面上直接扫：托盘标签 = 放上那个托盘；箱标签 = 打开那只箱。
   const handleScan = useCallback(
     async (raw: string) => {
@@ -405,6 +430,18 @@ export function CartonSealedView({
               />
             </>
           )}
+          {carton.canUndoReceive && canReopen ? (
+            // 只认服务端给的标记：没启用库存的分店、签收后动过的箱、旧后端都没有，这一行不出现。
+            <UnitRow
+              divider
+              icon="undo-variant"
+              tone="orange"
+              title={t("undo.receive")}
+              subtitle={t("undo.receiveHint", { origin: carton.originName || carton.originCode })}
+              right={<Chevron />}
+              onPress={undoReceive}
+            />
+          ) : null}
         </View>
       </ScrollView>
 

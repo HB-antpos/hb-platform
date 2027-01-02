@@ -23,6 +23,7 @@ import {
   normalizeScope,
   normalizeVoidBlank,
 } from "./api-normalization";
+import { scanRequestBody, setQuantityRequestBody } from "./packing-logic";
 import type { PackSide } from "./pack-routes";
 import type { CartonFilter, PackBatchCreateRequest, PackDestinationRequest, PalletFilter } from "./types";
 
@@ -81,12 +82,16 @@ export async function fetchCarton(cartonGuid: string, signal?: AbortSignal) {
   return normalizeCartonDetail(response.data);
 }
 
-/** 扫商品进箱；一码多品时抛 409 CODE_AMBIGUOUS（候选在错误里），选定后带 productCode 重新提交。 */
+/**
+ * 扫商品进箱；一码多品时抛 409 CODE_AMBIGUOUS（候选在错误里），选定后带 productCode 重新提交。
+ * setCodeId 只在装套装、而且这家店记子项时用：不传 = 服务端按扫到的码自己认子项（认不出按整套），
+ * 空串 = 明确按整套，子项编号 = 记在这个子项上。不传时请求体和原来一字不差。
+ */
 export async function scanIntoCarton(
   cartonGuid: string,
-  input: { code?: string | null; productCode?: string | null; quantity: number },
+  input: { code?: string | null; productCode?: string | null; quantity: number; setCodeId?: string | null },
 ) {
-  const response = await apiClient.post(carton(cartonGuid, "/scan"), input);
+  const response = await apiClient.post(carton(cartonGuid, "/scan"), scanRequestBody(input));
   return normalizeCartonDetail(response.data);
 }
 
@@ -110,9 +115,16 @@ export async function setCartonRemark(cartonGuid: string, remark: string | null)
   return normalizeCartonDetail(response.data);
 }
 
-/** 直接设置某商品在箱里的总数量；0 表示移除。 */
-export async function setCartonItemQuantity(cartonGuid: string, productCode: string, quantity: number) {
-  const response = await apiClient.put(carton(cartonGuid, `/items/${encodeURIComponent(productCode)}`), { quantity });
+/**
+ * 直接设置某商品在箱里的总数量；0 表示移除。
+ * 带 setCodeId 时只改套装里那个子项的件数，合计跟着变；不带就是改合计（分到子项的件数不动，
+ * 新合计比已经分到子项的还少时返回 409 SET_CHILDREN_EXCEED）。
+ */
+export async function setCartonItemQuantity(cartonGuid: string, productCode: string, quantity: number, setCodeId?: string | null) {
+  const response = await apiClient.put(
+    carton(cartonGuid, `/items/${encodeURIComponent(productCode)}`),
+    setQuantityRequestBody(quantity, setCodeId),
+  );
   return normalizeCartonDetail(response.data);
 }
 
@@ -168,6 +180,21 @@ export async function dispatchCarton(cartonGuid: string) {
 /** 签收一只箱（散箱，或托盘上「只签收这一箱」）；locationCode 是签收后放到哪个存放位置。 */
 export async function receiveCarton(cartonGuid: string, locationCode: string | null) {
   const response = await apiClient.post(carton(cartonGuid, "/receive"), { locationCode });
+  return normalizeCartonDetail(response.data);
+}
+
+/**
+ * 撤销发出（散箱）：箱回到发出方本地存放，这次发出记的库存一并冲回。
+ * 只有启用了库存的分店才有，箱详情的 canUndoDispatch 为 true 时才显示入口；权限和重新开箱同一档。
+ */
+export async function undoDispatchCarton(cartonGuid: string) {
+  const response = await apiClient.post(carton(cartonGuid, "/undo-dispatch"), {});
+  return normalizeCartonDetail(response.data);
+}
+
+/** 撤销签收（一只箱）：箱回到「在路上」、还给发出方，这次签收记的库存一并冲回。入口看箱详情的 canUndoReceive。 */
+export async function undoReceiveCarton(cartonGuid: string) {
+  const response = await apiClient.post(carton(cartonGuid, "/undo-receive"), {});
   return normalizeCartonDetail(response.data);
 }
 
@@ -295,6 +322,18 @@ export async function receivePallet(
   },
 ) {
   const response = await apiClient.post(pallet(palletGuid, "/receive"), input);
+  return normalizePalletDetail(response.data);
+}
+
+/** 撤销发出（整托）：托盘和上面的箱一起回到发出方本地存放。已经有箱被签收时返回 409 PALLET_PARTLY_RECEIVED。 */
+export async function undoDispatchPallet(palletGuid: string) {
+  const response = await apiClient.post(pallet(palletGuid, "/undo-dispatch"), {});
+  return normalizePalletDetail(response.data);
+}
+
+/** 撤销签收（整托签收后原样没动的托盘）：整托回到「在路上」、还给发出方。 */
+export async function undoReceivePallet(palletGuid: string) {
+  const response = await apiClient.post(pallet(palletGuid, "/undo-receive"), {});
   return normalizePalletDetail(response.data);
 }
 

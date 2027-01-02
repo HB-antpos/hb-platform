@@ -15,6 +15,7 @@ import {
   type PackCartonDetail,
   type PackCartonItem,
   type PackCartonList,
+  type PackCartonLookup,
   type PackCartonSummary,
   type PackDestination,
   type PackDestinationRequest,
@@ -24,6 +25,7 @@ import {
   type PackPalletSummary,
   type PackReceiveLookup,
   type PackScope,
+  type PackSetChild,
   type ScanCountMode,
 } from "./types";
 
@@ -251,6 +253,141 @@ export function orderCartonItems(items: readonly PackCartonItem[], highlightedPr
     highlighted,
     rest: highlighted ? items.filter((item) => item !== highlighted) : [...items],
   };
+}
+
+// ---- 套装子项（只有启用了库存的分店装套装时才有，见 PackCartonItem.children） ----
+
+/** 套装在箱里的一部分：某个子项，或没分子项、按整套算的那一部分。 */
+export interface PackSetPart {
+  /** 子项编号；null = 没分子项的整套。 */
+  setCodeId: string | null;
+  /** 子项的货号（没有就用条码、编号）；整套那一部分为 null，由界面翻译。 */
+  label: string | null;
+  quantity: number;
+}
+
+type SetItem = Pick<PackCartonItem, "quantity" | "children" | "unassignedQuantity">;
+
+/** 子项的显示名：货号，没有就用条码，都没有用编号。 */
+export function setChildLabel(child: Pick<PackSetChild, "setCodeId" | "itemNumber" | "barcode">) {
+  return child.itemNumber?.trim() || child.barcode?.trim() || child.setCodeId;
+}
+
+/** 没分到子项、按整套算的件数：接口给了就用接口的，没给就自己减（不会小于 0）；不记子项的商品为 0。 */
+export function wholeSetQuantity(item: SetItem) {
+  if (item.children.length === 0) return 0;
+  const assigned = item.children.reduce((sum, child) => sum + Math.max(0, child.quantity), 0);
+  return Math.max(0, item.unassignedQuantity ?? item.quantity - assigned);
+}
+
+/**
+ * 套装在箱里的分布，给界面逐行显示：子项按接口顺序，最后是没分子项的整套。
+ * 默认只列有件数的（只读列表用）；includeEmpty 时 0 件的子项和整套也列出来（要往上加的时候用）。
+ * 不记子项的商品返回空数组，界面上什么都不多画。
+ */
+export function setChildParts(item: SetItem, options: { includeEmpty?: boolean } = {}): PackSetPart[] {
+  if (item.children.length === 0) return [];
+  const keep = (quantity: number) => options.includeEmpty || quantity > 0;
+  const parts: PackSetPart[] = item.children
+    .filter((child) => keep(child.quantity))
+    .map((child) => ({ setCodeId: child.setCodeId, label: setChildLabel(child), quantity: Math.max(0, child.quantity) }));
+  const whole = wholeSetQuantity(item);
+  return keep(whole) ? [...parts, { setCodeId: null, label: null, quantity: whole }] : parts;
+}
+
+/** 只读列表里的一句话：「A ×2 · B ×1 · 整套 ×3」，全按整套装的是「整套 ×3」；不记子项的商品返回 null。 */
+export function setChildSummary(item: SetItem, wholeLabel: string): string | null {
+  const parts = setChildParts(item);
+  return parts.length === 0 ? null : parts.map((part) => `${part.label ?? wholeLabel} ×${part.quantity}`).join(" · ");
+}
+
+/** 某一部分现在几件：子项看它自己的，null 看整套。 */
+export function setPartQuantity(item: SetItem, setCodeId: string | null) {
+  if (setCodeId == null) return wholeSetQuantity(item);
+  return Math.max(0, item.children.find((child) => sameCode(child.setCodeId, setCodeId))?.quantity ?? 0);
+}
+
+/**
+ * 把套装的某一部分改成 quantity 件，「设置数量」接口该怎么调：
+ * 子项带着子项编号设它自己的件数（合计由服务端跟着算）；整套那一部分没有编号，改的是合计 = 各子项件数 + 新的整套件数。
+ * totalAfter 是改完后这个商品的合计：0 表示整行会被删掉，调用方要先问一句。
+ */
+export function setPartQuantityRequest(
+  item: SetItem,
+  setCodeId: string | null,
+  quantity: number,
+): { quantity: number; setCodeId: string | null; totalAfter: number } {
+  const totalAfter = Math.max(0, item.quantity - setPartQuantity(item, setCodeId) + quantity);
+  return setCodeId == null ? { quantity: totalAfter, setCodeId: null, totalAfter } : { quantity, setCodeId, totalAfter };
+}
+
+/**
+ * 装入之后，这一次记在了套装的哪一部分上：比较装入前后的分布。
+ * 正好一个子项变多、整套那一部分没变多，就是那个子项；只有整套那一部分变多，就是整套（setCodeId 为 null）。
+ * 不记子项、没有哪一部分变多（覆盖成更少的数）、或同时多了几处（看不出来）都返回 null，界面上不标。
+ */
+export function scannedPartOf(
+  before: SetItem | null | undefined,
+  after: SetItem | null | undefined,
+): { setCodeId: string | null } | null {
+  if (!after || after.children.length === 0) return null;
+  const previous = new Map((before?.children ?? []).map((child) => [child.setCodeId, child.quantity]));
+  const grown = after.children.filter((child) => child.quantity > (previous.get(child.setCodeId) ?? 0));
+  const wholeGrew = wholeSetQuantity(after) > (before ? wholeSetQuantity(before) : 0);
+  if (grown.length === 1 && !wholeGrew) return { setCodeId: grown[0].setCodeId };
+  if (grown.length === 0 && wholeGrew) return { setCodeId: null };
+  return null;
+}
+
+/**
+ * 输件数的弹层里，选中的那一部分箱里已有几件：子项看它自己的，整套 = 合计 − 各子项件数。
+ * 不记子项的商品只有「整套」这一种，结果就是箱里的合计，和原来一样。
+ */
+export function lookupPartQuantity(lookup: Pick<PackCartonLookup, "children" | "quantityInCarton">, setCodeId: string | null) {
+  if (lookup.children.length === 0) return lookup.quantityInCarton;
+  return setPartQuantity({ quantity: lookup.quantityInCarton, children: lookup.children, unassignedQuantity: null }, setCodeId);
+}
+
+/** 输件数的弹层默认选哪一部分：扫到的是某个子项自己的码就选它，否则整套（null）。 */
+export function defaultLookupPart(lookup: Pick<PackCartonLookup, "children" | "matchedSetCodeId">): string | null {
+  const matched = lookup.matchedSetCodeId;
+  return matched && lookup.children.some((child) => sameCode(child.setCodeId, matched)) ? matched : null;
+}
+
+/**
+ * 输件数的弹层里可以选的各部分：扫到的那个子项排最前（默认选中的要一眼看得到），然后是整套，再是其余子项。
+ * 不记子项的商品返回空数组，弹层里没有这一排。
+ */
+export function lookupPartOptions(
+  lookup: Pick<PackCartonLookup, "children" | "quantityInCarton" | "matchedSetCodeId">,
+): PackSetPart[] {
+  if (lookup.children.length === 0) return [];
+  const matched = defaultLookupPart(lookup);
+  const toPart = (child: PackSetChild): PackSetPart => ({
+    setCodeId: child.setCodeId,
+    label: setChildLabel(child),
+    quantity: Math.max(0, child.quantity),
+  });
+  const isMatched = (child: PackSetChild) => matched != null && sameCode(child.setCodeId, matched);
+  return [
+    ...lookup.children.filter(isMatched).map(toPart),
+    { setCodeId: null, label: null, quantity: lookupPartQuantity(lookup, null) },
+    ...lookup.children.filter((child) => !isMatched(child)).map(toPart),
+  ];
+}
+
+/**
+ * 扫码装入的请求体。没指定子项（setCodeId 为 null / undefined）时不带这个键：
+ * 不记子项的商品、没启用库存的分店、旧后端，请求和原来一字不差。空串要带上，表示明确按整套。
+ */
+export function scanRequestBody(input: { code?: string | null; productCode?: string | null; quantity: number; setCodeId?: string | null }) {
+  const { setCodeId, ...rest } = input;
+  return setCodeId == null ? rest : { ...rest, setCodeId };
+}
+
+/** 「设置数量」的请求体：带子项编号只改那个子项，不带（空）就是改合计，请求和原来一样。 */
+export function setQuantityRequestBody(quantity: number, setCodeId?: string | null) {
+  return setCodeId ? { quantity, setCodeId } : { quantity };
 }
 
 // ---- 去向 ----

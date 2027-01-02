@@ -546,7 +546,15 @@
     "BLANK_LIMIT_EXCEEDED_PLAIN": "This store has too many unused blank labels. Use some up before creating more.",
     "BATCH_NOT_FOUND": "This batch of blank labels was not found",
     "CARTON_NOT_BLANK": "This carton already has products, so it is not a blank label",
-    "CASE_CODE_NEEDS_QUANTITY": "This is a case barcode. Enter how many pieces are in the case"
+    "CASE_CODE_NEEDS_QUANTITY": "This is a case barcode. Enter how many pieces are in the case",
+    "SET_CHILDREN_EXCEED": "More pieces of this set are already assigned to its set items than this total. Reduce them by set item first.",
+    "UNDO_NOT_AVAILABLE": "Undoing a dispatch or receipt is not available at this location",
+    "NOT_RECEIVED": "This is no longer stored as it was received, so the receipt cannot be undone",
+    "CHANGED_AFTER_RECEIVE": "This changed after it was received, so the receipt cannot be undone",
+    "PALLET_PARTLY_RECEIVED": "Some cartons on this pallet have already been received, so the dispatch cannot be undone. Ask the receiver to undo the receipt first.",
+    "ORDER_RECEIVED_IN_STOCK": "The warehouse order for this has already been received into stock. Undo that receive in Store stock first, then undo the receipt.",
+    "ORDER_NOT_RECEIVED_IN_STOCK": "The warehouse order for this has not been received into stock yet. Receive it into stock first, then dispatch.",
+    "CARTON_ON_CHANGED_PALLET": "This carton is on a pallet. Take it off the pallet first, then undo the receipt."
   },
   "orderReceive": {
     "title": "Receive by order",
@@ -710,5 +718,40 @@
     "created": "Created",
     "updated": "Updated",
     "unknown": "Not recorded"
+  },
+  "setChild": {
+    "pick": "Which set item",
+    "whole": "Whole set",
+    "wholeRow": "Whole set (no set item)",
+    "chipWithCount": "{{name}} · {{count}} in carton",
+    "rowsTitle": "{{count}} pcs in total, by set item",
+    "decrease": "One less for {{name}}",
+    "increase": "One more for {{name}}",
+    "valueLabel": "{{name}}, {{count}} pcs",
+    "showAll": "Show all {{count}} set items",
+    "showAssigned": "Show only those with pieces",
+    "partHad": "In this one",
+    "editTitle": "Change pieces for this one",
+    "editHint": "Enter the pieces for this one in this carton. The total follows. Enter 0 to leave it out.",
+    "summary": "Set items: {{parts}}",
+    "stale": "This set's items have changed. Refresh and try again, or pack it as a whole set."
+  },
+  "undo": {
+    "dispatch": "Undo dispatch",
+    "receive": "Undo receipt",
+    "dispatchCartonBody": "Undo dispatching this carton? It goes back into storage here and the stock recorded for this dispatch is reversed.",
+    "dispatchPalletBody": "Undo dispatching this pallet? It goes back into storage here and the stock recorded for this dispatch is reversed.",
+    "receiveCartonBody": "Undo receiving this carton? It goes back to in transit with the sender and the stock recorded for this receipt is reversed.",
+    "receivePalletBody": "Undo receiving this pallet? It goes back to in transit with the sender and the stock recorded for this receipt is reversed.",
+    "dispatchCartonDone": "Dispatch undone. The carton is back in storage here",
+    "dispatchPalletDone": "Dispatch undone. The pallet is back in storage here",
+    "receiveCartonDone": "Receipt undone. The carton is back in transit",
+    "receivePalletDone": "Receipt undone. The pallet is back in transit",
+    "receiveHint": "Received by mistake? It goes back in transit from {{origin}}",
+    "errors": {
+      "notInTransit": "This is not in transit, so the dispatch cannot be undone",
+      "cartonOnPallet": "This carton is on a pallet. Undo the dispatch of the whole pallet instead.",
+      "denied": "This account cannot undo a dispatch or receipt. Ask the store manager or warehouse manager."
+    }
   }
 }

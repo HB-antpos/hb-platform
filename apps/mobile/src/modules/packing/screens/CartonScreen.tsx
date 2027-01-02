@@ -27,7 +27,7 @@ import {
   voidCarton,
 } from "../api";
 import { readPackingError } from "../api-normalization";
-import { packingErrorMessage, printErrorDetail } from "../packing-errors";
+import { packingErrorMessage, printErrorDetail, setChildErrorMessage } from "../packing-errors";
 import {
   adjustScanSession,
   buildCartonLabelPayload,
@@ -37,6 +37,7 @@ import {
   destinationFormOf,
   findCartonItemByCode,
   formatLocalTime,
+  lookupPartQuantity,
   middlePackOf,
   nextScanSession,
   orderCartonItems,
@@ -44,8 +45,13 @@ import {
   packTopUp,
   reconcileScanSession,
   resolveScanQuantity,
+  scannedPartOf,
   scanSessionTotal,
+  setChildSummary,
+  setPartQuantity,
+  setPartQuantityRequest,
   toDestinationRequest,
+  type PackSetPart,
   type ScanSession,
 } from "../packing-logic";
 import { hydratePackPreferences, usePackPreferences } from "../pack-preferences";
@@ -63,8 +69,9 @@ import {
 import { DestinationSheet } from "../components/DestinationSheet";
 import { QuantitySheet } from "../components/EntrySheets";
 import { RemarkSheet } from "../components/RemarkSheet";
-import { ScanConfirmSheet, type ScanConfirmRequest } from "../components/ScanConfirmSheet";
+import { ScanConfirmSheet, type ScanConfirmChoice, type ScanConfirmRequest } from "../components/ScanConfirmSheet";
 import { SealSheet } from "../components/SealSheet";
+import { SetPartRows } from "../components/SetChildViews";
 import { destinationText } from "../components/destination-text";
 import {
   ChipRow,
@@ -272,7 +279,13 @@ export function CartonScreen({ cartonGuid, justActivated = false }: { cartonGuid
       ) : carton.status === CARTON_STATUS.voided ? (
         <EmptyState title={t("pack.voided")} actionLabel={t("actions.back")} onAction={goBack} />
       ) : (
-        <CartonReadOnlyView carton={carton} mode={mode === "editable" ? "readonly" : mode} onMessage={setSnackbar} />
+        <CartonReadOnlyView
+          carton={carton}
+          mode={mode === "editable" ? "readonly" : mode}
+          canUndo={scope.canReopenAt(carton.ownerCode)}
+          onApply={apply}
+          onMessage={setSnackbar}
+        />
       )}
 
       {carton && (packing || sealed) ? (
@@ -371,6 +384,9 @@ function CartonPackingView({
   const [session, setSession] = useState<ScanSession | null>(null);
   const sessionRef = useRef<ScanSession | null>(null);
   const [editItem, setEditItem] = useState<PackCartonItem | null>(null);
+  // 套装记了子项时：刚扫入的那一枪进了哪个子项（卡片上标出来，接着输件数默认还是它）；正在改哪一部分的件数。
+  const [lastChild, setLastChild] = useState<{ productCode: string; setCodeId: string | null } | null>(null);
+  const [editPart, setEditPart] = useState<{ item: PackCartonItem; part: PackSetPart } | null>(null);
   const [ambiguous, setAmbiguous] = useState<AmbiguousScan | null>(null);
   const [sealing, setSealing] = useState(false);
   const [sealError, setSealError] = useState("");
@@ -403,23 +419,30 @@ function CartonPackingView({
   }, []);
 
   const failScan = useCallback(
-    (error: unknown) => {
+    // describe 不传就是平时的提示；按子项改件数时换成说子项的那一句。
+    (error: unknown, describe: typeof packingErrorMessage = packingErrorMessage) => {
       const info = readPackingError(error);
       playScanFeedbackSound(info.code === "CODE_NOT_FOUND" ? "not_found" : "error");
-      onMessage(packingErrorMessage(error, t, language));
+      onMessage(describe(error, t, language));
     },
     [language, onMessage, t],
   );
 
-  /** 装入成功后统一处理：刷新箱、置顶高亮、记下「原有 / 本次」，订货单外的商品照常装入只提示。 */
+  /**
+   * 装入成功后统一处理：刷新箱、置顶高亮、记下「原有 / 本次」，订货单外的商品照常装入只提示。
+   * before 是装入前箱里的这一行：套装记了子项时，和装入后比一下就知道这一枪进了哪个子项。
+   */
   const showScanned = useCallback(
-    (detail: PackCartonDetail, productCode: string, nextSession: ScanSession) => {
+    (detail: PackCartonDetail, productCode: string, nextSession: ScanSession | null, before?: PackCartonItem | null) => {
       cartonRef.current = detail;
       onApply(detail);
       updateSession(nextSession);
       setHighlightCode(productCode);
       setJustScanned(true);
       const changed = detail.items.find((item) => item.productCode === productCode);
+      // 没给装入前的那一行（改的是这一次的总件数）就不比，也不标。
+      const part = before === undefined ? null : scannedPartOf(before, changed);
+      setLastChild(part ? { productCode, setCodeId: part.setCodeId } : null);
       if (detail.orderGuid && changed && changed.orderQuantity == null) {
         playScanFeedbackSound("blocked");
         onMessage(t("pack.outsideOrderNotice"));
@@ -430,28 +453,40 @@ function CartonPackingView({
     [onApply, onMessage, t, updateSession],
   );
 
-  /** 提交一次扫码；productCode 有值表示一码多品时用户已选定商品。 */
+  /**
+   * 提交一次扫码；productCode 有值表示一码多品时用户已选定商品。
+   * setCodeId 只在先查过、知道扫到的是套装哪个子项的码时带（这时提交不带码，服务端没法自己认）；
+   * 平时不带，服务端按扫到的码认子项，认不出就按整套。
+   */
   const submitScan = useCallback(
-    async (input: { code: string; productCode?: string | null; mode: ScanCountMode }) => {
+    async (input: { code: string; productCode?: string | null; mode: ScanCountMode; setCodeId?: string | null }) => {
       const current = cartonRef.current;
       const known = input.productCode
         ? current.items.find((item) => item.productCode === input.productCode) ?? null
         : findCartonItemByCode(current.items, input.code);
       const quantity = resolveScanQuantity(input.mode, known);
       let added = quantity;
+      // 装入前箱里的这一行（没有就是 null）：用来看这一枪进了套装的哪个子项。
+      const before = (productCode: string) => current.items.find((item) => item.productCode === productCode) ?? null;
       try {
         let detail = await scanIntoCarton(current.cartonGuid, {
           code: input.productCode ? null : input.code,
           productCode: input.productCode ?? null,
           quantity,
+          setCodeId: input.setCodeId,
         });
         if (input.mode === "pack" && !middlePackOf(known)) {
           // 商品第一次进这只箱：扫码前不知道中包数，先加 1 件拿到资料，再把这一行补到整中包。
           const changed = detail.items.find((item) => item.productCode === detail.changedProductCode);
           const target = packTopUp(changed, quantity);
           if (changed && target != null) {
-            added += target - changed.quantity;
-            detail = await setCartonItemQuantity(current.cartonGuid, changed.productCode, target);
+            const extra = target - changed.quantity;
+            added += extra;
+            // 套装记了子项：第一件记在哪个子项上，补的这几件也记在它上面，不然补的会算成没分子项的整套。
+            const child = scannedPartOf(before(changed.productCode), changed)?.setCodeId ?? null;
+            detail = child
+              ? await setCartonItemQuantity(current.cartonGuid, changed.productCode, setPartQuantity(changed, child) + extra, child)
+              : await setCartonItemQuantity(current.cartonGuid, changed.productCode, target);
           }
         }
         const changed = detail.items.find((item) => item.productCode === detail.changedProductCode);
@@ -464,6 +499,7 @@ function CartonPackingView({
           detail,
           changed.productCode,
           nextScanSession(sessionRef.current, { productCode: changed.productCode, added, totalAfter: changed.quantity }),
+          before(changed.productCode),
         );
       } catch (error) {
         const info = readPackingError(error);
@@ -514,7 +550,8 @@ function CartonPackingView({
         });
         if (input.autoAdd && !lookup.isCaseCode) {
           // 这 14 位码本身就是商品登记的条码：和普通条码一样直接装入。
-          await submitScan({ ...input, productCode: lookup.product.productCode });
+          // 提交时只带商品不带码，服务端认不出子项：查的时候认出来的子项要一起带上（不是套装子项的码时没有，和原来一样）。
+          await submitScan({ ...input, productCode: lookup.product.productCode, setCodeId: lookup.matchedSetCodeId ?? undefined });
           return;
         }
         playScanFeedbackSound("found");
@@ -537,9 +574,14 @@ function CartonPackingView({
     [failScan, onMessage, openConfirm, submitScan, t],
   );
 
-  /** 卡片上点「输入本次数量」：刚扫入的那次重新输总件数；从列表点出来的商品则再加几件。 */
+  /**
+   * 卡片上点「输入本次数量」：刚扫入的那次重新输总件数；从列表点出来的商品则再加几件。
+   * 记了子项的套装没有「重新输这一次的总件数」（合计是各子项加出来的），一律当成再装几件：弹层里选记在哪个子项上，
+   * 默认是刚扫入的那个子项，那个子项箱里已有的话可以选累加还是覆盖。
+   */
   const editSessionQuantity = (item: PackCartonItem) => {
-    const current = sessionRef.current?.productCode === item.productCode ? sessionRef.current : null;
+    const tracked = item.children.length > 0;
+    const current = !tracked && sessionRef.current?.productCode === item.productCode ? sessionRef.current : null;
     openConfirm({
       lookup: {
         cartonGuid: carton.cartonGuid,
@@ -547,6 +589,8 @@ function CartonPackingView({
         middlePackageQuantity: item.middlePackageQuantity,
         quantityInCarton: current ? current.original : item.quantity,
         isCaseCode: false,
+        children: item.children,
+        matchedSetCodeId: lastChild?.productCode === item.productCode ? lastChild.setCodeId : null,
       },
       caseCode: null,
       quantity: current?.added ?? null,
@@ -572,8 +616,11 @@ function CartonPackingView({
     showScanned(detail, productCode, next);
   };
 
-  /** 确认装入：累加走扫码接口（服务端在最新数量上加），覆盖直接设总数；失败留在弹层里，可以重试。 */
-  const confirmAdd = (choice: { mode: ExistingItemMode; quantity: number }) => {
+  /**
+   * 确认装入：累加走扫码接口（服务端在最新数量上加），覆盖直接设总数；失败留在弹层里，可以重试。
+   * 记了子项的套装（choice.setCodeId 不是 undefined）累加 / 覆盖都只动选中的那一部分：某个子项，或没分子项的整套。
+   */
+  const confirmAdd = (choice: ScanConfirmChoice) => {
     if (!confirming || confirmSaving) return;
     const { lookup, editing } = confirming;
     const productCode = lookup.product.productCode;
@@ -586,23 +633,49 @@ function CartonPackingView({
           return;
         }
         const { cartonGuid } = cartonRef.current;
+        const before = cartonRef.current.items.find((item) => item.productCode === productCode) ?? null;
+        const part = choice.setCodeId;
+        const tracked = part !== undefined;
         // 覆盖的是箱里已有的商品；新商品没有「覆盖」，一律按累加装入。
-        const replace = choice.mode === "replace" && lookup.quantityInCarton > 0;
-        const detail = replace
-          ? await setCartonItemQuantity(cartonGuid, productCode, choice.quantity)
-          : await scanIntoCarton(cartonGuid, { productCode, quantity: choice.quantity });
+        const replace = choice.mode === "replace" && (tracked ? lookupPartQuantity(lookup, part) : lookup.quantityInCarton) > 0;
+        let detail: PackCartonDetail;
+        if (!tracked) {
+          detail = replace
+            ? await setCartonItemQuantity(cartonGuid, productCode, choice.quantity)
+            : await scanIntoCarton(cartonGuid, { productCode, quantity: choice.quantity });
+        } else if (replace) {
+          // 只把选中的那一部分改成这个数；整套那一部分没有编号，改的是合计（按箱里最新的分布算）。
+          const request = setPartQuantityRequest(
+            before ?? { quantity: lookup.quantityInCarton, children: lookup.children, unassignedQuantity: null },
+            part,
+            choice.quantity,
+          );
+          detail = await setCartonItemQuantity(cartonGuid, productCode, request.quantity, request.setCodeId);
+        } else {
+          // 选了整套要带空串：不带的话服务端会按扫到的码自己认子项，而这里提交的是商品、没有码。
+          detail = await scanIntoCarton(cartonGuid, { productCode, quantity: choice.quantity, setCodeId: part ?? "" });
+        }
         const totalAfter = detail.items.find((item) => item.productCode === productCode)?.quantity ?? choice.quantity;
+        const totalBefore = before?.quantity ?? 0;
         closeConfirm();
         showScanned(
           detail,
           productCode,
-          replace
-            ? { productCode, original: lookup.quantityInCarton, added: choice.quantity, mode: "replace" }
-            : nextScanSession(null, { productCode, added: choice.quantity, totalAfter }),
+          tracked
+            ? // 套装按子项装：「原有 / 本次」只按合计说一句，覆盖把合计改少了就不说了。
+              totalAfter > totalBefore
+              ? nextScanSession(null, { productCode, added: totalAfter - totalBefore, totalAfter })
+              : null
+            : replace
+              ? { productCode, original: lookup.quantityInCarton, added: choice.quantity, mode: "replace" }
+              : nextScanSession(null, { productCode, added: choice.quantity, totalAfter }),
+          before,
         );
       } catch (error) {
         playScanFeedbackSound("error");
-        setConfirmError(packingErrorMessage(error, t, language));
+        // 按子项装（选了记在哪一部分）时，子项对不上的说明用服务端那一句；其余和平时一样。
+        const describe = choice.setCodeId !== undefined ? setChildErrorMessage : packingErrorMessage;
+        setConfirmError(describe(error, t, language));
       } finally {
         setConfirmSaving(false);
       }
@@ -659,6 +732,37 @@ function CartonPackingView({
     [enqueue, failScan, onApply, updateSession],
   );
 
+  /**
+   * 卡片上改套装某一部分的件数：某个子项，或没分子项的整套。子项带着编号设它自己的件数，合计由服务端跟着算。
+   * 改完这一行一件不剩时等于删除这个商品，先问一句。
+   * 件数放在排队的任务里算：前一次改动（可能是别的行）还没返回时，这一次等它回来、按箱里最新的分布算。
+   * 整套那一行提交的是合计，拿旧的分布算会把别的行刚改的件数抵消掉，或者多算一遍。
+   */
+  const changePart = (item: PackCartonItem, part: PackSetPart, change: { quantity: number } | { delta: number }) =>
+    enqueue(async () => {
+      const latest = cartonRef.current.items.find((entry) => entry.productCode === item.productCode);
+      // 排队期间这个商品已经从箱里删掉了：这一下不再把它补回去。
+      if (!latest) return;
+      const quantity = "delta" in change ? setPartQuantity(latest, part.setCodeId) + change.delta : change.quantity;
+      const request = setPartQuantityRequest(latest, part.setCodeId, Math.max(0, quantity));
+      if (request.totalAfter <= 0) {
+        confirmRemove(latest);
+        return;
+      }
+      try {
+        const detail = await setCartonItemQuantity(cartonRef.current.cartonGuid, item.productCode, request.quantity, request.setCodeId);
+        cartonRef.current = detail;
+        onApply(detail);
+        setHighlightCode(item.productCode);
+        const total = detail.items.find((entry) => entry.productCode === item.productCode)?.quantity ?? 0;
+        const next = adjustScanSession(sessionRef.current, item.productCode, total);
+        updateSession(next);
+        setJustScanned(next !== null);
+      } catch (error) {
+        failScan(error, setChildErrorMessage);
+      }
+    });
+
   /** 删除一个商品：先确认，写明商品名和件数。 */
   const confirmRemove = (item: PackCartonItem) => {
     const latest = cartonRef.current.items.find((entry) => entry.productCode === item.productCode) ?? item;
@@ -691,6 +795,7 @@ function CartonPackingView({
                 updateSession(null);
                 setHighlightCode(null);
                 setJustScanned(false);
+                setLastChild(null);
               } catch (error) {
                 failScan(error);
               }
@@ -755,7 +860,8 @@ function CartonPackingView({
     }
   };
 
-  const sheetsOpen = sealVisible || Boolean(confirming) || Boolean(editItem) || Boolean(ambiguous) || cameraVisible;
+  const sheetsOpen =
+    sealVisible || Boolean(confirming) || Boolean(editItem) || Boolean(editPart) || Boolean(ambiguous) || cameraVisible;
   const hid = useHidBarcodeScanner({ enabled: focused && !inputFocused && !sheetsOpen, onScan: handleScan });
 
   const { highlighted, rest } = orderCartonItems(carton.items, highlightCode);
@@ -856,6 +962,9 @@ function CartonPackingView({
             justScanned={justScanned}
             session={session?.productCode === highlighted.productCode ? session : null}
             linked={Boolean(carton.orderGuid)}
+            lastSetCodeId={justScanned && lastChild?.productCode === highlighted.productCode ? lastChild.setCodeId : undefined}
+            onStepPart={(part, delta) => changePart(highlighted, part, { delta })}
+            onPressPart={(part) => setEditPart({ item: highlighted, part })}
             onChangeMode={switchExistingMode}
             onRemove={() => confirmRemove(highlighted)}
             onDecrease={() => changeBy(highlighted, -1)}
@@ -889,6 +998,7 @@ function CartonPackingView({
                   setHighlightCode(item.productCode);
                   setJustScanned(false);
                   updateSession(null);
+                  setLastChild(null);
                 }}
                 onRemove={() => confirmRemove(item)}
               />
@@ -994,6 +1104,28 @@ function CartonPackingView({
           if (item) setQuantity(item, quantity);
         }}
       />
+      <QuantitySheet
+        visible={Boolean(editPart)}
+        title={t("setChild.editTitle")}
+        productName={editPart ? editPart.part.label ?? t("setChild.wholeRow") : null}
+        hint={t("setChild.editHint")}
+        initial={editPart?.part.quantity ?? 0}
+        allowZero
+        // 这一项归 0 之后别的部分还有件数，商品还在箱里：按钮写「确定 0 件」；
+        // 整件商品都归 0（和 changePart 同一个算法，下一步会弹删除确认）才沿用「删除这个商品」。
+        zeroLabel={
+          editPart && setPartQuantityRequest(editPart.item, editPart.part.setCodeId, 0).totalAfter > 0
+            ? t("quantity.confirm", { count: 0 })
+            : undefined
+        }
+        saving={false}
+        onDismiss={() => setEditPart(null)}
+        onConfirm={(quantity) => {
+          const target = editPart;
+          setEditPart(null);
+          if (target) changePart(target.item, target.part, { quantity });
+        }}
+      />
       <ScanResultPicker
         visible={Boolean(ambiguous)}
         barcode={ambiguous?.code}
@@ -1067,6 +1199,9 @@ function HighlightCard({
   justScanned,
   session,
   linked,
+  lastSetCodeId,
+  onStepPart,
+  onPressPart,
   onChangeMode,
   onRemove,
   onDecrease,
@@ -1080,6 +1215,10 @@ function HighlightCard({
   /** 这一次扫入的「原有 / 本次」；点列表行选中的、或别处改过数量的为 null。 */
   session: ScanSession | null;
   linked: boolean;
+  /** 刚扫入的那一枪记在了套装的哪个子项上（null = 整套）；undefined = 不标。 */
+  lastSetCodeId?: string | null;
+  onStepPart: (part: PackSetPart, delta: number) => void;
+  onPressPart: (part: PackSetPart) => void;
   onChangeMode: (mode: ExistingItemMode) => void;
   onRemove: () => void;
   onDecrease: () => void;
@@ -1092,6 +1231,8 @@ function HighlightCard({
 }) {
   const { t } = useAppTranslation("packing");
   const progress = orderProgress(item);
+  // 启用了库存的分店装套装：件数分到各子项上，卡片按子项逐行改；别的商品没有子项，卡片和原来一样。
+  const tracked = item.children.length > 0;
   const packInfo = [
     middlePackOf(item) ? t("pack.packInfo", { count: middlePackOf(item) }) : null,
     item.packingQuantity && item.packingQuantity > 1 ? t("pack.cartonSpec", { count: item.packingQuantity }) : null,
@@ -1116,26 +1257,38 @@ function HighlightCard({
         // 箱里原来就有：写明之前的数量，默认累加，可以改成只算本次。
         <View style={styles.session}>
           <EmphasizedNumbers text={t("pack.sessionSummary", { original: session.original, added: session.added })} />
-          <Segmented
-            label={t("pack.existingLabel")}
-            value={session.mode}
-            onChange={onChangeMode}
-            options={[
-              { key: "add", label: t("pack.addTotal", { count: scanSessionTotal(session, "add") }) },
-              { key: "replace", label: t("pack.replaceTotal", { count: scanSessionTotal(session, "replace") }) },
-            ]}
-          />
+          {tracked ? null : (
+            // 套装记了子项时不给「覆盖」：覆盖是把合计改成本次的件数，会把别的子项一起冲掉。
+            <Segmented
+              label={t("pack.existingLabel")}
+              value={session.mode}
+              onChange={onChangeMode}
+              options={[
+                { key: "add", label: t("pack.addTotal", { count: scanSessionTotal(session, "add") }) },
+                { key: "replace", label: t("pack.replaceTotal", { count: scanSessionTotal(session, "replace") }) },
+              ]}
+            />
+          )}
         </View>
       ) : null}
-      <Stepper
-        value={item.quantity}
-        onDecrease={onDecrease}
-        onIncrease={onIncrease}
-        onPressValue={onPressValue}
-        decreaseLabel={t("quantity.decrease")}
-        increaseLabel={t("quantity.increase")}
-        valueLabel={t("quantity.valueLabel", { count: item.quantity })}
-      />
+      {tracked ? (
+        <SetPartRows
+          item={item}
+          activeSetCodeId={lastSetCodeId}
+          onStep={onStepPart}
+          onPressValue={onPressPart}
+        />
+      ) : (
+        <Stepper
+          value={item.quantity}
+          onDecrease={onDecrease}
+          onIncrease={onIncrease}
+          onPressValue={onPressValue}
+          decreaseLabel={t("quantity.decrease")}
+          increaseLabel={t("quantity.increase")}
+          valueLabel={t("quantity.valueLabel", { count: item.quantity })}
+        />
+      )}
       <Button
         mode="outlined"
         icon="dialpad"
@@ -1181,6 +1334,8 @@ function ItemRow({
   const { t } = useAppTranslation("packing");
   const progress = orderProgress(item);
   const name = item.productName || item.productCode;
+  // 套装分到各子项的件数；不记子项的商品为 null，这一行和原来一样。
+  const childSummary = setChildSummary(item, t("setChild.whole"));
   // 删除按钮和行是并列的两个按钮，不套在一起：读屏能分别选中，点垃圾桶也不会顺带选中这一行。
   return (
     <View style={[styles.itemRow, divider ? styles.itemDivider : null]}>
@@ -1200,6 +1355,11 @@ function ItemRow({
             {progress ? ` · ${t("pack.ordered", { count: progress.ordered })}` : ""}
             {!progress && linked ? <Text style={styles.warn}>{` · ${t("pack.outsideOrder")}`}</Text> : null}
           </Text>
+          {childSummary ? (
+            <Text numberOfLines={2} style={styles.codes}>
+              {t("setChild.summary", { parts: childSummary })}
+            </Text>
+          ) : null}
         </View>
         <Text style={styles.itemQty}>
           {item.quantity}

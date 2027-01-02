@@ -95,6 +95,21 @@ const cartonSummaryShape = {
 };
 const cartonSummarySchema = z.object(cartonSummaryShape);
 
+// 套装子项：只有启用了库存的分店装套装时后端才带；旧后端、没启用库存的分店都没有这个字段，补成空数组。
+const setChildrenSchema = z
+  .array(
+    z.object({
+      setCodeId: text.min(1),
+      itemNumber: nullableText,
+      barcode: nullableText,
+      quantity: count,
+    }),
+  )
+  .nullish()
+  .transform((value) => value ?? []);
+// 「可以撤销发出 / 撤销签收」：后端只在可以时输出 true，其余情况不带这个字段。
+const undoFlag = z.boolean().nullish().transform((value) => value === true);
+
 const cartonItemSchema = z.object({
   productCode: text.min(1),
   itemNumber: nullableText,
@@ -107,12 +122,16 @@ const cartonItemSchema = z.object({
   orderQuantity: nullableNumber,
   packedInOtherCartons: count,
   updatedAtUtc: text,
+  children: setChildrenSchema,
+  unassignedQuantity: nullableNumber,
 });
 
 const cartonDetailSchema = z.object({
   ...cartonSummaryShape,
   items: z.array(cartonItemSchema).nullish().transform((value) => value ?? []),
   changedProductCode: nullableText,
+  canUndoDispatch: undoFlag,
+  canUndoReceive: undoFlag,
 });
 
 const cartonLookupSchema = z.object({
@@ -122,6 +141,8 @@ const cartonLookupSchema = z.object({
   quantityInCarton: count,
   // 旧后端没有这个字段：那时箱码本来就查不到商品。
   isCaseCode: z.boolean().nullish().transform((value) => value ?? false),
+  children: setChildrenSchema,
+  matchedSetCodeId: nullableText,
 });
 
 const cartonListSchema = z.object({
@@ -169,6 +190,8 @@ const palletDetailSchema = z.object({
   ...palletSummaryShape,
   cartons: z.array(cartonSummarySchema).nullish().transform((value) => value ?? []),
   actualInTransitCartonCount: nullableNumber,
+  canUndoDispatch: undoFlag,
+  canUndoReceive: undoFlag,
 });
 
 const palletListSchema = z.object({
