@@ -6,11 +6,22 @@
       "retry": "重试",
       "export": "导出",
       "exportEmpty": "没有可导出的商品",
+      "exportSuggestionsMissing": "已导出。有 {{count}} 个商品的建议量没取到，文件里这些商品的「建议合计」写着「没取到」",
       "history": "配货记录",
       "empty": "没有符合条件的仓库商品",
       "notAvailable": "还没有分店启用库存，暂时用不了仓库配货",
       "notAvailableHint": "先在「分店库存 → 库存设置」里给分店启用，这里才有各店的库存可看。",
       "paginationTotal": "共 {{total}} 个商品",
+      "suggestedOnly": {
+        "label": "本页只看有建议的",
+        "hint": "只显示这一页里有建议配货量的商品。建议量是一页一页算的，筛不到别的页，翻过去之后接着筛",
+        "count": "这一页 {{total}} 个商品里 {{count}} 个有建议量，别的页要翻过去看",
+        "none": "这一页 {{total}} 个商品都没有建议量，别的页要翻过去看",
+        "pending": "正在算这一页的建议量…",
+        "failed": "建议量没取到，这一页先全部显示",
+        "empty": "这一页没有建议配货量的商品",
+        "emptyHint": "别的页要翻过去看；要看这一页的全部商品，取消下面的「本页只看有建议的」"
+      },
       "filters": {
         "category": "类别",
         "categoryAll": "全部类别",
@@ -150,7 +161,9 @@
       },
       "exportSheet": {
         "title": "仓库配货",
-        "note": "库存截至导出时；预测的库存前面带 ≈；配货量是页面上还没生成的数量",
+        "note": "库存截至导出时；预测的库存前面带 ≈；建议量是参考数：补到各店的覆盖天数，扣掉已订未到，按最小订货量取整，带 * 的是这家店没有这个商品、别的店好卖的首批量，空着的是不用配或者不给建议量；配货量是页面上还没生成的数量",
+        "titleMissing": "仓库配货（有 {{count}} 个商品的建议量没取到，「建议合计」那一列写着「没取到」，不代表不用配）",
+        "suggestionMissing": "没取到",
         "itemNumber": "货号",
         "barcode": "条码",
         "name": "名称",
@@ -159,7 +172,9 @@
         "minOrder": "最小订货量",
         "stock": "{{store}} 库存",
         "cover": "{{store}} 可卖天数",
+        "suggestion": "{{store}} 建议",
         "allocation": "{{store}} 配货",
+        "suggestionTotal": "建议合计",
         "total": "配货合计"
       },
       "errors": {

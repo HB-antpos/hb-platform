@@ -19,7 +19,7 @@ import {
   getAllocationSuggestions,
 } from '../../../services/storeAllocationService'
 import { useAuthStore } from '../../../store/auth'
-import type { AllocationBatch, AllocationLine, AllocationStore } from '../../../types/storeAllocation'
+import type { AllocationBatch, AllocationItem, AllocationLine, AllocationStore } from '../../../types/storeAllocation'
 import { formatSydneyIsoDate } from '../../../utils/sydneyDate'
 import { generateRequestGuid, resolveClientRequestId, type ClientRequestMemo } from '../../Packing/blankCartons'
 import { useOnReturn } from '../../PosAdmin/Planogram/useOnReturn'
@@ -50,9 +50,11 @@ import {
   coverRangeText,
   displayMinOrder,
   indexSuggestions,
-  type LoadedSuggestions,
+  loadKeyedSuggestions,
   pageFills,
+  resolveShownItems,
   resolveSuggestions,
+  suggestedItems,
   type SuggestionState,
   summarizeCover,
 } from './suggestions'
@@ -65,6 +67,8 @@ const STORE_WIDTH = 118
 const TOTAL_WIDTH = 78
 const PAGE_SIZE_OPTIONS = [20, 50, 100]
 const STORE_ORDERS_PATH = '/warehouse/store-orders'
+/** 矩阵还没到时用的空数组。固定用这一个：每次新建的话，跟着它算的那些都要重算一遍。 */
+const NO_ITEMS: readonly AllocationItem[] = []
 
 /** 底部那一条：这次一共配了多少、填入建议量、清空、生成。单独一个组件订阅草稿，填数量时页面和表格不跟着重渲染。 */
 const AllocationFooter = memo(function AllocationFooter({ draft, fills, phase, onCreate }: {
@@ -190,6 +194,7 @@ export default function StoreAllocationPage() {
   const matrixRequest = useKeyedRequest(JSON.stringify([query, version]), (signal) => getAllocationMatrix(query, signal), active)
   const options = optionsRequest.data
   const matrix = matrixRequest.data
+  const matrixItems = matrix?.items ?? NO_ITEMS
   const today = options?.today ?? formatSydneyIsoDate()
   const notAvailable = isNotAvailable(optionsRequest.error) || isNotAvailable(matrixRequest.error)
   const loadError = notAvailable ? null : matrixRequest.error ?? optionsRequest.error
@@ -242,29 +247,17 @@ export default function StoreAllocationPage() {
     if (opening && (!state || state.status === 'error')) loadChildren(productCode)
   }, [children, loadChildren, openSets])
 
-  const rows = useMemo(
-    () => buildAllocationRows(matrix?.items ?? [], openSets, children),
-    [matrix, openSets, children],
-  )
-  // 商品在本页排第几：上下键在同一家店里换行用（子项行没有输入框，不算）。
-  const itemIndex = useMemo(
-    () => new Map((matrix?.items ?? []).map((item, index) => [item.productCode, index])),
-    [matrix],
-  )
-
   // ---- 建议配货量：矩阵到了之后另外取（要读销量和各店的单据，慢一些；取不到不影响手填）----
-  const productCodes = useMemo(() => (matrix?.items ?? []).map((item) => item.productCode), [matrix])
+  const productCodes = useMemo(() => matrixItems.map((item) => item.productCode), [matrixItems])
   // 重新取（取失败后点重试、生成配货单之后）：加 1 换一个键，手上那份当场作废。
   const [suggestionVersion, setSuggestionVersion] = useState(0)
   const reloadSuggestions = useCallback(() => setSuggestionVersion((value) => value + 1), [])
   const suggestionKey = productCodes.length > 0 ? JSON.stringify([productCodes, version, suggestionVersion]) : null
   const suggestionRequest = useKeyedRequest(
     suggestionKey,
-    // 取回来的那一份带上它是用哪个键取的：下面只认键对得上的，上一页、上一次的不会被当成这一页的。
-    async (signal): Promise<LoadedSuggestions> => ({
-      key: suggestionKey ?? '',
-      data: await getAllocationSuggestions(productCodes, signal),
-    }),
+    // 取回来的那一份带上它是用哪个键取的，没取到时抛的错也带着：下面只认键对得上的，
+    // 上一页、上一次的（取到的也好，没取到的也好）不会被当成这一页的。
+    (signal) => loadKeyedSuggestions(suggestionKey ?? '', () => getAllocationSuggestions(productCodes, signal)),
     active,
   )
   // 矩阵在取的时候（翻页、换筛选、刷新）建议量也先收起来：表格马上要换内容，
@@ -273,7 +266,7 @@ export default function StoreAllocationPage() {
     matrixPending: matrixRequest.loading || (matrix === null && !matrixRequest.error),
     key: suggestionKey,
     loaded: suggestionRequest.data,
-    failed: Boolean(suggestionRequest.error),
+    error: suggestionRequest.error,
   })
   const suggestionPhase = suggestionState.phase
   const suggestionData = suggestionState.phase === 'ready' ? suggestionState.data : null
@@ -283,12 +276,56 @@ export default function StoreAllocationPage() {
     () => indexSuggestions(suggestionData, storeCodes, productCodes),
     [suggestionData, storeCodes, productCodes],
   )
-  const fills = useMemo(() => pageFills(matrix?.items ?? [], suggestions), [matrix, suggestions])
+  const fills = useMemo(() => pageFills(matrixItems, suggestions), [matrixItems, suggestions])
   const cover = useMemo(() => summarizeCover(suggestions.stores.values()), [suggestions])
 
+  // ---- 本页只看有建议的：只筛这一页（建议量是按页取的，别的页的还没算），不是筛选条件，不会重新取数 ----
+  const [suggestedOnly, setSuggestedOnly] = useState(false)
+  const suggested = useMemo(() => suggestedItems(matrixItems, suggestions), [matrixItems, suggestions])
+  // 表格里上一刻显示的是哪些商品。建议量重新算的时候（翻页、换筛选、刷新、刚生成过配货单）先照着它不动，
+  // 算好了再一次换成筛好的：不先把整页摆出来再抽掉一部分。提交之后才记，渲染时读到的就是屏幕上现在那一份。
+  const shownRef = useRef<readonly AllocationItem[] | null>(null)
+  const shownItems = resolveShownItems({
+    suggestedOnly,
+    items: matrixItems,
+    suggested,
+    phase: suggestionPhase,
+    previous: shownRef.current,
+  })
+  useEffect(() => {
+    shownRef.current = shownItems
+  })
+  // 开着、建议量还没到：表格挂着「加载中」，底下那些行点不了。
+  const filterPending = suggestedOnly && suggestionPhase === 'pending'
+  // 这一页有商品，可是一个有建议的都没有：表格是空的，要说清楚不是没有商品。
+  const filteredOut = suggestedOnly && suggestionPhase === 'ready' && matrixItems.length > 0 && suggested.length === 0
+  // 翻页条上那一句：只筛这一页，筛出了几个。开着的时候一直在。
+  const suggestedOnlyNote = (() => {
+    if (!suggestedOnly || matrixItems.length === 0) return null
+    if (suggestionPhase === 'pending') return t('warehouseUi.storeAllocation.suggestedOnly.pending')
+    if (suggestionPhase === 'failed') return t('warehouseUi.storeAllocation.suggestedOnly.failed')
+    return suggested.length > 0
+      ? t('warehouseUi.storeAllocation.suggestedOnly.count', { count: suggested.length, total: matrixItems.length })
+      : t('warehouseUi.storeAllocation.suggestedOnly.none', { total: matrixItems.length })
+  })()
+
+  const rows = useMemo(
+    () => buildAllocationRows(shownItems, openSets, children),
+    [shownItems, openSets, children],
+  )
+  // 商品在表格里排第几：上下键在同一家店里换行用（子项行没有输入框，不算）。按看得见的行数，藏起来的不占号。
+  const itemIndex = useMemo(
+    () => new Map(shownItems.map((item, index) => [item.productCode, index])),
+    [shownItems],
+  )
+
   // 图例里那一句：建议量现在是什么情况、按几天算的。
+  // 重新算的时候（翻页、换筛选、刷新、刚生成过配货单）先照着上一次算好的那一句不动：换成「正在算…」字数少了一大截，
+  // 图例会少一行，下面整张表跟着先上移、算好再下移。按几天算是各店的设置，不随页变，留着不算说错；
+  // 第一次进来还没有上一次的，才写「正在算…」。
+  const readyNoteRef = useRef<string | null>(null)
   const suggestionNote = (() => {
-    if (suggestionPhase === 'pending') return t('warehouseUi.storeAllocation.legend.suggestLoading')
+    if (suggestionPhase === 'pending') return readyNoteRef.current ?? t('warehouseUi.storeAllocation.legend.suggestLoading')
     if (suggestionPhase === 'failed') {
       return (
         <>
@@ -311,6 +348,11 @@ export default function StoreAllocationPage() {
     // 这一页一个商品都没有（搜不到、矩阵没取到）：只说规则，不说「这一页没有」。
     return t(suggestionKey === null ? 'warehouseUi.storeAllocation.legend.suggestRule' : 'warehouseUi.storeAllocation.legend.suggestNone')
   })()
+  useEffect(() => {
+    // 只记说「按几天算」的那一句（一定是一段文字）。「这一页没有」说的是这一页，带到下一页就说错了，不记；
+    // 没取到时的那一句带着「重试」，也不记。
+    if (suggestionPhase === 'ready' && cover.kind !== 'none' && typeof suggestionNote === 'string') readyNoteRef.current = suggestionNote
+  })
 
   // ---- 文案：格子多，翻译好整份传下去 ----
   const labels = useMemo<CellLabels>(() => ({
@@ -551,8 +593,19 @@ export default function StoreAllocationPage() {
   const handleExport = async () => {
     setExporting(true)
     try {
-      const count = await exportAllocation({ filters, draft, today, t: (key, params) => t(key, params) as string })
-      if (count === 0) message.info(t('warehouseUi.storeAllocation.exportEmpty'))
+      const exported = await exportAllocation({
+        filters,
+        draft,
+        today,
+        t: (key, params) => t(key, params) as string,
+        // 页面上这一页已经取到的建议量原样交过去：文件里这些商品的数和页面上看到的是同一次取的。
+        // 还在算、没取到时交空的，导出自己去取。
+        loaded: suggestionData ? { productCodes, data: suggestionData } : null,
+      })
+      if (exported.count === 0) message.info(t('warehouseUi.storeAllocation.exportEmpty'))
+      else if (exported.missingSuggestions > 0) {
+        message.warning(t('warehouseUi.storeAllocation.exportSuggestionsMissing', { count: exported.missingSuggestions }))
+      }
     } catch (error) {
       const text = errorText(error)
       if (text) message.error(text)
@@ -586,6 +639,17 @@ export default function StoreAllocationPage() {
   ], [formatContainerNumber, options, t, today])
 
   const tableWidth = PRODUCT_WIDTH + REFERENCE_WIDTH + stores.length * STORE_WIDTH + TOTAL_WIDTH
+  // 表格里一行都没有时写什么：是这一页没有要配的，还是根本没有符合条件的商品，是两回事。
+  const emptyDescription = (() => {
+    if (filterPending) return t('warehouseUi.storeAllocation.suggestedOnly.pending')
+    if (!filteredOut) return t('warehouseUi.storeAllocation.empty')
+    return (
+      <>
+        <div>{t('warehouseUi.storeAllocation.suggestedOnly.empty')}</div>
+        <div className="store-allocation-muted">{t('warehouseUi.storeAllocation.suggestedOnly.emptyHint')}</div>
+      </>
+    )
+  })()
 
   return (
     <PageContainer
@@ -710,21 +774,22 @@ export default function StoreAllocationPage() {
             <section className="store-allocation-panel" aria-label={t('warehouseUi.storeAllocation.title')} onKeyDown={handleKeyDown}>
               <MeasuredTable<AllocationRow>
                 metricId="warehouse.store-allocation.matrix-table"
-                className="store-allocation-table"
+                className={suggestedOnly ? 'store-allocation-table is-page-filtered' : 'store-allocation-table'}
                 size="small"
                 rowKey="key"
-                loading={matrixRequest.loading}
+                loading={matrixRequest.loading || filterPending}
                 columns={columns}
                 dataSource={rows}
                 // 分店多，表格在自己的框里横着、竖着滚：表头、商品列、合计列和最下面的合计行都不动。
                 // 高度按实测留出表格上面约 438px（外壳、标题、筛选、三行说明、表头）和下面约 151px（合计行、分页、操作条）：
                 // 常见屏幕上整页刚好一屏，「生成配货单」不用滚页面就看得到；屏幕矮时表格至少留 320px，改由页面滚动。
+                // 「本页只看有建议的」开着时表格不跟着筛出的行数变矮（storeAllocation.css 里的 is-page-filtered，高度和这里是同一个数）。
                 scroll={{ x: tableWidth, y: 'max(320px, calc(100vh - 590px))' }}
                 // 展开套装后行数会超过每页条数，表格自带的分页会把多出来的切掉，所以分页条单独放。
                 pagination={false}
                 rowClassName={(row) => (row.kind === 'item' ? '' : `store-allocation-row-${row.kind}`)}
-                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('warehouseUi.storeAllocation.empty')} /> }}
-                summary={() => (rows.length === 0 ? null : (
+                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyDescription} /> }}
+                summary={() => (matrixItems.length === 0 ? null : (
                   <MeasuredTable.Summary fixed="bottom">
                     <MeasuredTable.Summary.Row>
                       {/* 标签占「商品」「仓库参考」两列：英文标签较长，只占一列会折成两行，把下面的操作条挤出屏幕。 */}
@@ -742,17 +807,35 @@ export default function StoreAllocationPage() {
                 ))}
               />
               {total > 0 ? (
-                <Pagination
-                  className="store-allocation-pager"
-                  size="small"
-                  current={paging.page}
-                  pageSize={paging.pageSize}
-                  total={total}
-                  showSizeChanger
-                  pageSizeOptions={PAGE_SIZE_OPTIONS}
-                  showTotal={(value) => t('warehouseUi.storeAllocation.paginationTotal', { total: formatQuantity(value) })}
-                  onChange={(page, pageSize) => setPaging({ page: pageSize === paging.pageSize ? page : 1, pageSize })}
-                />
+                <div className="store-allocation-pager">
+                  {/* 只筛这一页，所以和翻页放在一起，不和上面那排跨所有页的筛选放在一起。 */}
+                  <span className="store-allocation-pager-filter">
+                    <Tooltip title={t('warehouseUi.storeAllocation.suggestedOnly.hint')}>
+                      <Checkbox checked={suggestedOnly} onChange={(event) => setSuggestedOnly(event.target.checked)}>
+                        {t('warehouseUi.storeAllocation.suggestedOnly.label')}
+                      </Checkbox>
+                    </Tooltip>
+                    {/* 放不下时截断，不折行：这一句的字数跟着建议量的状态变，折行的话翻页条一会儿一行一会儿两行。整句在 title 里。 */}
+                    <span
+                      className="store-allocation-muted store-allocation-pager-note"
+                      aria-live="polite"
+                      title={suggestedOnlyNote ?? undefined}
+                    >
+                      {suggestedOnlyNote}
+                    </span>
+                  </span>
+                  <Pagination
+                    className="store-allocation-pager-pages"
+                    size="small"
+                    current={paging.page}
+                    pageSize={paging.pageSize}
+                    total={total}
+                    showSizeChanger
+                    pageSizeOptions={PAGE_SIZE_OPTIONS}
+                    showTotal={(value) => t('warehouseUi.storeAllocation.paginationTotal', { total: formatQuantity(value) })}
+                    onChange={(page, pageSize) => setPaging({ page: pageSize === paging.pageSize ? page : 1, pageSize })}
+                  />
+                </div>
               ) : null}
               <AllocationFooter draft={draft} fills={fills} phase={suggestionPhase} onCreate={openConfirm} />
             </section>
