@@ -1,6 +1,13 @@
 import { memo } from 'react'
 
-import type { AllocationCell, AllocationChildCell, AllocationStockSource, AllocationStore } from '../../../types/storeAllocation'
+import type {
+  AllocationCell,
+  AllocationChildCell,
+  AllocationLine,
+  AllocationStockSource,
+  AllocationStore,
+  AllocationSuggestion,
+} from '../../../types/storeAllocation'
 import { APPROX, coverOf, EMPTY_CELL, formatQuantity } from '../../PosAdmin/StoreInventory/logic'
 import {
   type AllocationDraftStore,
@@ -8,8 +15,10 @@ import {
   useDraftQuantity,
   useDraftStoreTotal,
   useDraftSummary,
+  useDraftUnfilled,
 } from './draftStore'
 import { parseQuantityInput, sanitizeQuantityText, storeDataGap } from './logic'
+import { hasSuggestedQuantity } from './suggestions'
 
 /**
  * 矩阵里的格子。一页有上千个，所以：
@@ -32,6 +41,21 @@ export interface CellLabels {
   outOfStockChildren: (count: number) => string
   /** 输入框给读屏用的名字 */
   quantityOf: (storeName: string, productLabel: string) => string
+  /** 还没填的格子里，输入框提示的建议配货量 */
+  suggested: (quantity: string) => string
+  /** 建议量是怎么来的：预计日均、覆盖几天（这家店没有天数时不传） */
+  suggestedHint: (dailySales: string, coverDays?: number) => string
+  /** 这家店没有这个商品、别的店好卖：格子上面那一行写的字，和它的说明 */
+  sellsElsewhere: string
+  sellsElsewhereHint: (storeCount: number, averageSales: string) => string
+  /** 已订未到：没有建议量时输入框里的提示，和它的说明 */
+  onOrder: (quantity: string) => string
+  onOrderHint: (quantity: string) => string
+  /** 合计列里那个「把这一行的建议量填进去」 */
+  fillRow: string
+  fillRowHint: string
+  /** 给读屏用的名字：每一行都有一个「填入建议」，要说得出是哪个商品的 */
+  fillRowOf: (productLabel: string) => string
 }
 
 function classNames(...names: (string | false | null | undefined)[]) {
@@ -79,6 +103,10 @@ export interface StoreCellProps {
   store: AllocationStore
   /** 这家店没有这个商品的库存数据时没有 */
   cell?: AllocationCell
+  /** 这一格的建议配货量、已订未到、是不是「别店好卖」；没什么可说的格子没有 */
+  suggestion?: AllocationSuggestion
+  /** 这家店算建议量用的覆盖天数，只用来解释建议量 */
+  coverDays?: number
   isSet: boolean
   /** 在本页的第几行、第几家店：上下键在同一家店里换行用 */
   rowIndex: number
@@ -86,14 +114,39 @@ export interface StoreCellProps {
   labels: CellLabels
 }
 
+/** 建议量是怎么来的，鼠标停在输入框上时显示。 */
+function suggestionHint(suggestion: AllocationSuggestion, coverDays: number | undefined, labels: CellLabels): string {
+  return suggestion.sellsElsewhere
+    ? labels.sellsElsewhereHint(suggestion.sellingStoreCount ?? 0, formatQuantity(suggestion.averageStoreSales28Days))
+    : labels.suggestedHint(formatQuantity(suggestion.forecastDailySales), coverDays)
+}
+
 /** 一个商品在一家店：上面库存和还能卖几天，下面这次配多少。 */
 export const StoreCell = memo(function StoreCell({
-  draft, productCode, productLabel, store, cell, isSet, rowIndex, colIndex, labels,
+  draft, productCode, productLabel, store, cell, suggestion, coverDays, isSet, rowIndex, colIndex, labels,
 }: StoreCellProps) {
   const quantity = useDraftQuantity(draft, productCode, store.storeCode)
   const sourceTitle = cell
     ? [labels.source[cell.source], cell.isOversold ? labels.oversold : null].filter(Boolean).join(' · ')
     : gapLabel(store, labels)
+  // 建议量只是参考：写在输入框的提示里，不进草稿；总部点了「填入」或者自己输入才算数。
+  const suggested = hasSuggestedQuantity(suggestion) ? suggestion : undefined
+  // 这家店没有这个商品、别的店好卖。矩阵上已经有库存数据的格子不标（两次请求之间刚有了库存），以格子上显示的为准。
+  const sellsElsewhere = !cell && suggestion?.sellsElsewhere === true ? suggestion : undefined
+  const onOrder = typeof suggestion?.onOrderQuantity === 'number' && suggestion.onOrderQuantity > 0
+    ? formatQuantity(suggestion.onOrderQuantity)
+    : undefined
+  // 建议量、已订未到只写在输入框里（提示文字和悬停说明），不在格子里另起一行：
+  // 它们比矩阵晚到，另起一行的话到的那一下整张表的行高都会变，正要点的格子会跑掉。
+  const hint = [
+    suggested ? suggestionHint(suggested, coverDays, labels) : null,
+    onOrder ? labels.onOrderHint(onOrder) : null,
+  ].filter(Boolean).join('\n') || undefined
+  // 有建议量的提示建议量；不用配、是因为有货在路上的提示「已订 N」；
+  // 有库存数据、不用配的提示 0；没有数据的（没启用、新店还没货、这个商品没进过）提示手填。
+  const placeholder = suggested
+    ? labels.suggested(formatQuantity(suggested.quantity))
+    : onOrder ? labels.onOrder(onOrder) : cell ? '0' : labels.manual
 
   return (
     <div className="store-allocation-cell">
@@ -103,18 +156,26 @@ export const StoreCell = memo(function StoreCell({
             <StockFigure source={cell.source} quantity={cell.quantity} unit={isSet ? labels.setUnit : undefined} title={sourceTitle} />
             <CoverFigure cell={cell} labels={labels} />
           </>
+        ) : sellsElsewhere ? (
+          <span className="store-allocation-sells-elsewhere" title={suggestionHint(sellsElsewhere, coverDays, labels)}>
+            {labels.sellsElsewhere}
+          </span>
         ) : (
           <span className="store-allocation-none" title={sourceTitle}>{EMPTY_CELL}</span>
         )}
       </div>
       <input
-        className={classNames('store-allocation-input', quantity !== undefined && 'is-filled')}
+        className={classNames(
+          'store-allocation-input',
+          quantity !== undefined && 'is-filled',
+          suggested ? 'has-suggestion' : onOrder && 'has-on-order',
+        )}
         type="text"
         inputMode="numeric"
         autoComplete="off"
         aria-label={labels.quantityOf(store.storeName, productLabel)}
-        // 有库存数据的店提示 0；没有数据的（没启用、新店还没货、这个商品没进过）提示手填。
-        placeholder={cell ? '0' : labels.manual}
+        title={hint}
+        placeholder={placeholder}
         data-row={rowIndex}
         data-col={colIndex}
         value={quantity === undefined ? '' : String(quantity)}
@@ -147,6 +208,40 @@ export const ChildStoreCell = memo(function ChildStoreCell({ store, cell, labels
 export const ProductTotal = memo(function ProductTotal({ draft, productCode }: { draft: AllocationDraftStore; productCode: string }) {
   const total = useDraftProductTotal(draft, productCode)
   return <span className={classNames('store-allocation-total', total === 0 && 'is-zero')}>{total === 0 ? EMPTY_CELL : formatQuantity(total)}</span>
+})
+
+const NO_LINES: readonly AllocationLine[] = []
+
+/**
+ * 合计列里的「填入建议」：把这一行的建议量填进还空着的格子，已经填了的不动。
+ * 没有建议量的行不显示；建议量都填过了（或者那几格已经手填了别的数）也收起来，不留一个点了没反应的按钮。
+ */
+export const RowFill = memo(function RowFill({ draft, productCode, productLabel, lines = NO_LINES, labels }: {
+  draft: AllocationDraftStore
+  productCode: string
+  productLabel: string
+  lines?: readonly AllocationLine[]
+  labels: CellLabels
+}) {
+  const unfilled = useDraftUnfilled(draft, productCode, lines)
+  if (unfilled === 0) return null
+  return (
+    <button
+      type="button"
+      className="store-allocation-link store-allocation-row-fill"
+      aria-label={labels.fillRowOf(productLabel)}
+      title={labels.fillRowHint}
+      onClick={(event) => {
+        // 填完这个按钮就收起来了。用键盘按的（detail 为 0）把焦点交给这一行第一个有建议量的输入框，
+        // 不然焦点会掉回页面开头；用鼠标点的不挪，免得表格横着滚走。
+        const row = event.detail === 0 ? event.currentTarget.closest('tr') : null
+        draft.fill(lines)
+        row?.querySelector<HTMLInputElement>('input.has-suggestion')?.focus()
+      }}
+    >
+      {labels.fillRow}
+    </button>
+  )
 })
 
 /** 这家店这次一共配多少（表格最下面一行）。 */

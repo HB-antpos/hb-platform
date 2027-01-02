@@ -37,7 +37,14 @@
         "bottom": "Bottom of each cell:",
         "bottomText": "quantity to send this time",
         "sets": "Sets are sent as whole sets. Stock is shown in sets; open a row to see each item in the set",
-        "reference": "Warehouse stock isn't checked here. Arrival dates and quantities are for reference only"
+        "reference": "Warehouse stock isn't checked here. Arrival dates and quantities are for reference only",
+        "suggest": "Suggested quantity: ",
+        "suggestSame": "enough for {{days}} days (order cycle {{cycle}} + lead time {{lead}} + safety {{safety}}), less what is on order, rounded up to the minimum order. Counts only once you fill it in or type it",
+        "suggestMixed": "enough for each store's own days of cover ({{range}} days), less what is on order, rounded up to the minimum order. Counts only once you fill it in or type it",
+        "suggestNone": "none on this page. Only stores with stock tracking on (not new stores) and products the warehouse still supplies get one; enter the rest by hand",
+        "suggestRule": "only stores with stock tracking on (not new stores) and products the warehouse still supplies get one; enter the rest by hand",
+        "suggestLoading": "working it out…",
+        "suggestFailed": "could not be loaded. You can still enter quantities by hand"
       },
       "columns": {
         "product": "Warehouse product",
@@ -75,7 +82,17 @@
         "days": "{{count}} d",
         "oversold": "Oversold, check this figure",
         "outOfStockChildren": "Items out of stock: {{count}}",
-        "quantityOf": "Quantity of {{product}} for {{store}}"
+        "quantityOf": "Quantity of {{product}} for {{store}}",
+        "suggested": "Suggest {{quantity}}",
+        "suggestedHint": "Forecast: {{daily}} a day. Topped up to {{days}} days of cover",
+        "suggestedHintNoDays": "Forecast: {{daily}} a day",
+        "sellsElsewhere": "Sells elsewhere",
+        "sellsElsewhereHint": "This store does not stock it. Stores selling it in the last 28 days: {{stores}}, average {{average}} each. The suggestion is a first order",
+        "onOrder": "On order {{quantity}}",
+        "onOrderHint": "On order, not received: {{quantity}}. Warehouse orders not sent yet (including allocation orders created earlier) plus sent ones the store has not received. These are already taken off when the suggestion is worked out",
+        "fillRow": "Fill",
+        "fillRowHint": "Puts this row's suggested quantities into the boxes that are still empty. Boxes you have filled stay as they are",
+        "fillRowOf": "Fill suggestions for {{product}}"
       },
       "source": {
         "counted": "Counted",
@@ -91,7 +108,14 @@
         "note": "One warehouse order per store (submitted, source: head office allocation)",
         "clear": "Clear quantities",
         "clearConfirm": "Clear every quantity entered this time?",
-        "create": "Create allocation orders"
+        "create": "Create allocation orders",
+        "fill": "Fill in suggestions",
+        "fillHint": "Puts this page's suggested quantities into the boxes that are still empty. Boxes you have filled stay as they are",
+        "fillNone": "No suggested quantities on this page",
+        "fillPending": "Suggested quantities are still being worked out",
+        "fillFailed": "The suggested quantities could not be loaded. Use Retry in the notes above the table",
+        "filled": "Boxes filled in: {{count}}",
+        "fillNothing": "Every suggestion on this page is already filled in"
       },
       "confirm": {
         "title": "Create allocation orders",

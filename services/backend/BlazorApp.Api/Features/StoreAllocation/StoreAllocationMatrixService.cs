@@ -34,7 +34,9 @@ internal sealed class StoreAllocationMatrixService(
 ) : IStoreAllocationMatrixService
 {
     private const int DefaultPageSize = 50;
-    private const int MaxPageSize = 100;
+
+    /// <summary>一页最多多少个商品；建议配货量一次也最多算这么多个。</summary>
+    internal const int MaxPageSize = 100;
 
     /// <summary>货柜下拉里列多久以内到仓的，和多久以内预计到仓的。</summary>
     private const int ContainerLookbackDays = 90;
@@ -77,7 +79,7 @@ internal sealed class StoreAllocationMatrixService(
                 .ToDictionary(row => row.ContainerCode, row => row.ProductCount, StringComparer.OrdinalIgnoreCase);
 
         return StoreAllocationResult<StoreAllocationOptionsDto>.Ok(new StoreAllocationOptionsDto(
-            await LoadStoresAsync(),
+            await LoadStoresAsync(_db),
             (await LoadCategoriesAsync())
                 .Select(category => new StoreAllocationCategoryDto(category.CategoryGUID, category.CategoryName, category.ChineseName, category.ParentGUID))
                 .ToList(),
@@ -101,7 +103,7 @@ internal sealed class StoreAllocationMatrixService(
 
         var page = Math.Max(1, query.Page);
         var pageSize = query.PageSize <= 0 ? DefaultPageSize : Math.Min(query.PageSize, MaxPageSize);
-        var stores = await LoadStoresAsync();
+        var stores = await LoadStoresAsync(_db);
         var today = WarehouseToday();
         var containers = await LoadContainersAsync();
 
@@ -180,7 +182,7 @@ internal sealed class StoreAllocationMatrixService(
 
         var codes = rows.Select(row => row.ProductCode).ToList();
         var products = await _reader.LoadProductsAsync(codes);
-        var stocks = (await LoadStocksAsync(stores, codes)).ToLookup(stock => stock.ProductCode, StringComparer.OrdinalIgnoreCase);
+        var stocks = (await LoadStocksAsync(_db, stores, codes)).ToLookup(stock => stock.ProductCode, StringComparer.OrdinalIgnoreCase);
         var arrivals = await LoadArrivalsAsync(codes, containers, containerCodes, today);
 
         var items = new List<StoreAllocationItemDto>(rows.Count);
@@ -229,7 +231,7 @@ internal sealed class StoreAllocationMatrixService(
             return StoreAllocationResult<StoreAllocationChildrenDto>.Fail(404, StoreAllocationErrorCodes.ProductNotFound, "找不到这个商品");
         }
 
-        var stocks = product.IsSet ? await LoadStocksAsync(await LoadStoresAsync(), [product.ProductCode]) : [];
+        var stocks = product.IsSet ? await LoadStocksAsync(_db, await LoadStoresAsync(_db), [product.ProductCode]) : [];
         var children = product.Children
             .Select(child => new StoreAllocationChildDto(
                 child.SetCodeId,
@@ -279,10 +281,13 @@ internal sealed class StoreAllocationMatrixService(
             ? null
             : StoreAllocationResult<T>.Fail(409, StoreAllocationErrorCodes.NotAvailable, "还没有分店启用库存，仓库配货暂时不能用");
 
-    /// <summary>在营业的分店，按编码排。启用了库存的带上新店模式和库存算到哪天。</summary>
-    private async Task<List<StoreAllocationStoreDto>> LoadStoresAsync()
+    /// <summary>
+    /// 在营业的分店，按编码排。启用了库存的带上新店模式和库存算到哪天。
+    /// 算建议配货量的地方也从这里取：哪些店算数只有这一份。
+    /// </summary>
+    internal static async Task<List<StoreAllocationStoreDto>> LoadStoresAsync(ISqlSugarClient db)
     {
-        var stores = (await _db.Queryable<Store>()
+        var stores = (await db.Queryable<Store>()
             .Where(store => store.IsActive && !store.IsDeleted)
             .Select(store => new { store.StoreCode, store.StoreName })
             .ToListAsync())
@@ -290,7 +295,7 @@ internal sealed class StoreAllocationMatrixService(
             .DistinctBy(store => store.StoreCode, StringComparer.OrdinalIgnoreCase)
             .OrderBy(store => store.StoreCode, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var settings = (await _db.Queryable<StoreStockSetting>().Where(setting => setting.IsEnabled).ToListAsync())
+        var settings = (await db.Queryable<StoreStockSetting>().Where(setting => setting.IsEnabled).ToListAsync())
             .ToDictionary(setting => setting.StoreCode, StringComparer.OrdinalIgnoreCase);
         return stores
             .Select(store =>
@@ -309,8 +314,10 @@ internal sealed class StoreAllocationMatrixService(
     /// <summary>
     /// 这些商品在各店的库存行。只读启用了库存、而且已经算过的店：
     /// 关掉库存的店旧行还留着，刚启用还没算完的店行是空的或者是上一轮的，都不能拿出来当数。
+    /// 建议配货量用的也是这一份：格子上显示多少，建议量就按多少算。
     /// </summary>
-    private async Task<List<StoreStock>> LoadStocksAsync(IReadOnlyList<StoreAllocationStoreDto> stores, IReadOnlyCollection<string> productCodes)
+    internal static async Task<List<StoreStock>> LoadStocksAsync(
+        ISqlSugarClient db, IReadOnlyList<StoreAllocationStoreDto> stores, IReadOnlyCollection<string> productCodes)
     {
         var storeCodes = stores.Where(store => store.StockEnabled && store.StockDate != null).Select(store => store.StoreCode).ToList();
         if (storeCodes.Count == 0 || productCodes.Count == 0)
@@ -319,7 +326,7 @@ internal sealed class StoreAllocationMatrixService(
         }
         var codes = productCodes.ToList();
         // 放进快照读：整店重算正在改这张表时不等它，也不读到算了一半的数。
-        return await SqlServerSnapshotRead.ExecuteAsync(_db, () => _db.Queryable<StoreStock>()
+        return await SqlServerSnapshotRead.ExecuteAsync(db, () => db.Queryable<StoreStock>()
             .Where(stock => stock.IsActive && codes.Contains(stock.ProductCode) && storeCodes.Contains(stock.StoreCode))
             .ToListAsync());
     }

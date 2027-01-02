@@ -7,6 +7,7 @@ import type {
   AllocationMatrix,
   AllocationMatrixQuery,
   AllocationOptions,
+  AllocationSuggestions,
   CreateAllocationRequest,
 } from '../types/storeAllocation'
 import request, { unwrapApiData } from '../utils/request'
@@ -66,6 +67,17 @@ export async function getAllocationChildren(productCode: string, signal?: AbortS
     ...raw,
     children: arrayOf(raw.children).map((child) => ({ ...child, cells: arrayOf(child.cells) })),
   }
+}
+
+/**
+ * 矩阵这一页商品的建议配货量、已订未到和「别店好卖」。和矩阵分开取：这一步慢一些，取不到也不影响手填。
+ * 用 POST 只是因为一页最多 100 个商品编码放不进网址；只读，不改任何东西。
+ */
+export async function getAllocationSuggestions(productCodes: readonly string[], signal?: AbortSignal): Promise<AllocationSuggestions> {
+  const raw = unwrapApiData(
+    await request.post<ApiResponse<AllocationSuggestions>>(url('matrix/suggestions'), { productCodes: [...productCodes] }, { signal }),
+  )
+  return { stores: arrayOf(raw.stores), products: arrayOf(raw.products), suggestions: arrayOf(raw.suggestions) }
 }
 
 /** 生成配货单：每家店一张已提交的仓库订单。同一个 clientRequestId 只生成一批，重试拿回的是同一批。 */

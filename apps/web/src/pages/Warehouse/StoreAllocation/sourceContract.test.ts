@@ -37,7 +37,7 @@ for (const { name, open } of opens) {
 }
 
 // 填数量不能让整张表重画：页面本体不订阅草稿，订阅的只有格子、合计、底栏这些小组件。
-assert.ok(!/useDraft(Quantity|StoreTotal|ProductTotal|Summary)\(/.test(page), '页面本体不能订阅草稿')
+assert.ok(!/useDraft(Quantity|StoreTotal|ProductTotal|Summary|Unfilled)\(/.test(page), '页面本体不能订阅草稿')
 assert.ok(index.includes('useDraftSummary(draft)'), '底栏自己订阅草稿')
 assert.ok(page.includes('useMemo(() => new AllocationDraftStore(), [])'), '草稿跟着页面实例走，翻页、换筛选都留着')
 // 还没生成就关页面、刷新：浏览器先问一句。
@@ -51,6 +51,32 @@ assert.equal(submit.split('requestMemo.current = null').length, 3, '成功、提
 assert.ok(submit.includes("resolved.code === 'ALLOCATION_REQUEST_REUSED'"))
 assert.ok(submit.indexOf('draft.clear()') > submit.indexOf('await createAllocationOrders('), '生成成功了才清空数量')
 assert.ok(submit.includes('if (!confirmLines || submitting) return'), '提交中不能再点一次')
+
+// 建议配货量：矩阵到了之后按这一页的商品另外取，页面藏起来时不取；点刷新、切回来跟着矩阵一起重新取。
+// 键里有三样：这一页的商品、刷新的次数、重新取建议量的次数（重试、生成配货单之后）。
+assert.ok(page.includes('const suggestionKey = productCodes.length > 0 ? JSON.stringify([productCodes, version, suggestionVersion]) : null'))
+assert.match(
+  page,
+  /useKeyedRequest\(\s*suggestionKey,[\s\S]{0,240}?key: suggestionKey \?\? '',\s*data: await getAllocationSuggestions\(productCodes, signal\),\s*\}\),\s*active,\s*\)/,
+  '取回来的建议量要带上它是用哪个键取的',
+)
+// 只认「这一页、这一次取的」那一份：矩阵在取的时候、键对不上的时候都先收起来（判断在 resolveSuggestions 里，有单独的测试）。
+assert.match(
+  page,
+  /resolveSuggestions\(\{\s*matrixPending: matrixRequest\.loading \|\| \(matrix === null && !matrixRequest\.error\),\s*key: suggestionKey,\s*loaded: suggestionRequest\.data,\s*failed: Boolean\(suggestionRequest\.error\),\s*\}\)/,
+)
+assert.ok(page.includes("const suggestionData = suggestionState.phase === 'ready' ? suggestionState.data : null"))
+assert.ok(page.includes('indexSuggestions(suggestionData, storeCodes, productCodes)'), '不在这一页、不在列里的建议不要')
+assert.ok(!/suggestionRequest\.(loading|reload)\b/.test(page), '不靠请求的加载中标记判断建议量是不是这一页的：它比键晚一拍')
+// 生成成功之后重新取：刚生成的配货单算已订未到，不能让人照着旧的建议再配一遍。失败了不用重新取。
+const submitSuccess = submit.slice(submit.indexOf('await createAllocationOrders('), submit.indexOf('} catch'))
+assert.ok(submitSuccess.includes('reloadSuggestions()'), '生成成功了才重新取建议量')
+assert.equal(submit.split('reloadSuggestions()').length, 2, '重新取建议量只在成功那一段里')
+// 建议量只是参考，不会自己进草稿：往草稿里写数只有输入框，和两处「填入」（只填还空着的格子）。
+const draftWrites = (pattern: RegExp) => sources.flatMap(({ name, text }) => [...text.matchAll(pattern)].map(() => name)).sort()
+assert.deepEqual(draftWrites(/\bdraft\.set\(/g), ['AllocationCells.tsx'], '只有输入框的 onChange 直接写草稿')
+assert.deepEqual(draftWrites(/\bdraft\.fill\(/g), ['AllocationCells.tsx', 'index.tsx'], '填入只有两处：合计列的这一行、底栏的这一页')
+assert.ok(sourceOf('draftStore.ts').includes('if (this.quantities.has(draftKey(line.productCode, line.storeCode))) continue'), '填入不盖已经填了的数')
 
 // 表格只用 MeasuredTable，每张表有自己的 metricId。
 const metricIds = sources.flatMap(({ text }) => [...text.matchAll(/metricId="([^"]+)"/g)].map((match) => match[1]))

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using BlazorApp.Api.Features.StoreAllocation;
 using BlazorApp.Api.Filters;
+using BlazorApp.Api.Utils;
 using BlazorApp.Shared.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -20,6 +21,7 @@ namespace BlazorApp.Api.Controllers.React;
 [MaskContainerNumbers]
 public sealed class StoreAllocationController(
     IStoreAllocationMatrixService matrixService,
+    IStoreAllocationSuggestionService suggestionService,
     IStoreAllocationOrderService orderService,
     ILogger<StoreAllocationController> logger
 ) : ControllerBase
@@ -37,6 +39,15 @@ public sealed class StoreAllocationController(
     [HttpGet("matrix/children")]
     public Task<IActionResult> GetChildren([FromQuery] string? productCode) =>
         RunAsync(nameof(GetChildren), () => matrixService.GetChildrenAsync(productCode));
+
+    /// <summary>
+    /// 矩阵这一页商品的建议配货量、已订未到和「别店好卖」。和矩阵分开取：这一步要读销量和各店的单据，慢一些，
+    /// 页面先把库存显示出来，建议量随后补上；这里出错不影响矩阵，总部照样可以手填。
+    /// 用 POST 只是因为一页最多 100 个商品编码放不进网址；只读，不写任何东西。
+    /// </summary>
+    [HttpPost("matrix/suggestions")]
+    public Task<IActionResult> GetSuggestions([FromBody] StoreAllocationSuggestionRequest? request) =>
+        RunAsync(nameof(GetSuggestions), () => suggestionService.GetSuggestionsAsync(request, HttpContext.RequestAborted));
 
     /// <summary>生成配货单：每家店一张已提交的仓库订单。clientRequestId 是防重复提交号，同一个号只生成一批。</summary>
     [HttpPost("orders")]
@@ -73,6 +84,11 @@ public sealed class StoreAllocationController(
             return result.Success
                 ? Ok(new { success = true, data = result.Data })
                 : StatusCode(result.StatusCode, new { success = false, errorCode = result.ErrorCode, message = result.Message });
+        }
+        catch (Exception exception) when (ClientAbortDetector.IsClientAbort(exception, HttpContext.RequestAborted))
+        {
+            // 页面翻页、换筛选条件时会掐掉还没回来的建议量请求：客户端自己走了，不是服务器出错，不进错误日志。
+            return StatusCode(499);
         }
         catch (Exception exception)
         {

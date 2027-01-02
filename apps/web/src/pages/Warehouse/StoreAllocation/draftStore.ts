@@ -70,6 +70,29 @@ export class AllocationDraftStore {
     this.emit(`cell:${key}`, `store:${storeCode}`, `product:${productCode}`, ALL)
   }
 
+  /**
+   * 把一批建议量填进去：只填还空着的格子，已经填了的不动（那是总部自己定的数）。返回实际填了几格。
+   */
+  fill(lines: readonly AllocationLine[]): number {
+    let filled = 0
+    for (const line of lines) {
+      if (this.quantities.has(draftKey(line.productCode, line.storeCode))) continue
+      this.set(line.productCode, line.storeCode, line.quantity)
+      // 不是正整数的建议量 set 不会收：只数真的填进去的。
+      if (this.quantities.has(draftKey(line.productCode, line.storeCode))) filled += 1
+    }
+    return filled
+  }
+
+  /** lines 里还有几格是空着的：填入建议量时只有这些会被填。 */
+  unfilled(lines: readonly AllocationLine[]): number {
+    let count = 0
+    for (const line of lines) {
+      if (!this.quantities.has(draftKey(line.productCode, line.storeCode))) count += 1
+    }
+    return count
+  }
+
   /** 清空全部数量。 */
   clear(): void {
     if (this.quantities.size === 0) return
@@ -149,6 +172,12 @@ export function useDraftStoreTotal(store: AllocationDraftStore, storeCode: strin
 export function useDraftProductTotal(store: AllocationDraftStore, productCode: string): number {
   const subscribe = useCallback((listener: Listener) => store.subscribe(`product:${productCode}`, listener), [store, productCode])
   return useSyncExternalStore(subscribe, () => store.productTotal(productCode))
+}
+
+/** 这个商品的建议量里还有几格没填（lines 都是这个商品的）：这一行任何一格变了都会重新数。 */
+export function useDraftUnfilled(store: AllocationDraftStore, productCode: string, lines: readonly AllocationLine[]): number {
+  const subscribe = useCallback((listener: Listener) => store.subscribe(`product:${productCode}`, listener), [store, productCode])
+  return useSyncExternalStore(subscribe, () => store.unfilled(lines))
 }
 
 /** 底部的「已选几行 · 几家店 · 数量合计」。 */

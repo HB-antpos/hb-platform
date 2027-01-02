@@ -37,7 +37,14 @@
         "bottom": "每格下面：",
         "bottomText": "这次配多少",
         "sets": "套装按整套配，库存折合成套，点开看各子项",
-        "reference": "仓库够不够发这里不校验，到仓数量和日期只作参考"
+        "reference": "仓库够不够发这里不校验，到仓数量和日期只作参考",
+        "suggest": "建议配货量：",
+        "suggestSame": "补到够卖 {{days}} 天（订货周期 {{cycle}} + 到货 {{lead}} + 安全 {{safety}}），扣掉已订未到，按最小订货量取整。写在输入框里，填入或自己输入才算数",
+        "suggestMixed": "各店补到够卖自己的覆盖天数（{{range}} 天），扣掉已订未到，按最小订货量取整。写在输入框里，填入或自己输入才算数",
+        "suggestNone": "这一页没有。启用了库存、不是新店的分店，仓库还在供货的商品才有，别的由总部手填",
+        "suggestRule": "启用了库存、不是新店的分店，仓库还在供货的商品才有，别的由总部手填",
+        "suggestLoading": "正在算…",
+        "suggestFailed": "没取到，不影响手填"
       },
       "columns": {
         "product": "仓库商品",
@@ -75,7 +82,17 @@
         "days": "{{count}} 天",
         "oversold": "卖超，数字要核对",
         "outOfStockChildren": "{{count}} 个子项没货",
-        "quantityOf": "{{store}} 配 {{product}} 的数量"
+        "quantityOf": "{{store}} 配 {{product}} 的数量",
+        "suggested": "建议 {{quantity}}",
+        "suggestedHint": "预计日均卖 {{daily}}，补到够卖 {{days}} 天",
+        "suggestedHintNoDays": "预计日均卖 {{daily}}",
+        "sellsElsewhere": "别店好卖",
+        "sellsElsewhereHint": "这家店没有这个商品。近 28 天 {{stores}} 家店在卖，店均卖 {{average}}，建议量是首批",
+        "onOrder": "已订 {{quantity}}",
+        "onOrderHint": "已订未到 {{quantity}}：还没发出的仓库订单（包括之前生成的配货单），加上已经发出、分店还没入库的。算建议量的时候已经扣掉这部分",
+        "fillRow": "填入建议",
+        "fillRowHint": "把这一行的建议配货量填进还空着的格子，已经填了的不动",
+        "fillRowOf": "填入建议：{{product}}"
       },
       "source": {
         "counted": "实盘",
@@ -91,7 +108,14 @@
         "note": "每家店生成一张仓库订单（已提交，来源：总部配货）",
         "clear": "清空数量",
         "clearConfirm": "清空这次填的全部数量？",
-        "create": "生成配货单"
+        "create": "生成配货单",
+        "fill": "填入本页建议量",
+        "fillHint": "把这一页的建议配货量填进还空着的格子，已经填了的不动",
+        "fillNone": "这一页没有建议配货量",
+        "fillPending": "建议配货量还在算，稍等一下",
+        "fillFailed": "建议配货量没取到，可以在表格上面的说明里点「重试」",
+        "filled": "已填入 {{count}} 格",
+        "fillNothing": "这一页的建议量都已经填过了"
       },
       "confirm": {
         "title": "生成配货单",

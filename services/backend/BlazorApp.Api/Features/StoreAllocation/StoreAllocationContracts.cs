@@ -105,7 +105,10 @@ public sealed record StoreAllocationArrivalDto(
     decimal Quantity
 );
 
-/// <summary>矩阵的一格：一个商品在一家店的库存。没有库存数据的格子不返回。</summary>
+/// <summary>
+/// 矩阵的一格：一个商品在一家店的库存。没有库存数据的格子不返回。
+/// 建议配货量不在这里：它要读销量和各店的单据，慢得多，页面拿到矩阵之后另外取（见 <see cref="StoreAllocationSuggestionsDto"/>）。
+/// </summary>
 public sealed record StoreAllocationCellDto
 {
     public required string StoreCode { get; init; }
@@ -127,15 +130,6 @@ public sealed record StoreAllocationCellDto
 
     /// <summary>套装里几个子项没货了；不是套装、或者都有货时为空。</summary>
     public int? OutOfStockChildCount { get; init; }
-
-    /// <summary>
-    /// 建议配货量。留给第 3 批的订货公式（覆盖天数用仓库的配送周期，按最小订货量向上取整）；
-    /// 接上之前一律为空，由总部手填。新店和无库存数据的格子永远没有建议量。
-    /// </summary>
-    public decimal? SuggestedQuantity { get; init; }
-
-    /// <summary>这家店没有这个商品、别的店好卖（方案 3.9），建议配首批。同样留给第 3 批。</summary>
-    public bool? SellsElsewhere { get; init; }
 }
 
 /// <summary>矩阵的一行：一个仓库商品。</summary>
@@ -166,6 +160,57 @@ public sealed record StoreAllocationMatrixDto(
     int Total,
     int Page,
     int PageSize
+);
+
+public sealed class StoreAllocationSuggestionRequest
+{
+    /// <summary>要算建议配货量的商品：矩阵当前这一页的商品编码，最多 100 个。</summary>
+    public List<string>? ProductCodes { get; set; }
+}
+
+/// <summary>
+/// 一家店算建议配货量用的天数：仓库在订货设置里的参数，分店单独设过的用分店的。
+/// 覆盖天数 = 三个相加，和订货推荐同一个算法。只有算得出建议量的店才有（启用了库存、已经算过、不是新店）。
+/// </summary>
+public sealed record StoreAllocationSuggestionStoreDto(string StoreCode, int OrderCycleDays, int LeadTimeDays, int SafetyDays)
+{
+    public int CoverDays => OrderCycleDays + LeadTimeDays + SafetyDays;
+}
+
+/// <summary>一个商品生效的最小订货量（总部手工定的 → 历史订货里最常见的 → 仓库档案里的 → 1），建议量按它向上取整。</summary>
+public sealed record StoreAllocationSuggestionProductDto(string ProductCode, int MinOrderQuantity);
+
+/// <summary>一格的建议：建议配货量、已经订了还没到的数量、是不是「别店好卖」。没什么可说的格子不返回。</summary>
+public sealed record StoreAllocationSuggestionDto
+{
+    public required string ProductCode { get; init; }
+    public required string StoreCode { get; init; }
+
+    /// <summary>
+    /// 建议配货量，已按最小订货量向上取整；套装按套。0 = 不用配（库存加上已订未到的够卖，或者只是告诉页面有货在路上）。
+    /// 有库存数据的格子 = 预计日均 × 覆盖天数 − 当前库存 − 已订未到；「别店好卖」的格子是首批建议量。
+    /// </summary>
+    public int Quantity { get; init; }
+
+    /// <summary>预计日均销量（近 28 天和去年同期各占一半）；「别店好卖」的格子这家店没卖过，为空。</summary>
+    public decimal? ForecastDailySales { get; init; }
+
+    /// <summary>已订未到：还没发出的仓库订单（含之前生成的配货单）和已发出还没入库的；没有为空。</summary>
+    public decimal? OnOrderQuantity { get; init; }
+
+    /// <summary>这家店没有这个商品、别的店好卖（方案 3.9）：Quantity 是首批建议量。</summary>
+    public bool? SellsElsewhere { get; init; }
+
+    /// <summary>「别店好卖」时：近 28 天几家店在卖，和在卖的店店均卖多少。</summary>
+    public int? SellingStoreCount { get; init; }
+    public decimal? AverageStoreSales28Days { get; init; }
+}
+
+/// <summary>矩阵一页商品的建议配货量。Stores、Products 里没有的店和商品 = 不给建议量，由总部手填。</summary>
+public sealed record StoreAllocationSuggestionsDto(
+    IReadOnlyList<StoreAllocationSuggestionStoreDto> Stores,
+    IReadOnlyList<StoreAllocationSuggestionProductDto> Products,
+    IReadOnlyList<StoreAllocationSuggestionDto> Suggestions
 );
 
 /// <summary>套装一个子项在一家店的库存。</summary>

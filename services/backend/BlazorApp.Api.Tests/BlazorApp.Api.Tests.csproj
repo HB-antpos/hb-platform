@@ -81,6 +81,7 @@
     <Compile Include="PackingSetChildrenTests.cs" />
     <Compile Include="StoreAllocationTests.cs" />
     <Compile Include="StoreAllocationSqlServerTests.cs" />
+    <Compile Include="StoreAllocationSuggestionTests.cs" />
     <Compile Include="PackingAccessServiceTests.cs" />
     <Compile Include="TemporaryAccessServiceTests.cs" />
     <Compile Include="TemporaryAccessGrantServiceTests.cs" />
