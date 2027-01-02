@@ -1065,6 +1065,10 @@
       "name": "Reorder suggestions",
       "description": "In the app (Reorder suggestions) and on the web (Supplier reorder suggestions), see what to reorder from each supplier, including cost prices and order amounts, and mark orders as placed. Add products that sell well in other stores to the order, or dismiss them. Limited to the stores the user belongs to. Clocked-in staff get this automatically, without cost prices or amounts."
     },
+    "Warehouse.StoreAllocation": {
+      "name": "Warehouse allocation",
+      "description": "On the web (Warehouse allocation), see each store's stock, its source and days of cover for warehouse products, enter allocation quantities, then create one submitted warehouse order per store (marked as HQ allocation)."
+    },
     "Warehouse.StartPicking": {
       "name": "Start picking on print",
       "description": "Web page /warehouse/store-order/picking/:id - printing or downloading the picking sheet moves the order from Submitted to Picking. Granted separately from order editing; not included with Manage warehouse."

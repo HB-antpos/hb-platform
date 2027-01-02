@@ -1307,6 +1307,25 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.Packing.IPackingService,
     BlazorApp.Api.Features.Packing.PackingService
 >();
+// 调货联动分店库存（分店库存第 4 批）：只对启用了库存的分店记流水，没启用的店调货照旧、什么都不写。
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.Packing.IPackingTransferStock,
+    BlazorApp.Api.Features.Packing.PackingTransferStock
+>();
+// 仓库配货（分店库存第 4 批）：配货矩阵和生成配货单。还没有分店启用库存时入口不显示、接口不开。
+// 两张表和权限码由迁移 20270102.003 创建。
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreAllocation.IStoreAllocationGate,
+    BlazorApp.Api.Features.StoreAllocation.StoreAllocationGate
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreAllocation.IStoreAllocationMatrixService,
+    BlazorApp.Api.Features.StoreAllocation.StoreAllocationMatrixService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreAllocation.IStoreAllocationOrderService,
+    BlazorApp.Api.Features.StoreAllocation.StoreAllocationOrderService
+>();
 // 分店库存：按分店启用，没启用的店一切照旧。表由迁移 20270101.002 创建，三个权限码也由它入库。
 builder.Services.AddScoped<
     BlazorApp.Api.Features.StoreInventory.IStoreInventoryOnShiftAccess,

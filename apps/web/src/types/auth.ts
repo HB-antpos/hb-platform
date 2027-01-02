@@ -115,6 +115,8 @@ export interface AccessControl {
   canViewStoreCash: boolean
   /** 分店库存（/pos-admin/store-inventory，以及别的页面里显示库存）：Inventory.View 或 Manage。哪几家店启用了另看 settings/stores。 */
   canViewStoreInventory: boolean
+  /** 仓库配货（/warehouse/store-allocation）：只认 Warehouse.StoreAllocation。有没有分店启用库存（入口显不显示）由后端菜单决定。 */
+  canUseStoreAllocation: boolean
   /** 收银端设置页（/system/pos-settings）：PosSettings.View 或 Manage 任一即可进入。 */
   canViewPosSettings: boolean
   /** 收银端设置的保存按钮与三态控件：只认 PosSettings.Manage。 */

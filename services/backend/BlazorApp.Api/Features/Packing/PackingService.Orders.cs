@@ -323,6 +323,7 @@ internal sealed partial class PackingService
 
         var order = scope.Order!;
         var storeCode = scope.StoreCode!;
+        var stock = PackingStockPlan.None;
         var result = await ExecuteInTransactionAsync(async () =>
         {
             var candidates = await _db.Queryable<PackCarton>()
@@ -376,6 +377,9 @@ internal sealed partial class PackingService
 
             var now = UtcNow();
             var via = $"按订单 {Truncate(order.OrderNo, 40) ?? order.OrderGUID} 签收";
+            // 总仓第一次发来的订单箱按订单入库（签收后由 ReceiveOrdersIntoStockAsync 触发）；
+            // 不是第一次到店的（从别的店转来、退回总仓又发出来）按箱加。要在改箱之前读好，事务最后一步才写。
+            var plan = await PlanReceiveStockAsync(inTransit, storeCode, op, now);
             foreach (var carton in inTransit)
             {
                 await ReceiveCartonCoreAsync(carton, storeCode, null, op, now, via);
@@ -387,8 +391,12 @@ internal sealed partial class PackingService
                 await FinishPalletIfAllReceivedAsync(group.Key, storeCode, null, op, now, group.Count(), via);
             }
 
-            return PackingResult<PackingOrderReceiveDto>.Ok(await BuildOrderReceiveAsync(order, storeCode));
+            var receivedOrder = await BuildOrderReceiveAsync(order, storeCode);
+            await ApplyStockAsync(plan, op);
+            stock = plan;
+            return PackingResult<PackingOrderReceiveDto>.Ok(receivedOrder);
         });
+        await RefreshStockAsync(result, stock);
         await ReceiveOrdersIntoStockAsync(result, [order.OrderGUID], op);
         return result;
     }

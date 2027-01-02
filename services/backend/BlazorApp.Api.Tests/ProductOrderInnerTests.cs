@@ -134,13 +134,21 @@ public sealed class ProductOrderInnerTests : IDisposable
     }
 
     [Fact]
-    public async Task 配货行_草稿订单_供应商是公司自己的进货单_数量0或负数的行_都不算()
+    public async Task 配货行_总部配货单_草稿订单_供应商是公司自己的进货单_数量0或负数的行_都不算()
     {
         Data.AddProduct("P1", supplierCode: Supplier);
         Invoiced("P1", 12m, times: 2);
         // 下面每一种都是 5 件、各 3 行：哪一种被算了进去，结果都会变成 5。
         // 仓库主动配的货：分店没订（订货数量 0），只有实发数量。
         Ordered("P1", 0m, alloc: 5m, times: 3);
+        // 总部在「仓库配货」里生成的配货单：已经提交了，但数量是总部配的，不是分店订的。
+        foreach (var allocated in Enumerable.Range(0, 3).Select(_ => Data.AddOrder(Old, [("P1", 5m, null)], StoreCode, flowStatus: 1)).ToList())
+        {
+            Data.Db.Updateable<WareHouseOrder>()
+                .SetColumns(order => order.SourceType == WareHouseOrderSources.HqAllocation)
+                .Where(order => order.OrderGUID == allocated)
+                .ExecuteCommand();
+        }
         // 还是草稿的仓库订单。
         Ordered("P1", 5m, times: 3, flowStatus: 0);
         // 供应商填成公司自己的旧进货单。

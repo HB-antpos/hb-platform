@@ -1,0 +1,152 @@
+{
+  "warehouseUi": {
+    "storeAllocation": {
+      "title": "仓库配货",
+      "refresh": "刷新",
+      "retry": "重试",
+      "export": "导出",
+      "exportEmpty": "没有可导出的商品",
+      "history": "配货记录",
+      "empty": "没有符合条件的仓库商品",
+      "notAvailable": "还没有分店启用库存，暂时用不了仓库配货",
+      "notAvailableHint": "先在「分店库存 → 库存设置」里给分店启用，这里才有各店的库存可看。",
+      "paginationTotal": "共 {{total}} 个商品",
+      "filters": {
+        "category": "类别",
+        "categoryAll": "全部类别",
+        "arrival": "货柜",
+        "arrivalAll": "全部仓库商品",
+        "arrivalDays": "近 {{days}} 天到仓",
+        "groupRange": "按到仓时间",
+        "groupContainers": "按货柜",
+        "container": "{{number}} · {{date}} 到仓 · {{count}} 个商品",
+        "containerPending": "{{number}} · 预计 {{date}} 到仓 · {{count}} 个商品",
+        "search": "货号、条码、名称",
+        "includePaused": "含仓库已下架",
+        "includePausedHint": "仓库已下架（暂停供货）的商品也列出来，剩下的货可以配给分店"
+      },
+      "legend": {
+        "top": "每格上面：",
+        "topText": "这家店现在的库存 · 还能卖几天",
+        "counted": "实盘",
+        "predicted": "预测",
+        "accumulated": "入库累计（新店）",
+        "none": "无库存数据，可以手填",
+        "low": "红字",
+        "lowText": "只够卖 7 天以内",
+        "bottom": "每格下面：",
+        "bottomText": "这次配多少",
+        "sets": "套装按整套配，库存折合成套，点开看各子项",
+        "reference": "仓库够不够发这里不校验，到仓数量和日期只作参考"
+      },
+      "columns": {
+        "product": "仓库商品",
+        "reference": "仓库参考",
+        "total": "合计"
+      },
+      "store": {
+        "newStore": "新店",
+        "notEnabled": "未启用库存",
+        "calculating": "库存计算中"
+      },
+      "product": {
+        "set": "套装 {{count}} 个子项",
+        "showChildren": "看各子项",
+        "hideChildren": "收起",
+        "paused": "已下架",
+        "childrenLoading": "正在取各子项的库存…",
+        "childrenEmpty": "这个套装现在没有在用的子项",
+        "childrenFailed": "没取到各子项的库存",
+        "barcodeTail": "条码尾号 {{tail}}"
+      },
+      "reference": {
+        "arrived": "{{date}} 到仓 {{quantity}}",
+        "pending": "预计 {{date}} 到仓 {{quantity}}",
+        "container": "货柜 {{number}}",
+        "minOrder": "最小订货量 {{quantity}}"
+      },
+      "cell": {
+        "noData": "无库存数据",
+        "notEnabled": "这家店没启用库存",
+        "calculating": "这家店的库存还在算",
+        "manual": "手填",
+        "setUnit": "套",
+        "out": "没货",
+        "days": "{{count}} 天",
+        "oversold": "卖超，数字要核对",
+        "outOfStockChildren": "{{count}} 个子项没货",
+        "quantityOf": "{{store}} 配 {{product}} 的数量"
+      },
+      "source": {
+        "counted": "实盘",
+        "accumulated": "入库累计",
+        "predicted": "预测"
+      },
+      "summary": {
+        "row": "这次给每家店配多少（套装按套）"
+      },
+      "footer": {
+        "summary": "已选 {{lines}} 行 · {{stores}} 家店 · 数量合计 {{quantity}}",
+        "empty": "还没有填数量",
+        "note": "每家店生成一张仓库订单（已提交，来源：总部配货）",
+        "clear": "清空数量",
+        "clearConfirm": "清空这次填的全部数量？",
+        "create": "生成配货单"
+      },
+      "confirm": {
+        "title": "生成配货单",
+        "summary": "给 {{stores}} 家店各生成一张配货单，共 {{lines}} 行、数量合计 {{quantity}}。",
+        "note": "生成的是已提交的仓库订单，之后照常拣货、打包、发出；启用了库存的分店签收时自动入库。",
+        "store": "分店",
+        "lines": "行数",
+        "quantity": "数量",
+        "remarks": "备注（选填，写进每张配货单）",
+        "remarksPlaceholder": "例如：新到货柜首批铺货",
+        "tooMany": "一次最多 {{max}} 行，现在有 {{lines}} 行，请先清掉一部分，分几次生成",
+        "ok": "生成",
+        "cancel": "取消"
+      },
+      "result": {
+        "title": "配货单已生成",
+        "created": "已给 {{stores}} 家店各生成一张配货单。",
+        "duplicate": "上一次提交其实已经生成了这批配货单，这次没有重复生成。下面是那一次的订单。",
+        "orderFigures": "{{lines}} 行 · {{quantity}}",
+        "openOrders": "去分店订货查看",
+        "close": "关闭"
+      },
+      "batches": {
+        "title": "配货记录",
+        "time": "生成时间",
+        "by": "操作人",
+        "stores": "分店",
+        "lines": "行数",
+        "quantity": "数量",
+        "empty": "还没有生成过配货单",
+        "total": "共 {{total}} 次"
+      },
+      "exportSheet": {
+        "title": "仓库配货",
+        "note": "库存截至导出时；预测的库存前面带 ≈；配货量是页面上还没生成的数量",
+        "itemNumber": "货号",
+        "barcode": "条码",
+        "name": "名称",
+        "arrivalDate": "到仓日期",
+        "arrivalQuantity": "到仓数量",
+        "minOrder": "最小订货量",
+        "stock": "{{store}} 库存",
+        "cover": "{{store}} 可卖天数",
+        "allocation": "{{store}} 配货",
+        "total": "配货合计"
+      },
+      "errors": {
+        "notAvailable": "还没有分店启用库存，暂时用不了仓库配货",
+        "requestReused": "这次提交和上一次撞了同一个提交号，请再点一次生成",
+        "productNotFound": "有商品在仓库里找不到了，请刷新后重新填",
+        "storeNotFound": "有分店已经停用，请刷新后重新填",
+        "invalid": "提交的内容不对，请检查后再试",
+        "network": "网络不通，请稍后再试",
+        "unknown": "没有成功，请稍后再试"
+      }
+    }
+  }
+}

@@ -17,7 +17,11 @@ public interface IPackingService
 
     Task<PackingResult<PackingCartonDetailDto>> ScanIntoCartonAsync(PackingOperator op, string cartonGuid, PackingScanRequestDto request);
 
-    Task<PackingResult<PackingCartonDetailDto>> SetCartonItemQuantityAsync(PackingOperator op, string cartonGuid, string productCode, int quantity);
+    /// <summary>
+    /// 不带 setCodeId：该商品在本箱的总数量，0 = 从箱里移除。
+    /// 带 setCodeId（只有开了库存的分店、套装才认）：把这个子项的件数改成 quantity，没分子项的那部分不动。
+    /// </summary>
+    Task<PackingResult<PackingCartonDetailDto>> SetCartonItemQuantityAsync(PackingOperator op, string cartonGuid, string productCode, int quantity, string? setCodeId = null);
 
     /// <summary>只查不装：认出扫到的商品，带回它在这只箱里已有多少件（「自动添加」关闭时先给人看数量再决定）。</summary>
     Task<PackingResult<PackingCartonLookupDto>> LookupForCartonAsync(PackingOperator op, string cartonGuid, string? code, string? productCode);
@@ -57,6 +61,15 @@ public interface IPackingService
     Task<PackingResult<PackingCartonDetailDto>> DispatchCartonAsync(PackingOperator op, string cartonGuid);
 
     Task<PackingResult<PackingCartonDetailDto>> ReceiveCartonAsync(PackingOperator op, string cartonGuid, PackingReceiveCartonRequestDto request);
+
+    // 撤销发出 / 撤销签收（分店库存第 4 批，见 PackingService.Undo.cs）：只对开了库存的分店开放，写反向库存流水，不删记录。
+    Task<PackingResult<PackingCartonDetailDto>> UndoDispatchCartonAsync(PackingOperator op, string cartonGuid);
+
+    Task<PackingResult<PackingCartonDetailDto>> UndoReceiveCartonAsync(PackingOperator op, string cartonGuid);
+
+    Task<PackingResult<PackingPalletDetailDto>> UndoDispatchPalletAsync(PackingOperator op, string palletGuid);
+
+    Task<PackingResult<PackingPalletDetailDto>> UndoReceivePalletAsync(PackingOperator op, string palletGuid);
 
     // 托盘
     Task<PackingResult<PackingPalletListDto>> ListPalletsAsync(PackingOperator op, string? ownerCode, string? filter, string? keyword);
@@ -145,14 +158,17 @@ public interface IPackingService
 /// 扫码打包：商品 → 箱 →（可选）托盘。每只箱 / 托盘有所属地点（分店或总仓），位置挂在箱 / 托盘上，商品位置由箱明细推导。
 /// 店间调货：发出方「发出」后箱变成在路上（所属地点仍是发出方），接收方扫码「签收」后所属地点才换成接收方。
 /// 同一只箱 / 同一个托盘的写入先对该行加更新锁再执行，多台设备同时操作时串行化。
-/// 装箱、发出都不改库存，也不回写订货单；只有签收会触发分店库存给对应的仓库订单自动入库（分店启用了库存才有，见 ReceiveOrdersIntoStockAsync）。
+/// 装箱不改库存，也不回写订货单。分店启用了库存才有下面两件事（没启用的店，这里和原来完全一样）：
+/// 签收会触发分店库存给对应的仓库订单自动入库（见 ReceiveOrdersIntoStockAsync）；
+/// 调货发出时发出方减、签收时接收方加，并可以撤销发出、撤销签收（见 PackingService.TransferStock.cs、PackingService.Undo.cs）。
 /// </summary>
 internal sealed partial class PackingService(
     SqlSugarContext context,
     IConfiguration configuration,
     ILogger<PackingService> logger,
     TimeProvider? timeProvider = null,
-    IStoreInventoryReceiptService? inventoryReceipts = null
+    IStoreInventoryReceiptService? inventoryReceipts = null,
+    IPackingTransferStock? transferStock = null
 ) : IPackingService
 {
     internal const string CartonPrefix = "BX";
@@ -380,7 +396,7 @@ internal sealed partial class PackingService(
             return CartonFail(404, PackingErrorCodes.CartonNotFound, "找不到该箱");
         }
 
-        return PackingResult<PackingCartonDetailDto>.Ok(await BuildCartonDetailAsync(carton, null));
+        return PackingResult<PackingCartonDetailDto>.Ok(ForViewer(op, await BuildCartonDetailAsync(carton, null)));
     }
 
     // ---- 装箱 ----
@@ -445,7 +461,14 @@ internal sealed partial class PackingService(
                 return CartonFail(400, PackingErrorCodes.QuantityOutOfRange, "单个商品数量超出上限");
             }
 
-            await UpsertItemAsync(carton!, existing, productCode, (int)total, op, now);
+            // 开了库存的分店装套装：扫到的是哪个子项的码（或界面选了哪个子项），这几件就记在那个子项上。
+            var children = await ResolveScannedChildrenAsync(carton!, existing, productCode, request, requestedQuantity);
+            if (children.Error != null)
+            {
+                return children.Error;
+            }
+
+            await UpsertItemAsync(carton!, existing, productCode, (int)total, op, now, children.Change);
             return PackingResult<PackingCartonDetailDto>.Ok(await BuildCartonDetailAsync(carton!, productCode));
         });
     }
@@ -481,6 +504,7 @@ internal sealed partial class PackingService(
         var existing = await _db.Queryable<PackCartonItem>()
             .Where(item => item.CartonGUID == cartonGuid && item.ProductCode == matchedCode)
             .FirstAsync();
+        var trackedChildren = await LoadTrackedChildrenAsync(carton.OwnerCode, matchedCode);
         return PackingResult<PackingCartonLookupDto>.Ok(new PackingCartonLookupDto
         {
             CartonGuid = cartonGuid,
@@ -488,6 +512,9 @@ internal sealed partial class PackingService(
             MiddlePackageQuantity = product.MiddlePackageQuantity,
             QuantityInCarton = existing?.Quantity ?? 0,
             IsCaseCode = scanned.IsCaseCode,
+            // 没开库存的店、不是套装的商品，这两项都为空，返回内容和原来一样。
+            Children = trackedChildren.Count == 0 ? null : BuildChildDtos(trackedChildren, existing),
+            MatchedSetCodeId = MatchScannedChild(trackedChildren, code)?.SetCodeId,
         });
     }
 
@@ -530,7 +557,8 @@ internal sealed partial class PackingService(
         PackingOperator op,
         string cartonGuid,
         string productCode,
-        int quantity
+        int quantity,
+        string? setCodeId = null
     )
     {
         if (quantity < 0 || quantity > MaxPiecesPerItem)
@@ -539,6 +567,7 @@ internal sealed partial class PackingService(
         }
 
         var normalizedProductCode = productCode.Trim();
+        var childCode = string.IsNullOrWhiteSpace(setCodeId) ? null : setCodeId.Trim();
         return await ExecuteInTransactionAsync(async () =>
         {
             var carton = await LockCartonAsync(cartonGuid);
@@ -556,8 +585,15 @@ internal sealed partial class PackingService(
                 return CartonFail(404, PackingErrorCodes.CodeNotFound, "箱里没有这个商品");
             }
 
+            // 套装分到子项的件数跟着一起改；不是套装、没分过子项的箱，这一步算出来就是原来的数量、不带子项。
+            var change = await ResolveQuantityChangeAsync(carton!, existing, quantity, childCode);
+            if (change.Error != null)
+            {
+                return change.Error;
+            }
+
             var now = UtcNow();
-            if (quantity == 0)
+            if (change.Total == 0)
             {
                 await _db.Deleteable<PackCartonItem>()
                     .Where(item => item.CartonGUID == cartonGuid && item.ProductCode == normalizedProductCode)
@@ -566,11 +602,11 @@ internal sealed partial class PackingService(
             }
             else
             {
-                await UpsertItemAsync(carton!, existing, normalizedProductCode, quantity, op, now);
+                await UpsertItemAsync(carton!, existing, normalizedProductCode, change.Total, op, now, change.Change);
             }
 
             return PackingResult<PackingCartonDetailDto>.Ok(
-                await BuildCartonDetailAsync(carton!, quantity == 0 ? null : normalizedProductCode)
+                await BuildCartonDetailAsync(carton!, change.Total == 0 ? null : normalizedProductCode)
             );
         });
     }
@@ -850,13 +886,19 @@ internal sealed partial class PackingService(
         });
     }
 
+    /// <summary>
+    /// 写一行箱内明细。children 是套装分到各子项的件数要改成什么（PackCartonItem.ChildQuantities）；
+    /// 不传 = 调用方不管子项（边拣边装、先拣后装、只改总数）：原来的分布还对得上新数量就留着，
+    /// 对不上（各子项之和超过了新数量）就清掉，按整套算。
+    /// </summary>
     private async Task UpsertItemAsync(
         PackCarton carton,
         PackCartonItem? existing,
         string productCode,
         int quantity,
         PackingOperator op,
-        DateTime now
+        DateTime now,
+        ChildChange? children = null
     )
     {
         if (existing == null)
@@ -868,10 +910,14 @@ internal sealed partial class PackingService(
                 Quantity = quantity,
                 UpdatedAtUtc = now,
                 UpdatedByName = op.Name,
+                ChildQuantities = children?.Json,
             }).ExecuteCommandAsync();
         }
         else
         {
+            existing.ChildQuantities = children is { } change
+                ? change.Json
+                : PackSetChildren.Parse(existing.ChildQuantities, quantity).Count == 0 ? null : existing.ChildQuantities;
             existing.Quantity = quantity;
             existing.UpdatedAtUtc = now;
             existing.UpdatedByName = op.Name;

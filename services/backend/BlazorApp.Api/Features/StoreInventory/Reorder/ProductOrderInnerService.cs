@@ -219,6 +219,7 @@ internal sealed class ProductOrderInnerService(SqlSugarContext context, TimeProv
     {
         var result = new List<(string, InnerQuantityCount)>();
         var warehouseCode = StoreReorderRules.WarehouseSupplierCode;
+        var hqAllocation = WareHouseOrderSources.HqAllocation;
         var previousToken = _db.Ado.CancellationToken;
         _db.Ado.CancellationToken = cancellationToken;
         try
@@ -244,12 +245,14 @@ internal sealed class ProductOrderInnerService(SqlSugarContext context, TimeProv
                     .ToListAsync();
                 Add(invoiceRows, ProductOrderInnerSources.SupplierInvoice);
 
+                // 总部在「仓库配货」里生成的配货单不算：那上面的数量是总部配的，不是分店订的，推不出分店平时一次订几个。
                 var orderRows = await _db.Queryable<WareHouseOrderDetails>()
                     .InnerJoin<WareHouseOrder>((line, order) => line.OrderGUID == order.OrderGUID)
                     .Where((line, order) =>
                         !line.IsDeleted
                         && !order.IsDeleted
                         && order.FlowStatus > 0
+                        && (order.SourceType == null || order.SourceType != hqAllocation)
                         && line.ProductCode != null
                         && line.Quantity > 0)
                     .WhereIF(codes != null, (line, order) => codes!.Contains(line.ProductCode!))

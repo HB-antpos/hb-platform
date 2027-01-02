@@ -27,6 +27,16 @@
   margin-inline: 6px 0;
 }
 
+/* 套装行商品名下面的子项小字：单独一行，太长就截断（完整内容在 title 里）。 */
+.wh-packing-set-children {
+  display: block;
+  overflow: hidden;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.45);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .wh-packing-dest {
   display: inline-flex;
   align-items: center;

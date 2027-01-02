@@ -1,0 +1,152 @@
+{
+  "warehouseUi": {
+    "storeAllocation": {
+      "title": "Warehouse allocation",
+      "refresh": "Refresh",
+      "retry": "Retry",
+      "export": "Export",
+      "exportEmpty": "Nothing to export",
+      "history": "Allocation history",
+      "empty": "No warehouse products match",
+      "notAvailable": "No store has stock tracking turned on yet, so allocation isn't available",
+      "notAvailableHint": "Turn it on for a store under Store stock → Stock settings first. Store stock will then show here.",
+      "paginationTotal": "{{total}} products",
+      "filters": {
+        "category": "Category",
+        "categoryAll": "All categories",
+        "arrival": "Container",
+        "arrivalAll": "All warehouse products",
+        "arrivalDays": "Arrived in the last {{days}} days",
+        "groupRange": "By arrival date",
+        "groupContainers": "By container",
+        "container": "{{number}} · arrived {{date}} · {{count}} products",
+        "containerPending": "{{number}} · due {{date}} · {{count}} products",
+        "search": "Item no., barcode or name",
+        "includePaused": "Include delisted",
+        "includePausedHint": "Also list products the warehouse has delisted, so leftover stock can be sent to stores"
+      },
+      "legend": {
+        "top": "Top of each cell:",
+        "topText": "the store's stock now · days of cover",
+        "counted": "Counted",
+        "predicted": "Estimate",
+        "accumulated": "Tracked (new store)",
+        "none": "No stock data, enter by hand",
+        "low": "Red",
+        "lowText": "7 days of cover or less",
+        "bottom": "Bottom of each cell:",
+        "bottomText": "quantity to send this time",
+        "sets": "Sets are sent as whole sets. Stock is shown in sets; open a row to see each item in the set",
+        "reference": "Warehouse stock isn't checked here. Arrival dates and quantities are for reference only"
+      },
+      "columns": {
+        "product": "Warehouse product",
+        "reference": "Warehouse info",
+        "total": "Total"
+      },
+      "store": {
+        "newStore": "New store",
+        "notEnabled": "Stock off",
+        "calculating": "Calculating"
+      },
+      "product": {
+        "set": "Set of {{count}}",
+        "showChildren": "Show items",
+        "hideChildren": "Hide",
+        "paused": "Delisted",
+        "childrenLoading": "Loading stock for each item…",
+        "childrenEmpty": "This set has no active items",
+        "childrenFailed": "Couldn't load stock for each item",
+        "barcodeTail": "Barcode ends {{tail}}"
+      },
+      "reference": {
+        "arrived": "Arrived {{date}}: {{quantity}}",
+        "pending": "Due {{date}}: {{quantity}}",
+        "container": "Container {{number}}",
+        "minOrder": "Min. order {{quantity}}"
+      },
+      "cell": {
+        "noData": "No stock data",
+        "notEnabled": "Stock tracking is off for this store",
+        "calculating": "This store's stock is still being calculated",
+        "manual": "Enter",
+        "setUnit": "sets",
+        "out": "Out",
+        "days": "{{count}} d",
+        "oversold": "Oversold, check this figure",
+        "outOfStockChildren": "Items out of stock: {{count}}",
+        "quantityOf": "Quantity of {{product}} for {{store}}"
+      },
+      "source": {
+        "counted": "Counted",
+        "accumulated": "Tracked",
+        "predicted": "Estimate"
+      },
+      "summary": {
+        "row": "Sending to each store this time (sets count as sets)"
+      },
+      "footer": {
+        "summary": "Lines: {{lines}} · Stores: {{stores}} · Total quantity: {{quantity}}",
+        "empty": "No quantities entered yet",
+        "note": "One warehouse order per store (submitted, source: head office allocation)",
+        "clear": "Clear quantities",
+        "clearConfirm": "Clear every quantity entered this time?",
+        "create": "Create allocation orders"
+      },
+      "confirm": {
+        "title": "Create allocation orders",
+        "summary": "One allocation order for each of {{stores}} stores. Lines: {{lines}}. Total quantity: {{quantity}}.",
+        "note": "These are submitted warehouse orders. Picking, packing and dispatch carry on as usual, and stores with stock tracking on receive them into stock when they sign for the delivery.",
+        "store": "Store",
+        "lines": "Lines",
+        "quantity": "Quantity",
+        "remarks": "Note (optional, added to every order)",
+        "remarksPlaceholder": "e.g. first drop from the new container",
+        "tooMany": "{{max}} lines at most in one go. There are {{lines}} now, so clear some and create the orders in batches",
+        "ok": "Create",
+        "cancel": "Cancel"
+      },
+      "result": {
+        "title": "Allocation orders created",
+        "created": "One allocation order created for each of {{stores}} stores.",
+        "duplicate": "The previous attempt had already created these orders, so nothing was created again. Here are the orders from that attempt.",
+        "orderFigures": "Lines: {{lines}} · {{quantity}}",
+        "openOrders": "Open store orders",
+        "close": "Close"
+      },
+      "batches": {
+        "title": "Allocation history",
+        "time": "Created",
+        "by": "By",
+        "stores": "Stores",
+        "lines": "Lines",
+        "quantity": "Quantity",
+        "empty": "No allocation orders created yet",
+        "total": "{{total}} in total"
+      },
+      "exportSheet": {
+        "title": "Warehouse allocation",
+        "note": "Stock as at export time. Estimates are marked with ≈. Allocation quantities are the ones on the page that have not been created yet",
+        "itemNumber": "Item no.",
+        "barcode": "Barcode",
+        "name": "Name",
+        "arrivalDate": "Arrival date",
+        "arrivalQuantity": "Arrival qty",
+        "minOrder": "Min. order",
+        "stock": "{{store}} stock",
+        "cover": "{{store}} days of cover",
+        "allocation": "{{store}} allocation",
+        "total": "Total allocation"
+      },
+      "errors": {
+        "notAvailable": "No store has stock tracking turned on yet, so allocation isn't available",
+        "requestReused": "This submission clashed with the previous one. Click Create again",
+        "productNotFound": "A product is no longer in the warehouse. Refresh and enter it again",
+        "storeNotFound": "A store has been closed. Refresh and enter it again",
+        "invalid": "Something in the submission isn't valid. Check it and try again",
+        "network": "Can't reach the server. Try again shortly",
+        "unknown": "That didn't work. Try again shortly"
+      }
+    }
+  }
+}
