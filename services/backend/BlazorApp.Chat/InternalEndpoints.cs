@@ -25,6 +25,14 @@ internal static class InternalEndpoints
         public bool IsValid => UserGuid is { Length: > 0 and <= 100 } && TargetUserGuid is { Length: > 0 and <= 100 };
     }
 
+    /// <param name="ActorGuid">以哪位管理员的名义建：群里那句「某某创建了群」和审计记录写的都是他。</param>
+    internal sealed record CreateStoreGroupRequest(
+        string? ActorGuid, string? StoreCode, string? Name, IReadOnlyList<string>? MemberGuids)
+    {
+        // 这里只拦「连是谁建的都没说」；群名、成员、分店对不对由建群那一份规则判断，报错也是它的。
+        public bool IsValid => ActorGuid is { Length: > 0 and <= 100 } && !string.IsNullOrWhiteSpace(ActorGuid);
+    }
+
     public static void Map(IEndpointRouteBuilder app)
     {
         // 打卡有变化，只传账号编号。主后台这时连不上就回 503；它不重试，由每分钟的重查兜住。
@@ -68,6 +76,28 @@ internal static class InternalEndpoints
             {
                 await services.GetRequiredService<RosterService>().ApplyAsync(request, ct);
                 return Results.Ok();
+            });
+
+        // 建门店群，给运维批量建群用：App 里建群要管理员本人登录，一次给几十家店建群没法一个个点。
+        // 规则和 App 里建群是同一份（一家店一个群、成员要已开通群聊、写提示和审计、通知在线的人），
+        // 这里只多一件事：「谁建的」由调用方指明，而且必须是在用的管理员账号。
+        MapPost<CreateStoreGroupRequest>(
+            app,
+            "/internal/store-groups",
+            request => request.IsValid,
+            async (request, services, ct) =>
+            {
+                var actor = await services.GetRequiredService<ChatUserProvider>().GetActiveUserAsync(request.ActorGuid!.Trim(), ct);
+                if (actor is not { IsAdmin: true })
+                {
+                    throw ChatException.Forbidden("只有管理员能建群");
+                }
+
+                var detail = await services.GetRequiredService<ConversationService>().CreateAsync(
+                    actor,
+                    new CreateConversationRequest(ConversationKinds.Store, request.StoreCode, request.Name, request.MemberGuids),
+                    ct);
+                return Results.Ok(new { id = detail.Conversation.Id, memberCount = detail.Conversation.MemberCount });
             });
 
         // 这个人能不能和那个人私聊。主后台用来判断能不能看对方的半身照片，规则只有这里一份。

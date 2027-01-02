@@ -263,6 +263,28 @@ scripts/ci/with-chat-postgres.sh dotnet test services/backend/BlazorApp.Chat.Tes
 
 禁言、解除禁言、置顶、取消置顶都记在 `audit_log`（`member_muted`、`member_unmuted`、`message_pinned`、`message_unpinned`），保留时间同其他记录。
 
+### 批量建门店群
+
+平时建群是管理员在 App 里点；一次要给很多家店建群时，在群聊机器上调内部接口 `POST /internal/store-groups`。规则和 App 里建群是同一份：一家店只能有一个门店群、选的人必须已开通群聊、群里会有一句「某某创建了群」、写审计、在线的人马上看到新群。
+
+| 项 | 说明 |
+| --- | --- |
+| `actorGuid` | 以哪位管理员的名义建，必须是在用的管理员账号；他不会自动进群，要进就写进 `memberGuids` |
+| `storeCode`、`name` | 分店代码和群名（现有的群都直接用店名） |
+| `memberGuids` | 至少一个人 |
+
+请求头带 `X-Chat-Internal-Key`（值是 `.env` 的 `HBCHAT_INTERNAL_KEY`，从容器的环境变量里取，不要打印出来）。
+
+| 返回 | 意思 |
+| --- | --- |
+| 200 | 建好了，带群编号和人数 |
+| 409 `CHAT_STORE_GROUP_EXISTS` | 这家店已经有群，没有动它；重复跑是安全的 |
+| 400 | 群名、分店、成员有一项不对，消息里写了是哪一项 |
+| 403 | `actorGuid` 不是在用的管理员 |
+| 404 | 密钥不对 |
+
+群建好以后：排班开关开着、这家店近 8 周发布过排班的，下一轮对账（最多 30 分钟）群顶上就有排班；打卡卡片、对讲也从这时起对这家店生效。
+
 ## 13. 视频和语音通话
 
 方案和接口约定：`docs/plans/2026-12-16-chat-video-call.md`。声音和画面由悉尼的 LiveKit 转发，部署见 `scripts/ops/livekit/README.md`；群聊服务管谁能打、响铃、接听、记录和进房令牌。
