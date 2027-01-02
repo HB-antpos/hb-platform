@@ -175,6 +175,63 @@ public sealed partial class BatchProductSalesAnalysisSqlServerIntegrationTests :
     }
 
     [BatchSalesSqlServerFact]
+    public async Task ReadAsync_POSM旧收银又卖又退的小票_明细已有负数行的退货记录不重复冲减()
+    {
+        var day = new DateTime(2026, 6, 12);
+        await SeedProductsAsync(("P1", "001", null), ("P2", "002", null), ("P3", "003", null), ("P4", "004", null));
+        await _posm!.Insertable(new SalesOrder[]
+        {
+            new SalesOrder { OrderGuid = "O1", OrderTime = day.AddHours(9), BranchCode = "S1", Status = 1 },
+            // 旧收银同一张小票又卖又退：退货既是明细里的负数行，又在退货表里记了一遍，两边行号不同。
+            new SalesOrder { OrderGuid = "M1", OrderTime = day.AddHours(10), BranchCode = "S1", Status = 1 },
+        }).ExecuteCommandAsync();
+        await _posm.Insertable(new PaymentDetail[]
+        {
+            new PaymentDetail { PaymentGuid = "PAY-O1", OrderGuid = "O1", Amount = 30m },
+            // 付款已是扣掉明细里两件退货后的净额：20 - 10 - 8。
+            new PaymentDetail { PaymentGuid = "PAY-M1", OrderGuid = "M1", Amount = 2m },
+        }).ExecuteCommandAsync();
+        await _posm.Insertable(new SalesOrderDetail[]
+        {
+            new SalesOrderDetail { OrderDetailGuid = "D-O1-P1", OrderGuid = "O1", ProductCode = "P1", Quantity = 1, Price = 10m, Subtotal = 10m, ActualAmount = 10m, DiscountAmount = 0m },
+            new SalesOrderDetail { OrderDetailGuid = "D-O1-P3", OrderGuid = "O1", ProductCode = "P3", Quantity = 1, Price = 8m, Subtotal = 8m, ActualAmount = 8m, DiscountAmount = 0m },
+            new SalesOrderDetail { OrderDetailGuid = "D-O1-P4", OrderGuid = "O1", ProductCode = "P4", Quantity = 1, Price = 12m, Subtotal = 12m, ActualAmount = 12m, DiscountAmount = 0m },
+            new SalesOrderDetail { OrderDetailGuid = "D-M1-P2", OrderGuid = "M1", ProductCode = "P2", Quantity = 2, Price = 10m, Subtotal = 20m, ActualAmount = 20m, DiscountAmount = 0m },
+            new SalesOrderDetail { OrderDetailGuid = "D-M1-P1-NEG", OrderGuid = "M1", ProductCode = "P1", Quantity = -1, Price = 10m, Subtotal = -10m, ActualAmount = -10m, DiscountAmount = 0m },
+            new SalesOrderDetail { OrderDetailGuid = "D-M1-P3-NEG", OrderGuid = "M1", ProductCode = "P3", Quantity = -1, Price = 8m, Subtotal = -8m, ActualAmount = -8m, DiscountAmount = 0m },
+        }).ExecuteCommandAsync();
+        await _posm.Insertable(new SalesReturnRecord[]
+        {
+            // 与 D-M1-P1-NEG 是同一件退货；商品编码带空格和小写，仍按同一个商品判断。
+            new SalesReturnRecord { ReturnDetailGuid = "RET-M1-P1", ReturnOrderGuid = "M1", OriginalOrderGuid = "O1", OriginalOrderDetailGuid = "D-O1-P1", ProductCode = " p1 ", ReturnQuantity = 1m, ReturnAmount = 10m },
+            // 退货记录没有商品编码：按原明细的商品（P3）判断，同样已有负数明细。
+            new SalesReturnRecord { ReturnDetailGuid = "RET-M1-P3", ReturnOrderGuid = "M1", OriginalOrderGuid = "O1", OriginalOrderDetailGuid = "D-O1-P3", ProductCode = "", ReturnQuantity = 1m, ReturnAmount = 8m },
+            // 同一张单上 P4 的退货只记在退货表里（明细没有 P4 的负数行）：仍要补减，不能按整张单排掉。
+            new SalesReturnRecord { ReturnDetailGuid = "RET-M1-P4", ReturnOrderGuid = "M1", OriginalOrderGuid = "O1", OriginalOrderDetailGuid = "D-O1-P4", ProductCode = "P4", ReturnQuantity = 1m, ReturnAmount = 12m },
+        }).ExecuteCommandAsync();
+
+        var p1 = await ReadAsync("P1", day, "S1");
+        Assert.Equal(0m, p1.Sum(row => row.Quantity)); // 1 - 1，不是 1 - 1 - 1
+        Assert.Equal(0m, p1.Sum(row => row.SalesAmount)); // 10 - 10
+        Assert.Equal(1m, p1.Sum(row => row.ReturnQuantity));
+
+        var p3 = await ReadAsync("P3", day, "S1");
+        Assert.Equal(0m, p3.Sum(row => row.Quantity));
+        Assert.Equal(0m, p3.Sum(row => row.SalesAmount)); // 8 - 8
+        Assert.Equal(1m, p3.Sum(row => row.ReturnQuantity));
+
+        var p4 = await ReadAsync("P4", day, "S1");
+        Assert.Equal(0m, p4.Sum(row => row.Quantity)); // 1 - 1：只记在退货表里的退货照常冲减
+        Assert.Equal(0m, p4.Sum(row => row.SalesAmount)); // 12 - 12
+        Assert.Equal(1m, p4.Sum(row => row.ReturnQuantity));
+
+        var p2 = await ReadAsync("P2", day, "S1");
+        Assert.Equal(2m, p2.Sum(row => row.Quantity));
+        Assert.Equal(20m, p2.Sum(row => row.SalesAmount)); // 2 × 20 ÷ (20 - 10 - 8)
+        Assert.Equal(0m, p2.Sum(row => row.ReturnQuantity));
+    }
+
+    [BatchSalesSqlServerFact]
     public async Task ReadAsync_POSM缺失可选退货表仍可读取已支付销售()
     {
         var day = new DateTime(2026, 6, 10);

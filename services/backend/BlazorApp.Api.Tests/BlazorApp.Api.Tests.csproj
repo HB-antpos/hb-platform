@@ -307,6 +307,7 @@
     <Compile Include="SalesStatisticsProductStoreDailyCommandWriterTests.cs" />
     <Compile Include="SalesStatisticsProductStoreDailyBuilderPerformanceTests.cs" />
     <Compile Include="SalesStatisticsHeaderOnlyOrderReconciliationTests.cs" />
+    <Compile Include="SupplementalReturnDuplicateRulesTests.cs" />
     <Compile Include="ProductReportProjectionPagingSqlTests.cs" />
     <Compile Include="SalesStatisticsHistoricalCostConcurrencySqlServerTests.cs" />
     <Compile Include="SalesStatisticsProductStoreDailyCostRulesTests.cs" />

@@ -261,10 +261,14 @@ internal sealed class BatchProductSalesDiscountSnapshotSourceReader(
             }).ToListAsync(token);
         var detailGuids = details.Select(row => row.DetailGuid).Where(id => !string.IsNullOrWhiteSpace(id))
             .Select(id => id!).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var supplementalReturns = await LoadSupplementalReturnsAsync(day, nextDay, detailGuids, token);
+        // 与 canonical 和事实 SQL 同口径：退货所在小票的明细里同一个商品已有负数行时，这条退货记录是重复的，
+        // 不进入补充退货，也不进入来源版本（规则见 SupplementalReturnDuplicateRules）。
+        var negativeDetailKeys = SupplementalReturnDuplicateRules.BuildNegativeDetailKeys(
+            details, row => row.OrderGuid, row => row.ProductCode, row => row.Quantity);
+        var supplementalReturns = await LoadSupplementalReturnsAsync(day, nextDay, detailGuids, negativeDetailKeys, token);
         // 与 canonical 共用经过核验的 HBSales 历史窗口，不能把 2024 的真实来源错误视为零。
         var hbRows = SalesStatisticsHBSalesHistoryWindow.Includes(day) ? await LoadHBSalesRowsAsync(day, nextDay, token) : [];
-        var returnDiscountRows = await LoadReturnDiscountSemanticRowsAsync(day, nextDay, detailGuids, token);
+        var returnDiscountRows = await LoadReturnDiscountSemanticRowsAsync(day, nextDay, detailGuids, negativeDetailKeys, token);
         var hbDiscountRows = SalesStatisticsHBSalesHistoryWindow.Includes(day)
             ? await LoadHBSalesDiscountSemanticRowsAsync(hbRows, token)
             : [];
@@ -282,7 +286,8 @@ internal sealed class BatchProductSalesDiscountSnapshotSourceReader(
     }
 
     private async Task<List<ProductStoreDailySourceRow>> LoadSupplementalReturnsAsync(
-        DateTime day, DateTime nextDay, HashSet<string> detailGuids, CancellationToken token)
+        DateTime day, DateTime nextDay, HashSet<string> detailGuids,
+        IReadOnlySet<(string OrderGuid, string ProductCode)> negativeDetailKeys, CancellationToken token)
     {
         var returnTable = _posmDb.EntityMaintenance.GetTableName(typeof(SalesReturnRecord));
         if (!_posmDb.DbMaintenance.GetTableInfoList(false)
@@ -318,6 +323,10 @@ internal sealed class BatchProductSalesDiscountSnapshotSourceReader(
             }).ToListAsync(token);
         token.ThrowIfCancellationRequested();
         return rows.Where(row => string.IsNullOrWhiteSpace(row.ReturnDetailGuid) || !detailGuids.Contains(row.ReturnDetailGuid))
+            // 同一张单、同一个商品的明细里已有负数行：旧收银把这件退货记了两遍，不再补减。
+            .Where(row => !SupplementalReturnDuplicateRules.IsRecordedAsNegativeDetail(
+                negativeDetailKeys, row.OrderGuid,
+                string.IsNullOrWhiteSpace(row.ReturnProductCode) ? row.DetailProductCode : row.ReturnProductCode))
             .Select(row =>
             {
                 var originalMatches = string.Equals(row.OriginalOrderGuid?.Trim(), row.OriginalDetailOrderGuid?.Trim(), StringComparison.OrdinalIgnoreCase)
@@ -352,7 +361,8 @@ internal sealed class BatchProductSalesDiscountSnapshotSourceReader(
     }
 
     private async Task<List<DiscountSemanticRow>> LoadReturnDiscountSemanticRowsAsync(
-        DateTime day, DateTime nextDay, HashSet<string> detailGuids, CancellationToken token)
+        DateTime day, DateTime nextDay, HashSet<string> detailGuids,
+        IReadOnlySet<(string OrderGuid, string ProductCode)> negativeDetailKeys, CancellationToken token)
     {
         var returnTable = _posmDb.EntityMaintenance.GetTableName(typeof(SalesReturnRecord));
         if (!_posmDb.DbMaintenance.GetTableInfoList(false)
@@ -374,9 +384,18 @@ internal sealed class BatchProductSalesDiscountSnapshotSourceReader(
                 // 补充退货按原单 SupplierCode 分组；它会影响 canonical 的供应商截断和金额 round，
                 // 即使原单不在目标日且没有更新时间也必须进入日版本。
                 SupplierCode = detail.SupplierCode,
+                ReturnOrderGuid = order.OrderGuid,
             }).ToListAsync(token);
         token.ThrowIfCancellationRequested();
-        return rows.Where(row => string.IsNullOrWhiteSpace(row.Key) || !detailGuids.Contains(row.Key)).ToList();
+        return rows.Where(row => string.IsNullOrWhiteSpace(row.Key) || !detailGuids.Contains(row.Key))
+            // 与 LoadSupplementalReturnsAsync 同一批退货记录：明细里已有负数行的重复记录不进入折扣语义版本。
+            // 商品编码取法一致：退货记录的（Value2）为空时用原明细的（Value6）。
+            .Where(row => !SupplementalReturnDuplicateRules.IsRecordedAsNegativeDetail(
+                negativeDetailKeys, row.ReturnOrderGuid,
+                row.Value2 is string returnProductCode && !string.IsNullOrWhiteSpace(returnProductCode)
+                    ? returnProductCode
+                    : row.Value6 as string))
+            .ToList();
     }
 
     private async Task<List<ProductStoreDailySourceRow>> LoadHBSalesRowsAsync(DateTime day, DateTime nextDay, CancellationToken token)
@@ -813,5 +832,7 @@ internal sealed class BatchProductSalesDiscountSnapshotSourceReader(
         public object? Value11 { get; init; }
         public object? Value12 { get; init; }
         public string? SupplierCode { get; init; }
+        /// <summary>退货所在小票；只用来排掉明细里已记成负数行的重复退货，不进入版本哈希。</summary>
+        public string? ReturnOrderGuid { get; init; }
     }
 }
