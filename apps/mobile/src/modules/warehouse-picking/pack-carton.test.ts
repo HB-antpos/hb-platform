@@ -62,6 +62,8 @@ function detail(overrides: Partial<PackCartonDetail> = {}): PackCartonDetail {
     remark: null,
     items: [],
     changedProductCode: null,
+    canUndoDispatch: false,
+    canUndoReceive: false,
     ...overrides,
   };
 }
@@ -101,7 +103,7 @@ test("当前箱：新建的空箱各商品件数已知，接着用的旧箱只�
     detail({
       skuCount: 1,
       pieceCount: 12,
-      items: [{ productCode: "P1", itemNumber: null, productName: null, barcode: null, productImage: null, quantity: 12, middlePackageQuantity: 6, packingQuantity: null, orderQuantity: 24, packedInOtherCartons: 0, updatedAtUtc: "x" }],
+      items: [{ productCode: "P1", itemNumber: null, productName: null, barcode: null, productImage: null, quantity: 12, middlePackageQuantity: 6, packingQuantity: null, orderQuantity: 24, packedInOtherCartons: 0, children: [], unassignedQuantity: null, updatedAtUtc: "x" }],
     }),
   );
   assert.equal(cartonPiecesOf(loaded, "p1"), 12, "商品编码不分大小写");
@@ -216,7 +218,7 @@ test("写入成功后按响应更新当前箱：汇总与该商品件数，别�
     detail({
       skuCount: 1,
       pieceCount: 4,
-      items: [{ productCode: "P3", itemNumber: null, productName: null, barcode: null, productImage: null, quantity: 4, middlePackageQuantity: null, packingQuantity: null, orderQuantity: null, packedInOtherCartons: 0, updatedAtUtc: "x" }],
+      items: [{ productCode: "P3", itemNumber: null, productName: null, barcode: null, productImage: null, quantity: 4, middlePackageQuantity: null, packingQuantity: null, orderQuantity: null, packedInOtherCartons: 0, children: [], unassignedQuantity: null, updatedAtUtc: "x" }],
     }),
   );
   assert.deepEqual(replaced?.items, { p3: 4 });
