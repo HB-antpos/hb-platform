@@ -94,7 +94,7 @@ test("上次在这里盘到、还没盘的：录了一条就少一个，套装�
   assert.deepEqual(remainingExpected(null, []), []);
 });
 
-test("带上是哪份草稿的第几条；发出去的那一刻才算隔了几秒，也不会是负的；认出来的带商品，认不出的只带码", () => {
+test("带上草稿编号和序号；发出去的那一刻才算隔了几秒，也不会是负的；认出来的带商品，认不出的只带码", () => {
   const known = entryOf(10, { quantity: 8, boxQuantity: 0 });
   const order = { entryId: known.entryId, draftId: "d1", sequence: known.sequence };
   assert.deepEqual(
