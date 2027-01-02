@@ -289,7 +289,10 @@ public sealed class StoreReorderSqlServerTests : IDisposable
         var listed = Enumerable.Range(1, 10).Select(index => $"C{index}").ToList();
         // 同样 10 行，但有一行订了 2 个：不是建档清单。
         var mixed = Enumerable.Range(1, 10).Select(index => $"M{index}").ToList();
-        foreach (var code in listed.Concat(mixed))
+        // 仓库订单用同一个判法：10 行都订 1 个的整张不算；10 行里有一行订了 2 个的照常算。
+        var sampled = Enumerable.Range(1, 10).Select(index => $"W{index}").ToList();
+        var ordered = Enumerable.Range(1, 10).Select(index => $"V{index}").ToList();
+        foreach (var code in listed.Concat(mixed).Concat(sampled).Concat(ordered))
         {
             Data.AddProduct(code, supplierCode: Supplier);
         }
@@ -298,13 +301,18 @@ public sealed class StoreReorderSqlServerTests : IDisposable
         Data.AddInvoice(old, mixed.Select((code, index) => ((string?)code, index == 9 ? 2m : 1m)));
         Data.AddInvoice(old, [("C1", 12m)]);
         Data.AddInvoice(old, [("M1", 12m)]);
+        Data.AddOrder(old, sampled.Select((code, index) => (index == 0 ? "w1" : code, 1m, (decimal?)null)));
+        Data.AddOrder(old, ordered.Select((code, index) => (code, index == 9 ? 2m : 1m, (decimal?)null)));
+        Data.AddOrder(old, [("W1", 12m, null)]);
+        Data.AddOrder(old, [("V1", 12m, null)]);
 
-        // 有订货记录的是 C1 和 M1–M10；清单上的 C2–C10 没有。
-        Assert.Equal(new ProductOrderInnerRecalculation(11, 11, 0), await _db.Inners.RecalculateAsync(CancellationToken.None));
-        var codes = new[] { "C1", "C2", "M1", "M10" };
+        // 有订货记录的是 C1、M1–M10、W1、V1–V10；两张整张不算的单上其余的商品没有。
+        Assert.Equal(new ProductOrderInnerRecalculation(22, 22, 0), await _db.Inners.RecalculateAsync(CancellationToken.None));
+        var codes = new[] { "C1", "C2", "M1", "M10", "W1", "W2", "V1", "V10" };
         var effective = await _db.Inners.GetEffectiveAsync(codes);
-        Assert.Equal([12, 1, 1, 2], codes.Select(code => effective[code]));
+        Assert.Equal([12, 1, 1, 2, 12, 1, 1, 2], codes.Select(code => effective[code]));
         Assert.Null(await _db.Inners.FindAsync("C2"));
+        Assert.Null(await _db.Inners.FindAsync("W2"));
 
         // 点开看来源走的是只查一个商品的那条路：先找这个商品按 1 个出现过的单，再判断是不是建档清单。商品编码不分大小写。
         Assert.Equal(
@@ -316,6 +324,15 @@ public sealed class StoreReorderSqlServerTests : IDisposable
                 new InnerQuantityCount(12, 1, ProductOrderInnerSources.SupplierInvoice),
             ],
             await _db.Inners.LoadHistoryAsync("M1", CancellationToken.None));
+        Assert.Equal(
+            [new InnerQuantityCount(12, 1, ProductOrderInnerSources.WarehouseOrder)],
+            await _db.Inners.LoadHistoryAsync("w1", CancellationToken.None));
+        Assert.Equal(
+            [
+                new InnerQuantityCount(1, 1, ProductOrderInnerSources.WarehouseOrder),
+                new InnerQuantityCount(12, 1, ProductOrderInnerSources.WarehouseOrder),
+            ],
+            await _db.Inners.LoadHistoryAsync("V1", CancellationToken.None));
     }
 
     [StoreInventorySqlServerFact]

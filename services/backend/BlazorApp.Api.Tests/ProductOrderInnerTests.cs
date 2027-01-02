@@ -291,14 +291,39 @@ public sealed class ProductOrderInnerTests : IDisposable
     }
 
     [Fact]
-    public async Task 建档清单和候选单多到要分段查_每一段都排除()
+    public async Task 建档清单和候选单多到要分段查_每一段都排除_进货单和仓库订单都一样()
     {
         Data.AddProduct("P1", supplierCode: Supplier);
-        // 比一段多一张（查询里的单号每 500 个一段）。P1 在每张建档清单上都占一行，另外几行没匹配到商品。
+        // 两种单据各比一段多一张（查询里的单号每 500 个一段）。P1 在每张单上都占一行，另外几行没匹配到商品。
         var invoices = new List<StoreLocalSupplierInvoice>();
         var lines = new List<StoreLocalSupplierInvoiceDetails>();
+        var orders = new List<WareHouseOrder>();
+        var orderLines = new List<WareHouseOrderDetails>();
         for (var index = 0; index <= StoreInventoryReader.CodesPerQuery; index++)
         {
+            var orderGuid = $"sample-{index:0000}";
+            orders.Add(new WareHouseOrder
+            {
+                OrderGUID = orderGuid,
+                StoreCode = StoreCode,
+                OrderNo = $"SAMPLE{index:0000}",
+                OrderDate = Old,
+                OutboundDate = Old,
+                FlowStatus = 2,
+                CreatedAt = Old,
+                UpdatedAt = Old,
+            });
+            for (var line = 0; line < ProductOrderInnerService.CatalogListMinLines; line++)
+            {
+                orderLines.Add(new WareHouseOrderDetails
+                {
+                    DetailGUID = $"{orderGuid}-{line}",
+                    OrderGUID = orderGuid,
+                    StoreCode = StoreCode,
+                    ProductCode = line == 0 ? "P1" : null,
+                    Quantity = 1m,
+                });
+            }
             var guid = $"catalog-{index:0000}";
             invoices.Add(new StoreLocalSupplierInvoice
             {
@@ -338,32 +363,86 @@ public sealed class ProductOrderInnerTests : IDisposable
         {
             Data.Db.Insertable(chunk.ToList()).ExecuteCommand();
         }
+        foreach (var chunk in orders.Chunk(100))
+        {
+            Data.Db.Insertable(chunk.ToList()).ExecuteCommand();
+        }
+        foreach (var chunk in orderLines.Chunk(100))
+        {
+            Data.Db.Insertable(chunk.ToList()).ExecuteCommand();
+        }
         Data.Db.Ado.CommitTran();
-        // 真正订货只有一次，12 个。哪一段的建档清单没排除掉，结果都会变成 1。
+        // 真正订货只有两次：进货单上 12 个、仓库订单上 24 个，各一次，并列取小的 → 12。
+        // 哪一种单据、哪一段的建档清单没排除掉，都会多出「1 一次」，结果变成 1。
         Invoiced("P1", 12m);
+        Ordered("P1", 24m);
 
         var row = await RecalculatedAsync("P1");
 
         Assert.Equal(12, row.HistoryQuantity);
-        Assert.Equal((1, 1), (row.OrderLineCount, row.MatchedLineCount));
-        // 只查一个商品的那条路：P1 按 1 个出现过的候选单同样超过一段。
+        Assert.Equal((2, 1, 1, 1), (row.OrderLineCount, row.MatchedLineCount, row.InvoiceLineCount, row.WarehouseOrderLineCount));
+        // 只查一个商品的那条路：P1 按 1 个出现过的候选单同样各超过一段。
         Assert.Equal(
-            [new InnerQuantityCount(12, 1, ProductOrderInnerSources.SupplierInvoice)],
+            [
+                new InnerQuantityCount(12, 1, ProductOrderInnerSources.SupplierInvoice),
+                new InnerQuantityCount(24, 1, ProductOrderInnerSources.WarehouseOrder),
+            ],
             await _db.Inners.LoadHistoryAsync("P1", CancellationToken.None));
     }
 
     [Fact]
-    public async Task 建档清单只看进货单_整张都订1个的仓库订单照常算()
+    public async Task 仓库订单用同一个判法_不少于10行每行都订1个的整张不算_其余照常算()
     {
-        var codes = Products("W", 10);
-        // 仓库订单是分店自己下的单，不会是建档清单：10 行都订 1 个，就是真的每样只订了 1 个。
-        Data.AddOrder(Old, codes.Select(code => (code, 1m, (decimal?)null)));
-        Ordered("W1", 12m);
+        // 每一种情况各用一批商品，头一个商品另外按 12 个订过一次。
+        // 那张单上的行算进去了，是「1 一次、12 一次」，并列取小的 → 1；整张没算 → 12。
+        Data.Db.Ado.BeginTran();
+        // ---- 整张不算的 ----
+        // 10 行，每行都订 1 个（比如每样 1 个的样品单）。
+        Data.AddOrder(Old, Products("W", 10).Select(code => (code, 1m, (decimal?)null)));
+        // 10 行都订 1 个，另有一行订 5 个的已经删除：删除的行不看。
+        var extraDeleted = Data.AddOrder(Old, Products("R", 11).Select((code, index) => (code, index == 10 ? 5m : 1m, (decimal?)null)));
+        Data.Db.Updateable<WareHouseOrderDetails>().SetColumns(line => line.IsDeleted == true)
+            .Where(line => line.OrderGUID == extraDeleted && line.ProductCode == "R11").ExecuteCommand();
+        // ---- 照常算的 ----
+        // 9 行，都订 1 个：行数不够。
+        Data.AddOrder(Old, Products("V", 9).Select(code => (code, 1m, (decimal?)null)));
+        // 10 行，有一行订了 2 个。
+        Data.AddOrder(Old, Products("Y", 10).Select((code, index) => (code, index == 9 ? 2m : 1m, (decimal?)null)));
+        // 10 行都订 1 个，另有一行是仓库主动加的（订货数量 0、实发 3）：不是每一行都是 1。
+        Data.AddOrder(Old, Products("Q", 11).Select((code, index) => (code, index == 10 ? 0m : 1m, index == 10 ? 3m : (decimal?)null)));
+        // 10 行，有一行订货数量没填：同样不是每一行都是 1。
+        var withBlank = Data.AddOrder(Old, Products("K", 10).Select(code => (code, 1m, (decimal?)null)));
+        Data.Db.Updateable<WareHouseOrderDetails>().SetColumns(line => line.Quantity == null)
+            .Where(line => line.OrderGUID == withBlank && line.ProductCode == "K10").ExecuteCommand();
+        // 10 行都订 1 个，其中一行已经删除：剩下 9 行。
+        var withDeleted = Data.AddOrder(Old, Products("J", 10).Select(code => (code, 1m, (decimal?)null)));
+        Data.Db.Updateable<WareHouseOrderDetails>().SetColumns(line => line.IsDeleted == true)
+            .Where(line => line.OrderGUID == withDeleted && line.ProductCode == "J10").ExecuteCommand();
+        var probes = new[] { "W1", "R1", "V1", "Y1", "Q1", "K1", "J1" };
+        foreach (var code in probes)
+        {
+            Ordered(code, 12m);
+        }
+        Data.Db.Ado.CommitTran();
 
-        var row = await RecalculatedAsync("W1");
+        await _db.Inners.RecalculateAsync(CancellationToken.None);
 
-        Assert.Equal(1, row.HistoryQuantity);
-        Assert.Equal((2, 1, 0, 2, 1), (row.OrderLineCount, row.MatchedLineCount, row.InvoiceLineCount, row.WarehouseOrderLineCount, row.EffectiveQuantity));
+        var effective = await _db.Inners.GetEffectiveAsync(probes);
+        Assert.Equal((12, 12), (effective["W1"], effective["R1"]));
+        Assert.Equal((1, 1, 1, 1, 1), (effective["V1"], effective["Y1"], effective["Q1"], effective["K1"], effective["J1"]));
+        var row = (await _db.Inners.FindAsync("W1"))!;
+        Assert.Equal(
+            (ProductOrderInnerSources.WarehouseOrder, 1, 1, 0, 1),
+            (row.Source, row.OrderLineCount, row.MatchedLineCount, row.InvoiceLineCount, row.WarehouseOrderLineCount));
+        // 样品单上其余的商品没有订货记录。
+        Assert.Null(await _db.Inners.FindAsync("W2"));
+        // 点开看来源走的是只查一个商品的那条路：每一种情况都和夜里算的对得上。
+        foreach (var code in probes)
+        {
+            var history = await _db.Inners.LoadHistoryAsync(code, CancellationToken.None);
+            Assert.Equal((await _db.Inners.FindAsync(code))!.HistoryQuantity, StoreReorderRules.InnerFromHistory(history)?.Quantity);
+            Assert.Equal(effective[code] == 1 ? 2 : 1, history.Sum(count => count.Count));
+        }
     }
 
     [Fact]
