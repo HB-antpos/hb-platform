@@ -251,6 +251,12 @@ const ADMIN_ENTRY_RULES: readonly AdminEntryRule[] = [
     targetPrefixes: ['/pos-admin/store-inventory'],
     canAccess: (access) => access.hasPermission(P.Inventory.View) || access.hasPermission(P.Inventory.Manage),
   },
+  {
+    // 仓库配货：只有 Warehouse.StoreAllocation 的总部账号也要能进入后台；放在最后，已有其他入口的账号登录后照旧落到原来的页面。
+    defaultPath: '/warehouse/store-allocation',
+    targetPrefixes: ['/warehouse/store-allocation'],
+    canAccess: (access) => access.hasPermission(P.Warehouse.StoreAllocation),
+  },
 ]
 
 function matchesRoutePrefix(target: string, prefix: string) {

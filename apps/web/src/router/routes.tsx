@@ -111,6 +111,8 @@ const PosAdminStoreCashPage = lazy(() => import('../pages/PosAdmin/StoreCash'))
 const SeasonalCardStatsPage = lazy(() => import('../pages/PosAdmin/SeasonalCardStats'))
 const LocalSupplierInvoicesPage = lazy(() => import('../pages/PosAdmin/LocalSupplierInvoices'))
 const StoreInventoryPage = lazy(() => import('../pages/PosAdmin/StoreInventory'))
+// 仓库配货：按各店库存给分店配货、生成配货单（页面文案随页面懒加载）。
+const StoreAllocationPage = lazy(() => import('../pages/Warehouse/StoreAllocation'))
 const PackingPage = lazy(() => import('../pages/Packing'))
 const LocalSupplierInvoiceSalesAnalysisPage = lazy(() => import('../pages/PosAdmin/LocalSupplierInvoiceSalesAnalysis'))
 const InvoiceEditPage = lazy(() => import('../pages/PosAdmin/LocalSupplierInvoices/InvoiceEdit'))
@@ -542,6 +544,19 @@ export const appRoutes: AppRouteItem[] = [
           accessKey: 'canManageWarehouseOrders',
         },
         element: <StoreOrdersPage />,
+      },
+      {
+        // 仓库配货跟着分店库存的开关走：一家店都没启用时不显示入口，这件事只有后端菜单知道。
+        // 所以这里标 hidden，入口只由后端菜单给；不标的话后端少这一项会让整个菜单退回本地版（menuFallback）。
+        path: '/warehouse/store-allocation',
+        meta: {
+          title: 'menu.storeAllocation',
+          icon: 'ShopOutlined',
+          hidden: true,
+          keepAlive: true,
+          accessKey: 'canUseStoreAllocation',
+        },
+        element: <StoreAllocationPage />,
       },
       {
         path: '/warehouse/preorders',

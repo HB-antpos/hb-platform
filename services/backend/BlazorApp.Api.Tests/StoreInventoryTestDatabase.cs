@@ -32,6 +32,7 @@ internal sealed class StoreInventoryTestDatabase : IDisposable
     public static readonly DateTime Today = new(2027, 1, 1);
 
     private readonly string? _sqlServer;
+    private readonly string _databaseTag;
     private readonly string _mainDatabase;
     private readonly string _posmDatabase;
     private int _sequence;
@@ -40,9 +41,11 @@ internal sealed class StoreInventoryTestDatabase : IDisposable
     /// 服务器连接串：在那台 SQL Server 上建两个临时库，用完删掉；排序规则、快照隔离、连接设置都照生产的来，
     /// 库存和盘点的表用迁移脚本建。不给就用 SQLite 临时文件。
     /// </param>
-    public StoreInventoryTestDatabase(string? sqlServer = null)
+    /// <param name="databaseTag">加在临时库的库名里：几组测试共用一台 SQL Server 时，看库名就知道是哪一组留下的。</param>
+    public StoreInventoryTestDatabase(string? sqlServer = null, string databaseTag = "")
     {
         _sqlServer = sqlServer;
+        _databaseTag = databaseTag;
         _mainDatabase = CreateDatabase("main");
         _posmDatabase = CreateDatabase("posm");
         Db = Open(_mainDatabase);
@@ -488,7 +491,7 @@ internal sealed class StoreInventoryTestDatabase : IDisposable
         {
             return Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.db");
         }
-        var name = $"hb_store_inventory_{label}_{Guid.NewGuid():N}";
+        var name = $"hb_store_inventory_{_databaseTag}{label}_{Guid.NewGuid():N}";
         ExecuteOnServer($"CREATE DATABASE [{name}] COLLATE Chinese_PRC_90_CI_AS;");
         ExecuteOnServer($"ALTER DATABASE [{name}] SET ALLOW_SNAPSHOT_ISOLATION ON;");
         return name;

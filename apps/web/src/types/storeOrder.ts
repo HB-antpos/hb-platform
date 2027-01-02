@@ -91,11 +91,16 @@ export interface StoreOrderListItem {
   totalOrderVolume?: number
   totalAllocVolume?: number
   remarks?: string
+  /** 订单来源：不带 = 分店自己下的单；1 = 总部配货（「仓库配货」页生成）。 */
+  sourceType?: number | null
   createdAt?: string
   createdBy?: string
   updatedAt?: string
   updatedBy?: string
 }
+
+/** 订单来源：总部配货。与后端 WareHouseOrderSources.HqAllocation 对应。 */
+export const STORE_ORDER_SOURCE_HQ_ALLOCATION = 1
 
 export interface StoreOrderListResult {
   items: StoreOrderListItem[]

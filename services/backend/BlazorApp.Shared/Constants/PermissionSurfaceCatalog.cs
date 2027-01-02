@@ -262,6 +262,8 @@ namespace BlazorApp.Shared.Constants
             // 分店库存第 2 批：盘点、自用损耗和其它出入库，Web 与移动端都有。
             "Inventory.Adjust",
             "Inventory.Count",
+            // 订货推荐：Web「供应商订货推荐」与移动端「订货推荐」共用。
+            "Inventory.Reorder",
         };
 
         private static readonly IReadOnlyDictionary<string, PermissionSurface> Registered = BuildRegistry();

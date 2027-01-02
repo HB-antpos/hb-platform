@@ -41,7 +41,8 @@ internal sealed class StoreInventoryOnShiftAccess(
         || string.Equals(permission, Permissions.Inventory.Receive, StringComparison.OrdinalIgnoreCase)
         // 第 2 批：盘点、自用损耗和其它出入库，店员在班同样可用。
         || string.Equals(permission, Permissions.Inventory.Count, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(permission, Permissions.Inventory.Adjust, StringComparison.OrdinalIgnoreCase);
+        || string.Equals(permission, Permissions.Inventory.Adjust, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(permission, Permissions.Inventory.Reorder, StringComparison.OrdinalIgnoreCase);
 
     public async Task<bool> TryAuthorizeAsync(string userGuid, string permission)
     {

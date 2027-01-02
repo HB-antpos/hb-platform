@@ -104,6 +104,7 @@ const accessKeyPermissionMap: Partial<Record<keyof AccessControl, string[]>> = {
   canManageStoreOps: [P.Store.ManageOperations],
   canViewStoreCash: [P.Cash.OverviewView],
   canViewStoreInventory: [P.Inventory.View, P.Inventory.Manage],
+  canUseStoreAllocation: [P.Warehouse.StoreAllocation],
   // 任一权限可见；从菜单授予时只补第一个（View），移除时 View / Manage 一并撤销。
   canViewPosSettings: [P.PosSettings.View, P.PosSettings.Manage],
   canViewOperationAudits: [P.PosTerminal.AuditView],
@@ -222,6 +223,8 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
     title: 'menu.warehouse',
     children: [
       { path: '/warehouse/store-orders', title: 'menu.storeOrders', accessKey: 'canManageWarehouseOrders' },
+      // 仓库配货：紧跟分店订货，与后端 FullMenu 顺序一致。
+      { path: '/warehouse/store-allocation', title: 'menu.storeAllocation', accessKey: 'canUseStoreAllocation' },
       { path: '/warehouse/store-order-import-price-variance', title: 'menu.storeOrderImportPriceVariance', accessKey: 'canManageStoreOrderImportPriceVariance' },
       { path: '/warehouse/packing', title: 'menu.warehousePacking', accessKey: 'canUseWarehousePacking' },
       { path: '/warehouse/containers', title: 'menu.containers', accessKey: 'canViewContainers' },
@@ -305,7 +308,7 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
 ]
 
 /** 自带后台入口规则（见 webPortalAccess 的 ADMIN_ENTRY_RULES）的独立页面：从菜单授予时不连带授予工作台。 */
-const SELF_ENTRY_MENU_PATHS = new Set(['/pos-admin/store-cash', '/pos-admin/store-inventory', '/pos-admin/planograms', '/packing', '/warehouse/packing', '/system/pos-settings'])
+const SELF_ENTRY_MENU_PATHS = new Set(['/pos-admin/store-cash', '/pos-admin/store-inventory', '/pos-admin/planograms', '/packing', '/warehouse/packing', '/warehouse/store-allocation', '/system/pos-settings'])
 
 const warehouseStaffVisibleMenuPaths = new Set([
   '/warehouse',

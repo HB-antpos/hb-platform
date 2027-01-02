@@ -53,7 +53,7 @@ import {
   resolveScanStep,
   resolveStationHotkey,
 } from './packingLogic'
-import { DestinationText, StateTag, showPackingError, usePackingPage } from './packingShared'
+import { DestinationText, SetChildrenNote, StateTag, showPackingError, usePackingPage } from './packingShared'
 import { buildCartonLabelFields, buildPalletLabelFields, printPackLabels } from './packLabel'
 import QuantityStepper from './QuantityStepper'
 
@@ -652,6 +652,7 @@ export default function StationTab({ active }: StationTabProps) {
                 {t('packingUi.station.offOrder')}
               </Tag>
             ) : null}
+            <SetChildrenNote item={record} t={t} />
           </span>
         ),
       },

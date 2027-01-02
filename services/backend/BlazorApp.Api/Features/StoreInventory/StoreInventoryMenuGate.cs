@@ -21,6 +21,22 @@ public interface IStoreInventoryMenuGate
 }
 
 /// <summary>
+/// 另一个跟着分店启用库存走的入口（订货推荐……）。库存上面后加的功能各自实现一个、在 Program.cs 里登记，
+/// <see cref="StoreInventoryMenuGate"/> 对它做和「分店库存」入口一样的事：该看到才留在菜单里，在班店员补成临时入口。
+/// </summary>
+public interface IStoreGatedMenuEntry
+{
+    /// <summary>网页后台菜单里的路径。</summary>
+    string WebPath { get; }
+
+    /// <summary>员工 App 菜单里的路由名。</summary>
+    string AppRouteName { get; }
+
+    /// <summary>当前账号现在该不该看到这个入口。查不出来时返回 false，不要抛：整份菜单不能跟着失败。</summary>
+    Task<bool> IsVisibleAsync(ClaimsPrincipal user);
+}
+
+/// <summary>
 /// 库存按分店启用，入口也跟着分店走：权限早就发给店长了，不能让没启用的店先看到一个空页面。
 /// 能改库存设置的账号（管理员、仓库经理）一直看得到，要靠它去启用第一家店。
 /// </summary>
@@ -28,23 +44,48 @@ internal sealed class StoreInventoryMenuGate(
     SqlSugarContext context,
     IStoreInventoryAccessService accessService,
     INavigationService navigationService,
+    IEnumerable<IStoreGatedMenuEntry> entries,
     ILogger<StoreInventoryMenuGate> logger
 ) : IStoreInventoryMenuGate
 {
     public const string WebPath = "/pos-admin/store-inventory";
     public const string AppRouteName = "store-inventory";
 
-    public async Task<List<NavigationMenuDto>> FilterWebMenuAsync(ClaimsPrincipal user, List<NavigationMenuDto> menu) =>
-        !Contains(menu) || await IsVisibleAsync(user) ? menu : Without(menu);
+    public async Task<List<NavigationMenuDto>> FilterWebMenuAsync(ClaimsPrincipal user, List<NavigationMenuDto> menu)
+    {
+        if (Contains(menu, WebPath) && !await IsVisibleAsync(user))
+        {
+            menu = Without(menu, WebPath);
+        }
+        foreach (var entry in entries)
+        {
+            if (Contains(menu, entry.WebPath) && !await entry.IsVisibleAsync(user))
+            {
+                menu = Without(menu, entry.WebPath);
+            }
+        }
+        return menu;
+    }
 
     public async Task<List<AppNavigationMenuDto>> ApplyAppMenuAsync(
         ClaimsPrincipal user, List<AppNavigationMenuDto> menu, bool temporaryAccess)
     {
-        if (menu.Any(node => node.RouteName == AppRouteName))
+        menu = await ApplyAppEntryAsync(menu, AppRouteName, () => IsVisibleAsync(user), temporaryAccess);
+        foreach (var entry in entries)
         {
-            return await IsVisibleAsync(user) ? menu : menu.Where(node => node.RouteName != AppRouteName).ToList();
+            menu = await ApplyAppEntryAsync(menu, entry.AppRouteName, () => entry.IsVisibleAsync(user), temporaryAccess);
         }
-        return temporaryAccess && await IsVisibleAsync(user) ? navigationService.MergeTemporaryAppMenu(menu, [AppRouteName]) : menu;
+        return menu;
+    }
+
+    private async Task<List<AppNavigationMenuDto>> ApplyAppEntryAsync(
+        List<AppNavigationMenuDto> menu, string routeName, Func<Task<bool>> isVisible, bool temporaryAccess)
+    {
+        if (menu.Any(node => node.RouteName == routeName))
+        {
+            return await isVisible() ? menu : menu.Where(node => node.RouteName != routeName).ToList();
+        }
+        return temporaryAccess && await isVisible() ? navigationService.MergeTemporaryAppMenu(menu, [routeName]) : menu;
     }
 
     /// <summary>和接口用同一个范围：在班店员解析出来的就是打卡的那家店，下班后解析不出，入口跟着消失。</summary>
@@ -72,21 +113,21 @@ internal sealed class StoreInventoryMenuGate(
         }
     }
 
-    private static bool Contains(List<NavigationMenuDto> nodes) =>
-        nodes.Any(node => node.Path == WebPath || (node.Children != null && Contains(node.Children)));
+    private static bool Contains(List<NavigationMenuDto> nodes, string path) =>
+        nodes.Any(node => node.Path == path || (node.Children != null && Contains(node.Children, path)));
 
     /// <summary>去掉节点时另建一棵：管理员拿到的是进程里共用的那棵静态菜单，改它会影响所有人。分组里只剩它一项时分组也去掉。</summary>
-    private static List<NavigationMenuDto> Without(List<NavigationMenuDto> nodes)
+    private static List<NavigationMenuDto> Without(List<NavigationMenuDto> nodes, string path)
     {
         var result = new List<NavigationMenuDto>();
-        foreach (var node in nodes.Where(node => node.Path != WebPath))
+        foreach (var node in nodes.Where(node => node.Path != path))
         {
-            if (node.Children == null || !Contains(node.Children))
+            if (node.Children == null || !Contains(node.Children, path))
             {
                 result.Add(node);
                 continue;
             }
-            var children = Without(node.Children);
+            var children = Without(node.Children, path);
             if (children.Count > 0)
             {
                 result.Add(new NavigationMenuDto

@@ -1120,7 +1120,7 @@ public sealed class DailyCloseRecordsPermissionTests
         var manager = TemplateOf(templates, "经理").PermissionCodes;
         var storeManagerCn = TemplateOf(templates, "店长").PermissionCodes;
 
-        // 店长在经理模板之上只多日结记录、分店客流统计（2026-11-30 起默认授予，只有计数）、员工头像审核和分店库存的查看与入库。
+        // 店长在经理模板之上只多日结记录、分店客流统计（2026-11-30 起默认授予，只有计数）、员工头像审核、分店库存的查看与入库和订货推荐。
         Assert.Equal(
             manager.Append(Code).Append(Permissions.StoreTraffic.View)
                 .Append(Permissions.EmployeeProfiles.ReviewAvatarManagedStore)
@@ -1128,7 +1128,8 @@ public sealed class DailyCloseRecordsPermissionTests
                 .Append(Permissions.Inventory.Receive)
                 // 第 2 批：盘点、自用损耗和其它出入库。
                 .Append(Permissions.Inventory.Count)
-                .Append(Permissions.Inventory.Adjust).Order(StringComparer.Ordinal),
+                .Append(Permissions.Inventory.Adjust)
+                .Append(Permissions.Inventory.Reorder).Order(StringComparer.Ordinal),
             storeManagerCn.Order(StringComparer.Ordinal));
     }
 

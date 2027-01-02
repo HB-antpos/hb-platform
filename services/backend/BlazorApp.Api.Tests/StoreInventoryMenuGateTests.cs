@@ -71,7 +71,7 @@ public sealed class StoreInventoryMenuGateTests : IDisposable
 
         var filtered = await Gate.FilterWebMenuAsync(admin, shared);
 
-        Assert.Equal(before.Where(path => path != StoreInventoryMenuGate.WebPath), Flatten(filtered));
+        Assert.Equal(before.Where(path => path != StoreInventoryMenuGate.WebPath && path != HiddenEntryPath), Flatten(filtered));
         Assert.Equal(before, Flatten(new NavigationService().BuildMenu(admin)));
     }
 
@@ -139,7 +139,22 @@ public sealed class StoreInventoryMenuGateTests : IDisposable
     }
 
     private StoreInventoryMenuGate Gate =>
-        new(_data.Context, _access.Object, new NavigationService(), NullLogger<StoreInventoryMenuGate>.Instance);
+        new(_data.Context, _access.Object, new NavigationService(), [HiddenEntry()], NullLogger<StoreInventoryMenuGate>.Instance);
+
+    /// <summary>
+    /// 挂在同一个闸门上的另一个入口（订货推荐，它自己的测试在 StoreReorderAccessTests）。
+    /// 这里的场景它都不该出现：下面断言的菜单就是没有它时的样子。
+    /// </summary>
+    private const string HiddenEntryPath = "/pos-admin/store-reorder";
+
+    private static IStoreGatedMenuEntry HiddenEntry()
+    {
+        var entry = new Mock<IStoreGatedMenuEntry>();
+        entry.SetupGet(item => item.WebPath).Returns(HiddenEntryPath);
+        entry.SetupGet(item => item.AppRouteName).Returns("store-reorder");
+        entry.Setup(item => item.IsVisibleAsync(It.IsAny<ClaimsPrincipal>())).ReturnsAsync(false);
+        return entry.Object;
+    }
 
     private void SetOperator(bool canManage) =>
         _access

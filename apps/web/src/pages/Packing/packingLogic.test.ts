@@ -16,6 +16,8 @@ import {
   assignIncomingOrderEntries,
   canDispatchPallet,
   canReopenAt,
+  canUndoDispatchAt,
+  canUndoReceiveAt,
   cartonStateKind,
   checkScannedCarton,
   classifyOrderReceiveFailure,
@@ -49,6 +51,7 @@ import {
   resolveScanStep,
   resolveStationHotkey,
   selectCheckedCartons,
+  setChildParts,
   validateDestination,
 } from './packingLogic'
 
@@ -527,6 +530,53 @@ assertDeepEqual(
   '按订单签收返回缺字段时补默认值',
 )
 assertEqual(receiveNormalized.actualInTransitCartonCount, undefined, '可空字段保持缺失')
+
+// ---- 撤销发出 / 撤销签收：接口说行、货还在当前地点名下、这个账号在这里能重新开箱，三样都要 ----
+assertEqual(canUndoDispatchAt({ ownerCode: '1013', canUndoDispatch: true }, '1013', true), true, '发出方、能重新开箱：可以撤销发出')
+assertEqual(canUndoDispatchAt({ ownerCode: ' 1013 ', canUndoDispatch: true }, '1013', true), true, '地点编码两头的空格不算')
+assertEqual(canUndoDispatchAt({ ownerCode: '1013', canUndoDispatch: true }, '1013', false), false, '不能重新开箱的店员没有撤销发出')
+assertEqual(canUndoDispatchAt({ ownerCode: '1013', canUndoDispatch: true }, '1020', true), false, '别的地点看这只箱没有撤销发出')
+assertEqual(canUndoDispatchAt({ ownerCode: '1013' }, '1013', true), false, '接口没给（没启用库存的店）就没有')
+assertEqual(canUndoDispatchAt({ ownerCode: '1013', canUndoDispatch: null, canUndoReceive: true }, '1013', true), false, '只能撤销签收的不显示撤销发出')
+assertEqual(canUndoReceiveAt({ ownerCode: '1020', canUndoReceive: true }, '1020', true), true, '接收方、能重新开箱：可以撤销签收')
+assertEqual(canUndoReceiveAt({ ownerCode: '1020', canUndoReceive: true }, '1020', false), false, '不能重新开箱的店员没有撤销签收')
+assertEqual(canUndoReceiveAt({ ownerCode: '1020', canUndoReceive: true }, '1013', true), false, '发出方看对方已签收的箱没有撤销签收')
+assertEqual(canUndoReceiveAt({ ownerCode: '1020', canUndoDispatch: true }, '1020', true), false, '接口没给就没有')
+
+// ---- 套装子项：分到各子项的件数，加上按整套算的件数 ----
+const setRow = (quantity: number, children: PackCartonItem['children'], unassignedQuantity?: number | null) =>
+  setChildParts({ quantity, children, unassignedQuantity })
+assertDeepEqual(setRow(5, undefined), [], '接口没给子项（没启用库存的店、不是套装）：不多显示')
+assertDeepEqual(setRow(5, []), [], '子项是空的也不多显示')
+assertDeepEqual(
+  setRow(6, [
+    { setCodeId: 'S-01', itemNumber: 'KI093120-A', barcode: '9400000000011', quantity: 3 },
+    { setCodeId: 'S-02', itemNumber: ' ', barcode: '9400000000028', quantity: 2 },
+    { setCodeId: 'S-03', quantity: 0 },
+  ], 1),
+  [
+    { setCodeId: 'S-01', label: 'KI093120-A', quantity: 3 },
+    { setCodeId: 'S-02', label: '9400000000028', quantity: 2 },
+    { setCodeId: null, label: null, quantity: 1 },
+  ],
+  '只列分到了的子项；名字货号优先、其次条码；最后是按整套的件数',
+)
+assertDeepEqual(
+  setRow(4, [{ setCodeId: 'S-01', quantity: 0 }, { setCodeId: 'S-02', quantity: 0 }], 4),
+  [{ setCodeId: null, label: null, quantity: 4 }],
+  '都没分子项：只有按整套的',
+)
+assertDeepEqual(
+  setRow(3, [{ setCodeId: 'S-01', quantity: 3 }, { setCodeId: 'S-02', quantity: 0 }], 0),
+  [{ setCodeId: 'S-01', label: 'S-01', quantity: 3 }],
+  '全分到子项：没有按整套的那一份；没有货号和条码时用子项编号',
+)
+assertDeepEqual(
+  setRow(5, [{ setCodeId: 'S-01', quantity: 2 }]),
+  [{ setCodeId: 'S-01', label: 'S-01', quantity: 2 }, { setCodeId: null, label: null, quantity: 3 }],
+  '接口没给按整套的件数：自己减',
+)
+assertDeepEqual(setRow(1, [{ setCodeId: 'S-01', quantity: 2 }]), [{ setCodeId: 'S-01', label: 'S-01', quantity: 2 }], '减出来不会小于 0')
 
 // ---- 存放位置名称 ----
 assertEqual(normalizeLocationName('  后仓 A 架 '), '后仓 A 架', '去掉首尾空白')

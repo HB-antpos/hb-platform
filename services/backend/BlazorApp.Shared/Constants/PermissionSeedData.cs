@@ -128,6 +128,8 @@ namespace BlazorApp.Shared.Constants
                 // 盘点、自用损耗和其它出入库同样给 StoreManager 与「店长」；与迁移 20270102.001 的授予范围一致。
                 .Append(Permissions.Inventory.Count)
                 .Append(Permissions.Inventory.Adjust)
+                // 订货推荐给 StoreManager 与「店长」；与迁移 20270102.002 的授予范围一致。
+                .Append(Permissions.Inventory.Reorder)
                 .ToList();
 
         private static IReadOnlyList<string> StoreManagerPermissionCodes { get; } =
@@ -166,6 +168,7 @@ namespace BlazorApp.Shared.Constants
                 Permissions.Inventory.Receive,
                 Permissions.Inventory.Count,
                 Permissions.Inventory.Adjust,
+                Permissions.Inventory.Reorder,
             };
 
         public static IReadOnlyList<string> PosTerminalLineDiscountPermissionCodes { get; } =
@@ -279,6 +282,8 @@ namespace BlazorApp.Shared.Constants
                 // 订货账号也能盘点、登记自用损耗和其它出入库；与迁移 20270102.001 的授予范围一致。
                 Permissions.Inventory.Count,
                 Permissions.Inventory.Adjust,
+                // 订货账号看订货推荐、标已下单；与迁移 20270102.002 的授予范围一致。
+                Permissions.Inventory.Reorder,
             };
 
         public static IReadOnlySet<string> DeprecatedPermissionCodes { get; } =
@@ -406,6 +411,8 @@ namespace BlazorApp.Shared.Constants
                 // 名称 / 描述须与迁移 20270102.001-store-stocktake 保持一致。
                 new(Permissions.Inventory.Count, "分店盘点", "分店管理", "移动端「库存管理」与 Web「分店库存」- 建盘点区域、扫码盘点、提交和作废盘点单；只能操作自己所属的分店，需同时拥有「查看分店库存」"),
                 new(Permissions.Inventory.Adjust, "分店自用损耗与其它出入库", "分店管理", "移动端「库存管理」与 Web「分店库存」- 登记和撤销自用、损耗、其它入库和其它出库；只能操作自己所属的分店，需同时拥有「查看分店库存」"),
+                // 名称 / 描述须与迁移 20270102.002-store-reorder 保持一致。
+                new(Permissions.Inventory.Reorder, "分店订货推荐", "分店管理", "移动端「订货推荐」与 Web「供应商订货推荐」- 查看本店各供应商的订货推荐（含进货价和订货金额）、标记已下单；把别店好卖的商品加入订货或点「不要」；只能操作自己所属的分店。店员打卡上班后自动可用，那时不显示进货价和金额"),
                 // 名称 / 描述须与迁移 20270102.003-store-allocation 保持一致。
                 new(Permissions.Warehouse.StoreAllocation, "仓库配货", "仓库管理", "Web「仓库配货」- 查看仓库商品在各分店的库存、来源和可卖天数，填配货数量后给每家分店生成一张已提交的仓库订单（来源标「总部配货」）"),
                 new(Permissions.Warehouse.StartPicking, "打印配货单开始配货", "仓库管理", "Web 页面 /warehouse/store-order/picking/:id - 仓库员工打印或下载配货单时自动把订单从「已提交」推进到「配货中」；与订单编辑权限分开授权，不会随管理仓库权限自动具备"),

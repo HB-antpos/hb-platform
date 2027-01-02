@@ -15,6 +15,8 @@ import {
   reopenPackPallet,
   sealPackPallet,
   setPackPalletLocation,
+  undoDispatchPackPallet,
+  undoReceivePackPallet,
   updatePackPalletHeader,
   voidPackPallet,
 } from '../../services/packingService'
@@ -28,6 +30,8 @@ import {
   UNASSIGNED_DESTINATION,
   buildPalletSteps,
   canDispatchPallet,
+  canUndoDispatchAt,
+  canUndoReceiveAt,
   destinationPlaceName,
   destinationToRequest,
   destinationToValue,
@@ -63,6 +67,7 @@ interface HeaderDraft {
 /**
  * 托盘详情抽屉：箱清单、按商品汇总、操作记录；改去向 / 运单号 / 备注、加箱 / 移出箱、封托、发出、设置存放位置、
  * 重新开托、打印标签。进度是 组托 → 封托 → 发出 → 签收；在路上或已被对方签收的只读。
+ * 启用了库存的分店另有整托的「撤销发出」「撤销签收」（接口说可以、这个账号在这里能重新开托时才显示）。
  */
 export default function PalletDrawer({ palletGuid, onClose }: PalletDrawerProps) {
   const { t } = useTranslation()
@@ -209,6 +214,8 @@ export default function PalletDrawer({ palletGuid, onClose }: PalletDrawerProps)
   const stateKind = pallet ? palletStateKind(pallet, ownerCode) : 'voided'
   const canSetLocation = Boolean(pallet && isSealed && !readOnly)
   const placeName = pallet ? destinationPlaceName(pallet.destination) : null
+  const canUndoDispatch = Boolean(pallet && canUndoDispatchAt(pallet, ownerCode, canReopen))
+  const canUndoReceive = Boolean(pallet && canUndoReceiveAt(pallet, ownerCode, canReopen))
 
   const cartonColumns = useMemo<ColumnsType<PackCartonSummary>>(
     () => [
@@ -332,6 +339,26 @@ export default function PalletDrawer({ palletGuid, onClose }: PalletDrawerProps)
                 <Button danger disabled={acting}>
                   {t('packingUi.action.void')}
                 </Button>
+              </Popconfirm>
+            ) : null}
+            {canUndoDispatch ? (
+              <Popconfirm
+                title={t('packingUi.confirm.undoDispatchPallet')}
+                okText={t('common.confirm')}
+                cancelText={t('common.cancel')}
+                onConfirm={() => act(() => undoDispatchPackPallet(pallet.palletGuid), t('packingUi.message.palletDispatchUndone'))}
+              >
+                <Button disabled={acting}>{t('packingUi.action.undoDispatch')}</Button>
+              </Popconfirm>
+            ) : null}
+            {canUndoReceive ? (
+              <Popconfirm
+                title={t('packingUi.confirm.undoReceivePallet')}
+                okText={t('common.confirm')}
+                cancelText={t('common.cancel')}
+                onConfirm={() => act(() => undoReceivePackPallet(pallet.palletGuid), t('packingUi.message.palletReceiveUndone'))}
+              >
+                <Button disabled={acting}>{t('packingUi.action.undoReceive')}</Button>
               </Popconfirm>
             ) : null}
             {isSealed && !readOnly && canReopen ? (

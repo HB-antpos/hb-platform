@@ -390,7 +390,7 @@ public sealed class StoreInventoryAccessTests : IDisposable
             navigation,
             Mock.Of<IDeviceRegistrationService>(),
             grants.Object,
-            new StoreInventoryMenuGate(_host.MainContext, chain.Access, navigation, NullLogger<StoreInventoryMenuGate>.Instance),
+            new StoreInventoryMenuGate(_host.MainContext, chain.Access, navigation, [], NullLogger<StoreInventoryMenuGate>.Instance),
             NullLogger<NavigationController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = chain.HttpContext },

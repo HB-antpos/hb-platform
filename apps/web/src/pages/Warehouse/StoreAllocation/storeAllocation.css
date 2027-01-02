@@ -1,0 +1,487 @@
+/* 仓库配货页（普通 CSS + 全局类名前缀 store-allocation-：测试打包把 .css 当空模块，不能用 CSS Modules）。
+   库存来源的颜色和分店库存页一致：实盘绿、入库累计蓝、预测琥珀（数字前带 ≈）、没有数据灰、没货和卖超红。 */
+
+.store-allocation-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* ---------- 筛选 ---------- */
+
+.store-allocation-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.store-allocation-category {
+  width: 200px;
+}
+
+.store-allocation-arrival {
+  width: 230px;
+}
+
+.store-allocation-search {
+  width: 240px;
+}
+
+.store-allocation-toolbar-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* ---------- 图例 ---------- */
+
+.store-allocation-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  padding: 8px 12px;
+  border: 1px solid #e7eaf0;
+  border-radius: 8px;
+  background: #fbfcfe;
+  color: #475467;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.store-allocation-legend strong {
+  color: #172033;
+  font-weight: 600;
+}
+
+.store-allocation-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.store-allocation-legend-low {
+  color: #cf1322;
+  font-weight: 600;
+}
+
+/* ---------- 表格 ---------- */
+
+.store-allocation-panel {
+  min-width: 0;
+  border: 1px solid #e7eaf0;
+  border-radius: 10px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.store-allocation-table .ant-table-thead > tr > th {
+  padding: 8px 8px;
+  background: #f8fafc;
+  font-weight: 600;
+}
+
+.store-allocation-table .ant-table-tbody > tr > td {
+  padding: 8px 8px;
+  vertical-align: top;
+}
+
+.store-allocation-table .ant-table-summary > tr > td {
+  padding: 8px 8px;
+  background: #f8fafc;
+  font-weight: 600;
+}
+
+/* 每家店一列：中间用浅线隔开，横着扫一行时不容易串列。 */
+.store-allocation-table .store-allocation-col-store {
+  border-left: 1px solid #f0f2f5;
+}
+
+.store-allocation-store-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  line-height: 18px;
+}
+
+.store-allocation-store-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.store-allocation-store-note {
+  color: #98a2b3;
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.store-allocation-row-child > td,
+.store-allocation-row-note > td {
+  background: #fafbfc;
+}
+
+.store-allocation-table .store-allocation-row-child > td,
+.store-allocation-table .store-allocation-row-note > td {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+/* ---------- 商品、仓库参考 ---------- */
+
+.store-allocation-product {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.store-allocation-product-image {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 1px solid #eef0f4;
+  border-radius: 6px;
+  background: #f5f6f8;
+  overflow: hidden;
+}
+
+.store-allocation-product-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 20px;
+}
+
+.store-allocation-product-name {
+  overflow: hidden;
+  color: #172033;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.store-allocation-muted {
+  color: #667085;
+  font-size: 12px;
+}
+
+.store-allocation-paused {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid #e4e7ec;
+  border-radius: 9px;
+  background: #f2f4f7;
+  color: #475467;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.store-allocation-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0958d9;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.store-allocation-link:hover {
+  text-decoration: underline;
+}
+
+.store-allocation-link:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.store-allocation-child-label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-left: 50px;
+  color: #344054;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.store-allocation-child-label::before {
+  content: '↳';
+  color: #98a2b3;
+}
+
+.store-allocation-reference {
+  display: flex;
+  flex-direction: column;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+/* ---------- 一格：上面库存和可卖天数，下面配货量 ---------- */
+
+.store-allocation-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.store-allocation-figures {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 20px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.store-allocation-stock {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: #172033;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.store-allocation-stock.is-negative {
+  color: #cf1322;
+}
+
+.store-allocation-stock.is-small {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.store-allocation-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  transform: translateY(-1px);
+}
+
+.store-allocation-dot.is-counted {
+  background: #17b26a;
+}
+
+.store-allocation-dot.is-accumulated {
+  background: #2e90fa;
+}
+
+.store-allocation-approx {
+  color: #b54708;
+  font-size: 0.86em;
+  font-weight: 600;
+}
+
+.store-allocation-unit {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.store-allocation-cover {
+  color: #667085;
+  font-size: 12px;
+}
+
+.store-allocation-cover.is-low {
+  color: #cf1322;
+  font-weight: 600;
+}
+
+.store-allocation-none {
+  color: #98a2b3;
+}
+
+.store-allocation-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: #f2f4f7;
+  color: #172033;
+  font: inherit;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.store-allocation-input::placeholder {
+  color: #98a2b3;
+}
+
+.store-allocation-input:hover {
+  border-color: #c9d1dc;
+}
+
+.store-allocation-input:focus {
+  border-color: #1677ff;
+  background: #ffffff;
+  outline: 2px solid rgba(22, 119, 255, 0.18);
+  outline-offset: 0;
+}
+
+/* 填了数量的格子：蓝框蓝字，一眼看得出这次配了哪些。 */
+.store-allocation-input.is-filled {
+  border-color: #1677ff;
+  background: #ffffff;
+  color: #0958d9;
+  font-weight: 600;
+}
+
+.store-allocation-cell-note {
+  color: #cf1322;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.store-allocation-total {
+  display: block;
+  color: #172033;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.store-allocation-total.is-zero {
+  color: #98a2b3;
+  font-weight: 400;
+}
+
+.store-allocation-summary-total {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* ---------- 底部：合计和生成 ---------- */
+
+.store-allocation-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  border-top: 1px solid #e7eaf0;
+  background: #f8fafc;
+}
+
+.store-allocation-footer-summary {
+  color: #172033;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.store-allocation-footer-note {
+  color: #667085;
+  font-size: 12px;
+}
+
+.store-allocation-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.store-allocation-pager {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 12px;
+  border-top: 1px solid #f0f2f5;
+}
+
+/* ---------- 确认、结果、配货记录 ---------- */
+
+.store-allocation-dialog-note {
+  margin: 0 0 10px;
+  color: #475467;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.store-allocation-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.store-allocation-dialog-label {
+  color: #344054;
+  font-size: 13px;
+}
+
+.store-allocation-orders {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.store-allocation-orders > li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid #f0f2f5;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.store-allocation-orders > li:last-child {
+  border-bottom: 0;
+}
+
+.store-allocation-orders-store {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.store-allocation-orders-figures {
+  flex: none;
+  color: #667085;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .store-allocation-category,
+  .store-allocation-arrival,
+  .store-allocation-search {
+    width: 100%;
+  }
+
+  .store-allocation-toolbar-end,
+  .store-allocation-footer-actions {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .store-allocation-input {
+    transition: none;
+  }
+}

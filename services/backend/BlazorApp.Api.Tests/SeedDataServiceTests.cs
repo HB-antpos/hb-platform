@@ -428,6 +428,8 @@ namespace BlazorApp.Api.Tests
                 // 盘点、自用损耗和其它出入库同样默认给订货账号（方案第 5 节）。
                 Permissions.Inventory.Count,
                 Permissions.Inventory.Adjust,
+                // 订货账号看订货推荐、标已下单。
+                Permissions.Inventory.Reorder,
             };
 
             foreach (var roleName in new[] { "Order", "订货员" })
