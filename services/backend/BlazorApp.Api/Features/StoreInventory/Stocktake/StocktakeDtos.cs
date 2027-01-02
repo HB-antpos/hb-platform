@@ -259,7 +259,7 @@ public sealed class StocktakeEntryRequest
     /// </summary>
     public string? DraftId { get; set; }
 
-    /// <summary>在那份草稿里是第几条，越录越大。</summary>
+    /// <summary>在那份草稿里的先后：越录越大，不一定连着。</summary>
     public int Sequence { get; set; }
 }
 

@@ -164,7 +164,7 @@ internal sealed class StoreStocktakeScenario(StoreInventoryTestDatabase data, bo
             SecondsAgo = secondsAgo,
         };
 
-    /// <summary>员工 App 录的：带着是哪份草稿、草稿里的第几条。</summary>
+    /// <summary>员工 App 录的：带着草稿编号和序号。</summary>
     public static StocktakeEntryRequest From(string? draftId, int sequence, StocktakeEntryRequest entry)
     {
         entry.DraftId = draftId;

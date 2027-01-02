@@ -289,7 +289,7 @@ public sealed class StoreStockCountLine
 /// <param name="Mode">见 <see cref="StoreStockCountEntryModes"/>。</param>
 /// <param name="AtUtc">什么时候录的：客户端只报「多少秒之前」，由服务器的钟倒推，手机时间不准也没关系。和序号的先后对不上时，以序号为准挪过。</param>
 /// <param name="DraftId">在哪台手机的哪份草稿里录的；没报的为空。</param>
-/// <param name="Sequence">在那份草稿里是第几条，越录越大。</param>
+/// <param name="Sequence">在那份草稿里的先后：越录越大，不一定连着。</param>
 public sealed record StoreStockCountEntry(
     string Id, string Mode, decimal Quantity, decimal? BoxQuantity, DateTime AtUtc, string? ByName, string? DraftId = null, int Sequence = 0);
 
