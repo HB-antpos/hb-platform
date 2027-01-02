@@ -122,7 +122,7 @@ public sealed class PackingController(
     [HttpPut("cartons/{cartonGuid}/items/{productCode}")]
     public Task<IActionResult> SetCartonItemQuantity(string cartonGuid, string productCode, [FromBody] PackingSetQuantityRequestDto request) =>
         RunAsync(nameof(SetCartonItemQuantity), op =>
-            packingService.SetCartonItemQuantityAsync(op, cartonGuid.Trim(), productCode, request?.Quantity ?? 0));
+            packingService.SetCartonItemQuantityAsync(op, cartonGuid.Trim(), productCode, request?.Quantity ?? 0, request?.SetCodeId));
 
     [HttpPut("cartons/{cartonGuid}/header")]
     public Task<IActionResult> UpdateCartonHeader(string cartonGuid, [FromBody] PackingCartonHeaderRequestDto request) =>
@@ -166,6 +166,16 @@ public sealed class PackingController(
     public Task<IActionResult> ReceiveCarton(string cartonGuid, [FromBody] PackingReceiveCartonRequestDto? request) =>
         RunAsync(nameof(ReceiveCarton), op =>
             packingService.ReceiveCartonAsync(op, cartonGuid.Trim(), request ?? new PackingReceiveCartonRequestDto()));
+
+    /// <summary>撤销发出（散箱）：箱回到已封箱，发出方的库存补回来。只有发出方是开了库存的分店时可用。</summary>
+    [HttpPost("cartons/{cartonGuid}/undo-dispatch")]
+    public Task<IActionResult> UndoDispatchCarton(string cartonGuid) =>
+        RunAsync(nameof(UndoDispatchCarton), op => packingService.UndoDispatchCartonAsync(op, cartonGuid.Trim()));
+
+    /// <summary>撤销签收：箱回到在路上、还给发出方，接收方的库存减回去。只有接收方是开了库存的分店时可用。</summary>
+    [HttpPost("cartons/{cartonGuid}/undo-receive")]
+    public Task<IActionResult> UndoReceiveCarton(string cartonGuid) =>
+        RunAsync(nameof(UndoReceiveCarton), op => packingService.UndoReceiveCartonAsync(op, cartonGuid.Trim()));
 
     [HttpGet("cartons/{cartonGuid}/events")]
     public Task<IActionResult> ListCartonEvents(string cartonGuid) =>
@@ -236,6 +246,16 @@ public sealed class PackingController(
     public Task<IActionResult> ReceivePallet(string palletGuid, [FromBody] PackingReceivePalletRequestDto request) =>
         RunAsync(nameof(ReceivePallet), op =>
             packingService.ReceivePalletAsync(op, palletGuid.Trim(), request ?? new PackingReceivePalletRequestDto()));
+
+    /// <summary>撤销整托的发出：托盘和托盘上的箱回到已封，发出方的库存补回来。已经有箱被签收时不能撤销。</summary>
+    [HttpPost("pallets/{palletGuid}/undo-dispatch")]
+    public Task<IActionResult> UndoDispatchPallet(string palletGuid) =>
+        RunAsync(nameof(UndoDispatchPallet), op => packingService.UndoDispatchPalletAsync(op, palletGuid.Trim()));
+
+    /// <summary>撤销整托的签收：托盘和托盘上的箱回到在路上，接收方的库存减回去。</summary>
+    [HttpPost("pallets/{palletGuid}/undo-receive")]
+    public Task<IActionResult> UndoReceivePallet(string palletGuid) =>
+        RunAsync(nameof(UndoReceivePallet), op => packingService.UndoReceivePalletAsync(op, palletGuid.Trim()));
 
     [HttpGet("pallets/{palletGuid}/events")]
     public Task<IActionResult> ListPalletEvents(string palletGuid) =>

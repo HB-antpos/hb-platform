@@ -402,6 +402,10 @@ CREATE TABLE dbo.HbwebSysPermissions (
                 typeof(ProductLocation),
                 typeof(Location)
             );
+            // 箱明细「套装分到各子项的件数」列（迁移 20270102.003，分店库存第 4 批）。它还要给仓库订单加来源列，
+            // 所以放在按实体建出仓库订单之后跑。
+            await database.ExecuteAsync(StoreAllocationSchema.ApplySql);
+            await database.ExecuteAsync(StoreAllocationSchema.VerifySql);
             return database;
         }
 

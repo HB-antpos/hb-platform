@@ -131,6 +131,29 @@ public static class PackingErrorCodes
     /// <summary>拣货端关联空箱标时，这只箱不是「总仓持有、未启用、没商品、没关联订单」的空箱标。</summary>
     public const string CartonNotBlank = "CARTON_NOT_BLANK";
 
+    // ---- 分店库存第 4 批：套装分子项、撤销发出 / 撤销签收（只有开了库存的分店才会遇到） ----
+
+    /// <summary>改总数时，新的数量比已经分到子项的件数还少：要先按子项减。</summary>
+    public const string SetChildrenExceed = "SET_CHILDREN_EXCEED";
+
+    /// <summary>这个地点不能撤销发出 / 撤销签收：总仓，或分店没有启用库存。</summary>
+    public const string UndoNotAvailable = "UNDO_NOT_AVAILABLE";
+
+    /// <summary>撤销签收：这只箱 / 托盘最近一步不是签收（没签收过，或签收后又发出过）。</summary>
+    public const string NotReceived = "NOT_RECEIVED";
+
+    /// <summary>撤销签收：签收之后重新开过箱 / 开过托，里面的货可能已经变了。</summary>
+    public const string ChangedAfterReceive = "CHANGED_AFTER_RECEIVE";
+
+    /// <summary>撤销整托的发出：托盘上已经有箱被对方签收。</summary>
+    public const string PalletPartlyReceived = "PALLET_PARTLY_RECEIVED";
+
+    /// <summary>撤销签收：箱对应的仓库订单已经入库，要先在库存管理里撤销入库。</summary>
+    public const string OrderReceivedInStock = "ORDER_RECEIVED_IN_STOCK";
+
+    /// <summary>发出被拦下：这只箱是按订单入库到店的，订单却还没入库；先入库再发出，不然库存会多减一次。</summary>
+    public const string OrderNotReceivedInStock = "ORDER_NOT_RECEIVED_IN_STOCK";
+
     // 批量接口 skipped[].reason 用的固定字符串（不是 HTTP 错误码）。
     public const string SkipNotFound = "NOT_FOUND";
     public const string SkipVoided = "VOIDED";
@@ -214,12 +237,21 @@ public sealed class PackingScanRequestDto
 
     /// <summary>本次增加的数量（件），默认 1；按中包 / 箱规加时由客户端传相应件数。</summary>
     public int? Quantity { get; set; }
+
+    /// <summary>
+    /// 只有开了库存的分店装套装时才看：这几件记在哪个子项上。不传 = 按扫到的码自动认（扫的是子项的码就记在那个子项上，
+    /// 否则按整套）；传空串 = 明确按整套；传子项编号 = 记在这个子项上。没开库存的店不看这个字段。
+    /// </summary>
+    public string? SetCodeId { get; set; }
 }
 
 public sealed class PackingSetQuantityRequestDto
 {
-    /// <summary>该商品在本箱的总数量；0 表示从箱里移除。</summary>
+    /// <summary>该商品在本箱的总数量；0 表示从箱里移除。带 SetCodeId 时是那个子项的件数。</summary>
     public int Quantity { get; set; }
+
+    /// <summary>只有开了库存的分店、套装才认：把这个子项的件数改成 Quantity（0 = 不再单独分给它），没分子项的那部分不动。</summary>
+    public string? SetCodeId { get; set; }
 }
 
 public sealed class PackingCartonHeaderRequestDto : PackingDestinationRequestDto
@@ -402,12 +434,41 @@ public sealed class PackingCartonItemDto
     public int PackedInOtherCartons { get; set; }
 
     public DateTime UpdatedAtUtc { get; set; }
+
+    /// <summary>
+    /// 套装的各个子项和分给它的件数。只有箱现在属于开了库存的分店、商品是 2 个及以上子项的套装时才有；
+    /// 其它情况为空（不输出），返回内容和原来一样。
+    /// </summary>
+    public List<PackingCartonItemChildDto>? Children { get; set; }
+
+    /// <summary>有 Children 时：没分子项、按整套算的件数（= Quantity 减去各子项之和）。</summary>
+    public int? UnassignedQuantity { get; set; }
+}
+
+/// <summary>套装的一个子项，以及这一行里分给它的件数。</summary>
+public sealed class PackingCartonItemChildDto
+{
+    public string SetCodeId { get; set; } = string.Empty;
+    public string? ItemNumber { get; set; }
+    public string? Barcode { get; set; }
+
+    /// <summary>分给这个子项的件数；0 = 没有单独分给它。</summary>
+    public int Quantity { get; set; }
 }
 
 public sealed class PackingCartonDetailDto : PackingCartonSummaryDto
 {
     /// <summary>最近改动的在前，装箱界面把刚扫入的商品置顶。</summary>
     public List<PackingCartonItemDto> Items { get; set; } = new();
+
+    /// <summary>
+    /// 这只箱现在的状态可以撤销发出（在路上、不在托盘上、发出方开了库存）。只在可以时输出 true，其余为空。
+    /// 只给箱所属地点的账号看（在路上的箱收货方也看得到详情，那边不输出）；界面还要再看当前账号在这个地点能不能重新开箱。
+    /// </summary>
+    public bool? CanUndoDispatch { get; set; }
+
+    /// <summary>这只箱现在的状态可以撤销签收（签收后原样存放、接收方开了库存）。只在可以时输出 true，只给箱所属地点的账号看。</summary>
+    public bool? CanUndoReceive { get; set; }
 
     /// <summary>本次扫码 / 改数量影响到的商品，界面据此高亮。</summary>
     public string? ChangedProductCode { get; set; }
@@ -429,6 +490,12 @@ public sealed class PackingCartonLookupDto
 
     /// <summary>一码多品（CODE_AMBIGUOUS）时的候选商品，界面选定后带 productCode 重新查。</summary>
     public List<PackingProductCandidateDto>? Candidates { get; set; }
+
+    /// <summary>开了库存的分店装套装时：这个套装的各个子项和箱里已经分给它的件数，界面让人选这几件是哪个子项；其它情况为空。</summary>
+    public List<PackingCartonItemChildDto>? Children { get; set; }
+
+    /// <summary>扫到的码正好是某个子项的码时，是哪个子项；界面默认选它。</summary>
+    public string? MatchedSetCodeId { get; set; }
 }
 
 public sealed class PackingCartonListDto
@@ -598,6 +665,12 @@ public sealed class PackingPalletDetailDto : PackingPalletSummaryDto
 
     /// <summary>签收整托数量对不上（COUNT_MISMATCH）时带回托盘上实际还在路上的箱数。</summary>
     public int? ActualInTransitCartonCount { get; set; }
+
+    /// <summary>这个托盘现在的状态可以撤销发出（在路上、还没有箱被签收、发出方开了库存）。只在可以时输出 true，只给托盘所属地点的账号看。</summary>
+    public bool? CanUndoDispatch { get; set; }
+
+    /// <summary>这个托盘现在的状态可以撤销签收（整托签收后原样存放、接收方开了库存）。只在可以时输出 true，只给托盘所属地点的账号看。</summary>
+    public bool? CanUndoReceive { get; set; }
 }
 
 public sealed class PackingPalletListDto

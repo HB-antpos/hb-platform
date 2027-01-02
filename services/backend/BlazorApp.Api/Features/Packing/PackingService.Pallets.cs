@@ -137,7 +137,7 @@ internal sealed partial class PackingService
         var pallet = await _db.Queryable<PackPallet>().Where(item => item.PalletGUID == palletGuid).FirstAsync();
         return pallet == null || !CanViewPallet(op, pallet)
             ? PalletFail(404, PackingErrorCodes.PalletNotFound, "找不到该托盘")
-            : PackingResult<PackingPalletDetailDto>.Ok(await BuildPalletDetailAsync(pallet));
+            : PackingResult<PackingPalletDetailDto>.Ok(ForViewer(op, await BuildPalletDetailAsync(pallet)));
     }
 
     public async Task<PackingResult<PackingPalletDetailDto>> AddCartonToPalletAsync(

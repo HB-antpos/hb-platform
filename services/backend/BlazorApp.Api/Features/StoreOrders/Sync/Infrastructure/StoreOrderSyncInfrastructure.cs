@@ -326,10 +326,11 @@ internal sealed class StoreOrderSyncInfrastructure : IStoreOrderSyncInfrastructu
 
             await ExecuteInsertInBatchesAsync(ordersToInsert, WriteBatchSize);
             // 入库状态现在由分店在本地点入库、撤销入库来改，HQ 的旧值不能盖回来。
+            // 来源（总部配货）只有本地有，HQ 那边没有这一列，同样不能被盖成空。
             foreach (var batch in ordersToUpdate.Chunk(WriteBatchSize))
             {
                 await _db.Updateable(batch.ToList())
-                    .IgnoreColumns(order => order.InboundStatus)
+                    .IgnoreColumns(order => new { order.InboundStatus, order.SourceType })
                     .ExecuteCommandAsync();
             }
             await ExecuteInsertInBatchesAsync(detailsToInsert, WriteBatchSize);

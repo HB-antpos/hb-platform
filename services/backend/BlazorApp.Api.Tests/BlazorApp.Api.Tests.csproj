@@ -60,6 +60,10 @@
     <Compile Include="StoreInventorySqlServerTests.cs" />
     <Compile Include="StoreInventoryWorkerTests.cs" />
     <Compile Include="PackBlankCartonTests.cs" />
+    <Compile Include="PackingTransferStockTests.cs" />
+    <Compile Include="PackingSetChildrenTests.cs" />
+    <Compile Include="StoreAllocationTests.cs" />
+    <Compile Include="StoreAllocationSqlServerTests.cs" />
     <Compile Include="PackingAccessServiceTests.cs" />
     <Compile Include="TemporaryAccessServiceTests.cs" />
     <Compile Include="TemporaryAccessGrantServiceTests.cs" />
