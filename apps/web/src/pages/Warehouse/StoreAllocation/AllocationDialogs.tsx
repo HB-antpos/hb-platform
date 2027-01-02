@@ -78,9 +78,12 @@ export function ConfirmDialog({ open, lines, stores, submitting, onSubmit, onCan
       cancelText={t('warehouseUi.storeAllocation.confirm.cancel')}
       okButtonProps={{ disabled: tooMany || lines.length === 0 }}
       confirmLoading={submitting}
-      // 正在提交时不让关：关掉再点一次会以为没提交。
+      // 正在提交时不让关：关掉再点一次会以为没提交；关掉之后表格又能改数，生成成功时清草稿会把这期间新填的一起清掉。
+      // 关掉它有四条路，都要关上：右上角、点遮罩、Esc（keyboard）、「取消」。
+      // 一次配的店和商品多时，提交要等上一阵才回来，这期间很容易顺手按一下 Esc。
       closable={!submitting}
       maskClosable={!submitting}
+      keyboard={!submitting}
       cancelButtonProps={{ disabled: submitting }}
       onOk={() => onSubmit(remarks)}
       onCancel={onCancel}
