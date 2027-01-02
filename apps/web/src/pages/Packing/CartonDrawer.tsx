@@ -11,6 +11,8 @@ import {
   listPackCartonEvents,
   reopenPackCarton,
   setPackCartonLocation,
+  undoDispatchPackCarton,
+  undoReceivePackCarton,
   updatePackCartonHeader,
   voidPackCarton,
 } from '../../services/packingService'
@@ -22,6 +24,8 @@ import LocationSelect from './LocationSelect'
 import type { PackDestinationValue } from './packingLogic'
 import {
   canDispatchCarton,
+  canUndoDispatchAt,
+  canUndoReceiveAt,
   cartonStateKind,
   destinationPlaceName,
   destinationToRequest,
@@ -34,6 +38,7 @@ import {
   EventList,
   PackLabelPreview,
   ReceivedPlace,
+  SetChildrenNote,
   StateTag,
   showPackingError,
   usePackingPage,
@@ -45,7 +50,10 @@ interface CartonDrawerProps {
   onClose: () => void
 }
 
-/** 箱详情抽屉：明细、操作记录、改去向、设置存放位置、发出、补打标签、重新开箱、作废；在路上或已被对方签收的只读。 */
+/**
+ * 箱详情抽屉：明细、操作记录、改去向、设置存放位置、发出、补打标签、重新开箱、作废；在路上或已被对方签收的只读。
+ * 启用了库存的分店另有「撤销发出」「撤销签收」（接口说可以、这个账号在这里能重新开箱时才显示）。
+ */
 export default function CartonDrawer({ cartonGuid, onClose }: CartonDrawerProps) {
   const { t } = useTranslation()
   const { ownerCode, canReopen, notifyChanged, openPallet } = usePackingPage()
@@ -120,7 +128,12 @@ export default function CartonDrawer({ cartonGuid, onClose }: CartonDrawerProps)
         title: t('packingUi.columns.product'),
         dataIndex: 'productName',
         ellipsis: true,
-        render: (value: string | null, record) => value || record.productCode,
+        render: (value: string | null, record) => (
+          <>
+            {value || record.productCode}
+            <SetChildrenNote item={record} t={t} />
+          </>
+        ),
       },
       {
         title: t('packingUi.columns.itemNumber'),
@@ -148,6 +161,8 @@ export default function CartonDrawer({ cartonGuid, onClose }: CartonDrawerProps)
   // 已封箱、在自己手里、不在托盘上：可以设置存放位置（在托盘上的箱位置跟随托盘）。
   const canSetLocation = Boolean(carton && isSealed && !readOnly && !carton.palletGuid)
   const placeName = carton ? destinationPlaceName(carton.destination) : null
+  const canUndoDispatch = Boolean(carton && canUndoDispatchAt(carton, ownerCode, canReopen))
+  const canUndoReceive = Boolean(carton && canUndoReceiveAt(carton, ownerCode, canReopen))
 
   return (
     <Drawer
@@ -175,6 +190,26 @@ export default function CartonDrawer({ cartonGuid, onClose }: CartonDrawerProps)
                 <Button danger disabled={acting}>
                   {t('packingUi.action.void')}
                 </Button>
+              </Popconfirm>
+            ) : null}
+            {canUndoDispatch ? (
+              <Popconfirm
+                title={t('packingUi.confirm.undoDispatchCarton')}
+                okText={t('common.confirm')}
+                cancelText={t('common.cancel')}
+                onConfirm={() => act(() => undoDispatchPackCarton(carton.cartonGuid), t('packingUi.message.cartonDispatchUndone'))}
+              >
+                <Button disabled={acting}>{t('packingUi.action.undoDispatch')}</Button>
+              </Popconfirm>
+            ) : null}
+            {canUndoReceive ? (
+              <Popconfirm
+                title={t('packingUi.confirm.undoReceiveCarton')}
+                okText={t('common.confirm')}
+                cancelText={t('common.cancel')}
+                onConfirm={() => act(() => undoReceivePackCarton(carton.cartonGuid), t('packingUi.message.cartonReceiveUndone'))}
+              >
+                <Button disabled={acting}>{t('packingUi.action.undoReceive')}</Button>
               </Popconfirm>
             ) : null}
             {isSealed && !readOnly && canReopen ? (

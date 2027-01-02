@@ -6,6 +6,7 @@ import { createContext, useContext, useMemo } from 'react'
 import { readPackingError } from '../../services/packingService'
 import type {
   PackCarrier,
+  PackCartonItem,
   PackDestination,
   PackEvent,
   PackIncoming,
@@ -13,7 +14,7 @@ import type {
   PackOwner,
 } from '../../types/packing'
 
-import { destinationKind, destinationPlaceName, formatPackTime } from './packingLogic'
+import { destinationKind, destinationPlaceName, formatPackTime, setChildParts } from './packingLogic'
 import type { PackStateKind } from './packingLogic'
 import { PACK_LABEL_CSS, PACK_LABEL_HEIGHT_PX, PACK_LABEL_WIDTH_PX, buildLocationLabelHtml, buildPackLabelHtml } from './packLabel'
 import type { LocationLabelFields, PackLabelFields } from './packLabel'
@@ -147,9 +148,36 @@ function eventActionLabel(action: number, t: TFunction): string {
       return t('packingUi.event.dispatched')
     case 11:
       return t('packingUi.event.received')
+    case 12:
+      return t('packingUi.event.dispatchUndone')
+    case 13:
+      return t('packingUi.event.receiveUndone')
     default:
       return t('packingUi.event.other')
   }
+}
+
+/**
+ * 套装那一行商品名下面的一行小字：这几件分到了哪些子项、还有几件按整套算。
+ * 只有启用了库存的分店装套装时接口才给子项；其它情况什么都不显示，和原来一样。
+ */
+export function SetChildrenNote({ item, t }: { item: Pick<PackCartonItem, 'quantity' | 'children' | 'unassignedQuantity'>; t: TFunction }) {
+  const parts = setChildParts(item)
+  if (parts.length === 0) {
+    return null
+  }
+  const text = parts
+    .map((part) =>
+      part.label === null
+        ? t('packingUi.setChildren.whole', { quantity: part.quantity })
+        : t('packingUi.setChildren.child', { name: part.label, quantity: part.quantity }),
+    )
+    .join(' · ')
+  return (
+    <span className="wh-packing-set-children" title={text}>
+      {t('packingUi.setChildren.label')} {text}
+    </span>
+  )
 }
 
 export function EventList({ events, t }: { events: PackEvent[]; t: TFunction }) {

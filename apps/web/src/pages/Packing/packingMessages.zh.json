@@ -121,7 +121,9 @@
       "cartonItems": "箱明细",
       "removeCarton": "移出",
       "dispatch": "发出",
-      "dispatchPallet": "发出托盘"
+      "dispatchPallet": "发出托盘",
+      "undoDispatch": "撤销发出",
+      "undoReceive": "撤销签收"
     },
     "confirm": {
       "voidCarton": "作废这只箱？箱内明细将不再计入。",
@@ -132,7 +134,11 @@
       "dispatchCarton": "把这只箱发往「{{name}}」？发出后对方扫码签收，这边不能再修改。",
       "dispatchPallet": "把这个托盘发往「{{name}}」？发出后对方扫码签收，这边不能再修改。",
       "deactivateLocation": "停用位置「{{name}}」？停用后不能再选它，已放在这里的箱不受影响。",
-      "removeCarton": "把 {{no}} 移出托盘？"
+      "removeCarton": "把 {{no}} 移出托盘？",
+      "undoDispatchCarton": "撤销这只箱的发出？箱回到这里存放，这次发出记的库存会一并冲回。",
+      "undoDispatchPallet": "撤销这个托盘的发出？整托回到这里存放，这次发出记的库存会一并冲回。",
+      "undoReceiveCarton": "撤销这只箱的签收？箱回到「在路上」、还给发出方，这次签收记的库存会一并冲回。",
+      "undoReceivePallet": "撤销这个托盘的签收？整托回到「在路上」、还给发出方，这次签收记的库存会一并冲回。"
     },
     "message": {
       "destinationSaved": "去向已更新",
@@ -147,7 +153,11 @@
       "cartonDispatched": "已发出，等对方签收",
       "palletDispatched": "托盘已发出，等对方签收",
       "locationSaved": "存放位置已更新",
-      "locationItemSaved": "存放位置已保存"
+      "locationItemSaved": "存放位置已保存",
+      "cartonDispatchUndone": "已撤销发出，箱回到这里存放",
+      "palletDispatchUndone": "已撤销发出，托盘回到这里存放",
+      "cartonReceiveUndone": "已撤销签收，箱回到在路上",
+      "palletReceiveUndone": "已撤销签收，托盘回到在路上"
     },
     "note": {
       "reopenCarton": "需要增减商品时先「重新开箱」，再到打包台扫这只箱的箱号接着装；箱号不变，会记下开箱人和时间。",
@@ -171,7 +181,14 @@
       "other": "其他",
       "empty": "暂无操作记录",
       "dispatched": "发出",
-      "received": "签收"
+      "received": "签收",
+      "dispatchUndone": "撤销发出",
+      "receiveUndone": "撤销签收"
+    },
+    "setChildren": {
+      "label": "子项",
+      "child": "{{name}} ×{{quantity}}",
+      "whole": "整套 ×{{quantity}}"
     },
     "pallets": {
       "addCartonPlaceholder": "扫描或输入箱号，把已封的箱放上本托盘",

@@ -244,6 +244,12 @@
   font-size: 12px;
 }
 
+/* 总部配货生成的单：小字那一行前面的来源标记。 */
+.store-order-list-table .wh-orders-source-hq {
+  color: #1677ff;
+  font-weight: 500;
+}
+
 .store-order-list-table .wh-orders-ellipsis,
 .store-order-list-table .wh-orders-store-name {
   overflow: hidden;
