@@ -2685,6 +2685,305 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 分店盘点五张表_可重复执行不丢数据_一个区域一张进行中的单_重复录入和登记写不进去_取消过的授权不加回_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> ErrorAsync(string sql) =>
+            (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, sql))).Number;
+        Assert.Equal(53370, await ErrorAsync(StoreStocktakeSchema.VerifySql));
+
+        // 生产的顺序：第 1 批的表先在，里面已经有启用过的店；再跑这一条。
+        await ExecuteNonQueryAsync(main, StoreInventorySchema.ApplySql);
+        var db = databases.CreateMainContext().Db;
+        var at = new DateTime(2027, 1, 1, 3, 30, 0);
+        await db.Insertable(new StoreStockSetting
+        {
+            StoreCode = "1013", IsEnabled = true, EnabledDate = new DateTime(2026, 12, 15), AutoReceiveInvoiceDays = 7,
+            CreatedAtUtc = at, UpdatedAtUtc = at, UpdatedByName = "Amy",
+        }).ExecuteCommandAsync();
+        await ExecuteNonQueryAsync(main, StoreStocktakeSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreStocktakeSchema.VerifySql);
+
+        db.CodeFirst.InitTables<SysPermission, SysRolePermission, Role>();
+        Assert.Equal(53375, await ErrorAsync(StoreStocktakeSchema.VerifySql));
+        foreach (var name in new[] { "StoreManager", "Order", "WarehouseManager", "StoreStaff", "Admin" })
+        {
+            await db.Insertable(new Role { RoleGUID = name, RoleName = name, IsActive = true }).ExecuteCommandAsync();
+        }
+        await ExecuteNonQueryAsync(main, StoreStocktakeSchema.ApplySql);
+        async Task<string[]> GrantsAsync() =>
+            (await db.Queryable<SysRolePermission>().Where(grant => grant.PermissionCode.StartsWith("Inventory.")).ToListAsync())
+                .Select(grant => $"{grant.RoleGuid}:{grant.PermissionCode}:{grant.IsDeleted}")
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+        // 仓库经理不授（不替分店盘点）；店员不授：打卡上班后按角色自动可用，下班就收回。
+        Assert.Equal(
+            [
+                "Order:Inventory.Adjust:False", "Order:Inventory.Count:False",
+                "StoreManager:Inventory.Adjust:False", "StoreManager:Inventory.Count:False",
+            ],
+            await GrantsAsync());
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HBwebSysRolePermissions SET IsDeleted = 1 WHERE RoleGuid = N'Order';");
+
+        // 五个实体都真写一行，再重复执行两遍迁移。
+        await db.Insertable(new StoreStockArea
+        {
+            AreaGuid = "area-1", StoreCode = "1013", Name = "过道 3", SortOrder = 1, IsActive = true, DeactivatedAt = at, LastCountedAt = at,
+            LastCountGuid = "count-1", CreatedAtUtc = at, UpdatedAtUtc = at, UpdatedByName = "Lily",
+        }).ExecuteCommandAsync();
+        StoreStockCount Count(
+            string guid, string? area = "area-1", int status = StoreStockCountStatuses.InProgress, string counter = "u-lily") => new()
+        {
+            CountGuid = guid, StoreCode = "1013", AreaGuid = area, AreaName = "过道 3", Status = status, StartedAtUtc = at, StartedAt = at,
+            CounterUserGuid = counter, CounterName = "Lily", OverQuantity = 1.25m, UpdatedAtUtc = at,
+        };
+        await db.Insertable(Count("count-1")).ExecuteCommandAsync();
+        StoreStockCountLine Line(string guid, string setCodeId = "") => new()
+        {
+            LineGuid = guid, CountGuid = "count-1", StoreCode = "1013", AreaGuid = "area-1", ProductCode = "P1", SetCodeId = setCodeId,
+            ShelfQuantity = 10m, BoxQuantity = 24m, BoxCount = 2, CountedAt = at, CountedAtUtc = at, CountedByName = "Lily", AreaClosedAt = at,
+            SalesBeforeOnDay = 1m, SalesAfterOnDay = 2m, OtherAreaQuantity = 3m, OtherAreaDetail = "[]", CountedQuantity = 37m,
+            SystemQuantity = 38m, SystemSource = StoreStockSources.Predicted, SystemCountedAt = at, PredictedQuantity = 38m,
+            PredictedConfidence = StoreStockConfidences.Credible, Difference = -1m, UnitCost = 2.1234m,
+            EntriesJson = new string('x', 9000), CreatedAtUtc = at, UpdatedAtUtc = at,
+        };
+        await db.Insertable(Line("line-1")).ExecuteCommandAsync();
+        StoreStockCountUnclaimed Unclaimed(string guid, string entryId) => new()
+        {
+            UnclaimedGuid = guid, CountGuid = "count-1", StoreCode = "1013", Code = "9300000000000", Quantity = 3m, PhotoKey = "k", Note = "n",
+            Status = StoreStockUnclaimedStatuses.Pending, EntryId = entryId, CreatedAtUtc = at, CreatedByName = "Lily",
+        };
+        await db.Insertable(Unclaimed("u-1", "entry-1")).ExecuteCommandAsync();
+        StoreStockAdjustment Adjustment(string guid, string requestId, string setCodeId = "") => new()
+        {
+            AdjustmentGuid = guid, StoreCode = "1013", MovementType = StoreStockMovementTypes.WriteOff, ProductCode = "P1", SetCodeId = setCodeId,
+            Quantity = 2m, Reason = StoreStockAdjustReasons.Damaged, Note = "n", PhotoKeys = "a\nb", UnitCost = 1.2345m, OccurredAtUtc = at,
+            EffectiveAt = at, OperatorUserGuid = "u-lily", OperatorName = "Lily", RequestId = requestId, MovementGuid = "m-1",
+        };
+        await db.Insertable(Adjustment("a-1", "request-1")).ExecuteCommandAsync();
+        await db.Updateable<StoreStockCountThreshold>().SetColumns(row => row.CountLargeQuantity == 5m).Where(row => row.StoreCode == "1013").ExecuteCommandAsync();
+        await ExecuteNonQueryAsync(main, StoreStocktakeSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreStocktakeSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreStocktakeSchema.VerifySql);
+
+        Assert.Equal("过道 3", (await db.Queryable<StoreStockArea>().SingleAsync()).Name);
+        Assert.Equal(1.25m, (await db.Queryable<StoreStockCount>().SingleAsync()).OverQuantity);
+        var line = await db.Queryable<StoreStockCountLine>().SingleAsync();
+        Assert.Equal((9000, 2.1234m, at), (line.EntriesJson!.Length, line.UnitCost!.Value, line.AreaClosedAt!.Value));
+        Assert.Equal("9300000000000", (await db.Queryable<StoreStockCountUnclaimed>().SingleAsync()).Code);
+        Assert.Equal(1.2345m, (await db.Queryable<StoreStockAdjustment>().SingleAsync()).UnitCost);
+        // 第 1 批的设置行原样还在，新列改过的值也没丢；第 1 批的门禁照样过。
+        Assert.Equal(new DateTime(2026, 12, 15), (await db.Queryable<StoreStockSetting>().SingleAsync()).EnabledDate);
+        var threshold = await db.Queryable<StoreStockCountThreshold>().SingleAsync();
+        Assert.Equal((5m, null), (threshold.CountLargeQuantity, threshold.CountLargeAmount));
+        await ExecuteNonQueryAsync(main, StoreInventorySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreInventorySchema.VerifySql);
+        // 标了删除的授权行，重跑迁移不会再插一条；权限码也只有一份。
+        Assert.Contains("Order:Inventory.Count:True", await GrantsAsync());
+        Assert.Equal(2, await ScalarIntAsync(
+            main, "SELECT COUNT(*) FROM dbo.HbwebSysPermissions WHERE Code IN (N'Inventory.Count', N'Inventory.Adjust');"));
+
+        async Task<int> DuplicateAsync<T>(T row) where T : class, new() =>
+            Assert.IsType<SqlException>((await Assert.ThrowsAnyAsync<Exception>(
+                () => db.Insertable(row).ExecuteCommandAsync())).GetBaseException()).Number;
+        // 一个区域第二张进行中的单写不进去，提交过的不受限制；单品盘点（不分区域）是每人一张。
+        Assert.Equal(2601, await DuplicateAsync(Count("count-2")));
+        await db.Insertable(Count("count-3", status: StoreStockCountStatuses.Submitted)).ExecuteCommandAsync();
+        await db.Insertable(Count("count-4", area: null)).ExecuteCommandAsync();
+        Assert.Equal(2601, await DuplicateAsync(Count("count-5", area: null)));
+        await db.Insertable(Count("count-5", area: null, status: StoreStockCountStatuses.Submitted)).ExecuteCommandAsync();
+        await db.Insertable(Count("count-6", area: null, counter: "u-sam")).ExecuteCommandAsync();
+        // 一张单里一格只有一行，套装不同子项各一行；同一次录入、同一次登记只有一条。
+        Assert.Equal(2601, await DuplicateAsync(Line("line-2")));
+        await db.Insertable(Line("line-3", "SET-01")).ExecuteCommandAsync();
+        Assert.Equal(2601, await DuplicateAsync(Unclaimed("u-2", "entry-1")));
+        Assert.Equal(2601, await DuplicateAsync(Adjustment("a-2", "request-1")));
+        await db.Insertable(Adjustment("a-3", "request-1", "SET-01")).ExecuteCommandAsync();
+        Assert.Equal(2601, await DuplicateAsync(new StoreStockArea { AreaGuid = "area-2", StoreCode = "1013", Name = "过道 3", CreatedAtUtc = at, UpdatedAtUtc = at }));
+
+        foreach (var (drift, error) in new[]
+        {
+            ("DROP INDEX UX_StoreStockCount_OpenArea ON dbo.StoreStockCount;", 53374),
+            ("DROP INDEX UX_StoreStockCount_OpenSingle ON dbo.StoreStockCount;", 53374),
+            ("DROP INDEX CX_StoreStockCountLine_Count_Product ON dbo.StoreStockCountLine;", 53373),
+            ("DROP INDEX IX_StoreStockCountLine_Store_Product ON dbo.StoreStockCountLine;", 53373),
+            ("DROP INDEX CX_StoreStockCount_Store_Started ON dbo.StoreStockCount;", 53373),
+            ("DROP INDEX UX_StoreStockAdjustment_Store_Request ON dbo.StoreStockAdjustment;", 53373),
+            ("ALTER TABLE dbo.StoreStockSetting DROP COLUMN CountLargeAmount;", 53371),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            Assert.Equal(error, await ErrorAsync(StoreStocktakeSchema.VerifySql));
+            await ExecuteNonQueryAsync(main, StoreStocktakeSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, StoreStocktakeSchema.VerifySql);
+        }
+        // 重算要读的列没带在索引里：几家店同时提交会互相等死，门禁要拦住。
+        await ExecuteNonQueryAsync(main, """
+            DROP INDEX IX_StoreStockCountLine_Store_Product ON dbo.StoreStockCountLine;
+            CREATE INDEX IX_StoreStockCountLine_Store_Product ON dbo.StoreStockCountLine (StoreCode, ProductCode, SetCodeId, CountedAt) INCLUDE (LineGuid);
+            """);
+        Assert.Equal(53373, await ErrorAsync(StoreStocktakeSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "DROP INDEX IX_StoreStockCountLine_Store_Product ON dbo.StoreStockCountLine;");
+        await ExecuteNonQueryAsync(main, StoreStocktakeSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreStockAdjustment ALTER COLUMN Note nvarchar(50) NULL;");
+        Assert.Equal(53371, await ErrorAsync(StoreStocktakeSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreStockAdjustment ALTER COLUMN Note nvarchar(300) NULL;");
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreStockCount DROP CONSTRAINT PK_StoreStockCount;");
+        Assert.Equal(53372, await ErrorAsync(StoreStocktakeSchema.VerifySql));
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 订货推荐八张表_可重复执行不丢数据_取消过的授权不加回_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> ErrorAsync(string sql) =>
+            (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, sql))).Number;
+        Assert.Equal(53380, await ErrorAsync(StoreReorderSchema.VerifySql));
+        // 权限表不存在时也能跑，补建以后门禁要拦住缺码。
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.VerifySql);
+
+        var db = databases.CreateMainContext().Db;
+        db.CodeFirst.InitTables<SysPermission, SysRolePermission, Role>();
+        Assert.Equal(53384, await ErrorAsync(StoreReorderSchema.VerifySql));
+        foreach (var name in new[] { "StoreManager", "Order", "WarehouseManager", "StoreStaff", "Admin" })
+        {
+            await db.Insertable(new Role { RoleGUID = name, RoleName = name, IsActive = true }).ExecuteCommandAsync();
+        }
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+        async Task<string[]> GrantsAsync() =>
+            (await db.Queryable<SysRolePermission>().Where(grant => grant.PermissionCode == "Inventory.Reorder").ToListAsync())
+                .Select(grant => $"{grant.RoleGuid}:{grant.IsDeleted}")
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+        // 只授店长和订货账号：店员靠打卡上班，总部靠「管理分店库存」。
+        Assert.Equal(["Order:False", "StoreManager:False"], await GrantsAsync());
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HBwebSysRolePermissions SET IsDeleted = 1 WHERE RoleGuid = N'Order';");
+
+        // 八个实体都真写一行（四位小数、日期列、两个空串的联合主键都用上），再重复执行两遍迁移。
+        var at = new DateTime(2027, 1, 2, 18, 0, 0);
+        var day = new DateTime(2027, 1, 3);
+        await db.Insertable(new StoreReorderSuggestion
+        {
+            StoreCode = "1013", ProductCode = "P1", SupplierCode = "112", RunDate = day, Status = StoreReorderStatuses.Due,
+            StockQuantity = 4m, StockSource = StoreStockSources.Counted, LastCountedAt = at, Sales28Days = 42m, LastYearSales28Days = 56m,
+            RecentDailySales = 1.5m, LastYearDailySales = 2m, YearOverYearRatio = 0.8333m, ForecastDailySales = 1.5833m,
+            CoverDays = 28, LeadSafetyDays = 14, DaysOfCover = 2.53m, OnOrderQuantity = 0m, OnOrderDate = day.AddDays(-3),
+            TargetQuantity = 44.33m, MinOrderQuantity = 12, SuggestedQuantity = 48, PurchasePrice = 2.5125m, RetailPrice = 9.99m, CreatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreReorderRun
+        {
+            StoreCode = "1013", RunDate = day, Status = StoreReorderRunStatuses.Succeeded, Trigger = StoreReorderRunTriggers.Scheduled,
+            AttemptCount = 1, StartedAtUtc = at, CompletedAtUtc = at.AddSeconds(3), DurationMs = 3000, SuggestionCount = 1, OpportunityCount = 1,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreReorderPlacedOrder
+        {
+            PlacedOrderGuid = "po-1", StoreCode = "1013", SupplierCode = "112", PlacedDate = day, ExpiresDate = day.AddDays(30),
+            Status = StoreReorderPlacedOrderStatuses.Open, LineCount = 1, TotalQuantity = 48m, Note = "电话下的单",
+            CreatedByUserGuid = "u-lily", CreatedByName = "Lily", CreatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreReorderPlacedOrderLine
+        {
+            LineGuid = "pol-1", PlacedOrderGuid = "po-1", StoreCode = "1013", ProductCode = "P1", Quantity = 48m, IsOpen = true,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new LocalSupplierReorderSetting
+        {
+            SupplierCode = "112", StoreCode = "", OrderCycleDays = 14, LeadTimeDays = 7, SafetyDays = 7, MinOrderAmount = 500m,
+            UpdatedByName = "Amy", UpdatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        // 供应商和分店都是空串的那一行放「别店好卖」的门槛。
+        await db.Insertable(new LocalSupplierReorderSetting
+        {
+            SupplierCode = "", StoreCode = "", OpportunityMinStores = 8, OpportunityMinAverageSales = 14m, OpportunityDismissDays = 90,
+            UpdatedByName = "Amy", UpdatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreReorderOpportunity
+        {
+            StoreCode = "1013", ProductCode = "X1", SupplierCode = "112", RunDate = day, Status = StoreReorderOpportunityStatuses.Recommended,
+            SellingStoreCount = 8, AverageStoreSales28Days = 42m, AverageStoreDailySales = 1.5m, StoreScaleFactor = 1.2m, CoverDays = 28,
+            MinOrderQuantity = 12, FirstOrderQuantity = 60, LastYearForwardRatio = 0.9512m, PurchasePrice = 2.5m, RetailPrice = 9.99m,
+            Rank = 1, CreatedAtUtc = at, UpdatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreReorderDismissal
+        {
+            DismissalGuid = "d-1", StoreCode = "1013", ProductCode = "X2", Reason = "卖不动", ExpiresDate = day.AddDays(90), IsActive = true,
+            CreatedByUserGuid = "u-lily", CreatedByName = "Lily", CreatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new ProductOrderInner
+        {
+            ProductCode = "P1", HistoryQuantity = 12, Source = ProductOrderInnerSources.SupplierInvoice, OrderLineCount = 5, MatchedLineCount = 3,
+            InvoiceLineCount = 5, ManualQuantity = 6, ManualByName = "Amy", ManualAtUtc = at, EffectiveQuantity = 6, UpdatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.VerifySql);
+
+        var suggestion = await db.Queryable<StoreReorderSuggestion>().SingleAsync();
+        Assert.Equal(
+            (day, 0.8333m, 1.5833m, 2.5125m, 44.33m, 48, at),
+            (suggestion.RunDate, suggestion.YearOverYearRatio!.Value, suggestion.ForecastDailySales, suggestion.PurchasePrice!.Value,
+                suggestion.TargetQuantity, suggestion.SuggestedQuantity, suggestion.LastCountedAt!.Value));
+        Assert.Equal(day.AddDays(-3), suggestion.OnOrderDate);
+        Assert.Equal(3000, (await db.Queryable<StoreReorderRun>().SingleAsync()).DurationMs);
+        Assert.Equal(day.AddDays(30), (await db.Queryable<StoreReorderPlacedOrder>().SingleAsync()).ExpiresDate);
+        Assert.True((await db.Queryable<StoreReorderPlacedOrderLine>().SingleAsync()).IsOpen);
+        Assert.Equal(2, await db.Queryable<LocalSupplierReorderSetting>().CountAsync());
+        var opportunity = await db.Queryable<StoreReorderOpportunity>().SingleAsync();
+        Assert.Equal((1.2m, 0.9512m, 60), (opportunity.StoreScaleFactor, opportunity.LastYearForwardRatio!.Value, opportunity.FirstOrderQuantity));
+        Assert.Equal(day.AddDays(90), (await db.Queryable<StoreReorderDismissal>().SingleAsync()).ExpiresDate);
+        Assert.Equal(6, (await db.Queryable<ProductOrderInner>().SingleAsync()).EffectiveQuantity);
+        // 管理员取消过的授权，重跑迁移不会加回来；权限码也只有一份。
+        Assert.Equal(["Order:True", "StoreManager:False"], await GrantsAsync());
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.HbwebSysPermissions WHERE Code = N'Inventory.Reorder';"));
+
+        // 一家店一个商品只有一行建议、一天只有一行重算记录。
+        async Task<int> DuplicateAsync(Func<Task> insert) =>
+            Assert.IsType<SqlException>((await Assert.ThrowsAnyAsync<Exception>(insert)).GetBaseException()).Number;
+        Assert.Equal(2627, await DuplicateAsync(() => db.Insertable(new StoreReorderSuggestion
+        {
+            StoreCode = "1013", ProductCode = "P1", SupplierCode = "112", RunDate = day, Status = StoreReorderStatuses.CanWait, CreatedAtUtc = at,
+        }).ExecuteCommandAsync()));
+        Assert.Equal(2627, await DuplicateAsync(() => db.Insertable(new StoreReorderRun
+        {
+            StoreCode = "1013", RunDate = day, Status = StoreReorderRunStatuses.Failed, Trigger = StoreReorderRunTriggers.Manual,
+            StartedAtUtc = at, CompletedAtUtc = at,
+        }).ExecuteCommandAsync()));
+
+        foreach (var drift in new[]
+        {
+            "DROP INDEX IX_StoreReorderSuggestion_Supplier ON dbo.StoreReorderSuggestion;",
+            "DROP INDEX IX_StoreReorderOpportunity_Supplier ON dbo.StoreReorderOpportunity;",
+            "DROP INDEX IX_StoreReorderPlacedOrder_Store ON dbo.StoreReorderPlacedOrder;",
+            "DROP INDEX IX_StoreReorderPlacedOrderLine_Order ON dbo.StoreReorderPlacedOrderLine;",
+            "DROP INDEX IX_StoreReorderPlacedOrderLine_Open ON dbo.StoreReorderPlacedOrderLine;",
+            "DROP INDEX IX_StoreReorderDismissal_Store_Product ON dbo.StoreReorderDismissal;",
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            Assert.Equal(53383, await ErrorAsync(StoreReorderSchema.VerifySql));
+            await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, StoreReorderSchema.VerifySql);
+        }
+        await ExecuteNonQueryAsync(main, "DELETE FROM dbo.HbwebSysPermissions WHERE Code = N'Inventory.Reorder';");
+        Assert.Equal(53384, await ErrorAsync(StoreReorderSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreReorderRun ALTER COLUMN ErrorMessage nvarchar(50) NULL;");
+        Assert.Equal(53381, await ErrorAsync(StoreReorderSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreReorderRun ALTER COLUMN ErrorMessage nvarchar(1000) NULL;");
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreReorderOpportunity ALTER COLUMN StoreScaleFactor decimal(18, 2) NOT NULL;");
+        Assert.Equal(53381, await ErrorAsync(StoreReorderSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreReorderOpportunity ALTER COLUMN StoreScaleFactor decimal(18, 4) NOT NULL;");
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.ProductOrderInner DROP CONSTRAINT PK_ProductOrderInner;");
+        Assert.Equal(53382, await ErrorAsync(StoreReorderSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "DROP TABLE dbo.StoreReorderDismissal;");
+        Assert.Equal(53380, await ErrorAsync(StoreReorderSchema.VerifySql));
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 收银屏消息五张表_可重复执行不丢数据_幂等键过滤唯一_权限码只入库一次_并识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

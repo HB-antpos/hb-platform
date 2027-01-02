@@ -17,6 +17,9 @@ internal sealed class StoreInventoryRecalculator(ISqlSugarClient db)
     /// <param name="Results">这几格现在有库存数据，以及每一步怎么算的。</param>
     internal sealed record ProductCalculation(StockProduct Product, IReadOnlyList<StockResult> Results);
 
+    /// <summary>还没提交的盘点行：哪个商品、盘了多少。</summary>
+    internal sealed record PendingCount(string ProductCode, StockCount Count);
+
     /// <summary>重算并写回。返回改动了几行。</summary>
     /// <param name="today">这家店的库存算到哪一天（分店当地日期）。</param>
     /// <param name="productCodes">空 = 整店。</param>
@@ -49,8 +52,39 @@ internal sealed class StoreInventoryRecalculator(ISqlSugarClient db)
     }
 
     /// <summary>
+    /// 只算不写：提交盘点之前的核对。pending 还没生效，当成已经提交来算；
+    /// 每一行那一刻的情形（实盘库存怎么加出来的、系统里是多少、差多少）在结果的 <see cref="StockResult.Counts"/> 里，按 LineGuid 找。
+    /// </summary>
+    public async Task<List<ProductCalculation>> PreviewCountsAsync(
+        StoreStockSetting setting, DateTime today, IReadOnlyCollection<PendingCount> pending, DateTime utcNow) =>
+        pending.Count == 0
+            ? []
+            : await ReviewCountsAsync(
+                setting,
+                today,
+                StoreInventoryReader.DistinctCodes(pending.Select(item => item.ProductCode)),
+                pending.Min(item => item.Count.At),
+                utcNow,
+                pending);
+
+    /// <summary>只算不写：从 since 那一刻起，每一次盘点那一刻的情形（当时别的区域还剩多少、系统里是多少）。</summary>
+    public async Task<List<ProductCalculation>> ReviewCountsAsync(
+        StoreStockSetting setting,
+        DateTime today,
+        IReadOnlyCollection<string> productCodes,
+        DateTime since,
+        DateTime utcNow,
+        IReadOnlyCollection<PendingCount>? pending = null)
+    {
+        var context = new StockContext(today.Date, setting.EnabledDate.Date, setting.IsNewStoreMode);
+        var existing = await _reader.LoadStocksAsync(setting.StoreCode, productCodes);
+        return await CalculateAsync(
+            setting.StoreCode, context, productCodes, existing, utcNow, pendingCounts: pending, countsSince: since);
+    }
+
+    /// <summary>
     /// 白天每半小时用：不是套装的商品只换掉「今天卖了几件」，不重读半年的销量。
-    /// 套装要先认出卖的是哪个子项，走按商品重算。
+    /// 套装要先认出卖的是哪个子项，今天盘过的要按小票时间把今天的销量切成盘点前、后两段，都走按商品重算。
     /// </summary>
     public async Task<int> ApplyTodaySalesAsync(string storeCode, DateTime today, DateTime utcNow)
     {
@@ -70,7 +104,7 @@ internal sealed class StoreInventoryRecalculator(ISqlSugarClient db)
         }
 
         var changed = new List<StoreStock>();
-        foreach (var row in rows)
+        foreach (var row in rows.Where(row => !(row.LastCountedAt >= today.Date)))
         {
             var quantity = sold.GetValueOrDefault(row.ProductCode);
             if (quantity != row.SalesToday)
@@ -90,10 +124,43 @@ internal sealed class StoreInventoryRecalculator(ISqlSugarClient db)
         IReadOnlyCollection<string>? productCodes,
         IReadOnlyList<StoreStock> existing,
         DateTime utcNow,
-        StockDocument? pending = null
+        StockDocument? pending = null,
+        IReadOnlyCollection<PendingCount>? pendingCounts = null,
+        DateTime? countsSince = null
     )
     {
+        var counts = await _reader.LoadCountsAsync(storeCode, productCodes, countsSince);
+        foreach (var (productCode, count) in pendingCounts ?? [])
+        {
+            if (!counts.TryGetValue(productCode, out var productCounts))
+            {
+                counts[productCode] = productCounts = [];
+            }
+            productCounts.Add(count);
+        }
         var movements = await _reader.LoadMovementsAsync(storeCode, context.WindowStart, productCodes);
+        var dailySales = await _reader.LoadSalesAsync(storeCode, context.WindowStart, context.Today, productCodes);
+        var dailySetSales = await _reader.LoadSetSalesAsync(storeCode, context.WindowStart, context.Today, productCodes);
+        // 上次盘点在半年以前的商品，实盘数要从那次一路减到现在，单独给它们多读一段；预测照旧只看半年。
+        // 新店从启用日开始记，启用日之前的盘点不作数，没有这一段。
+        var longCounted = context.IsNewStoreMode
+            ? []
+            : counts.Where(product => product.Value.Any(count => count.At.Date < context.WindowStart)).ToList();
+        if (longCounted.Count > 0)
+        {
+            var from = longCounted.Min(product => product.Value.Min(count => count.At)).Date;
+            var through = context.WindowStart.AddDays(-1);
+            var longCodes = longCounted.Select(product => product.Key).ToList();
+            movements.AddRange((await _reader.LoadMovementsAsync(storeCode, from, longCodes))
+                .Where(movement => movement.EffectiveAt < context.WindowStart));
+            dailySales.AddRange(await _reader.LoadSalesAsync(storeCode, from, through, longCodes));
+            dailySetSales.AddRange(await _reader.LoadSetSalesAsync(storeCode, from, through, longCodes));
+        }
+        // 盘点差异那种流水只是给人看的记录：实盘数已经是新的起点，再加一遍就重了。
+        movements.RemoveAll(movement => movement.MovementType == StoreStockMovementTypes.CountAdjustment);
+        // 撤销产生的反向记录不算库存，被撤销的那笔也不算，等于从没发生过。只有货真的又走了的，留给盘过的商品用（见 IsGoodsMoved）。
+        var goodsMoved = movements.Where(movement => movement.IsReversal && IsGoodsMoved(movement)).ToList();
+        movements.RemoveAll(movement => movement.IsReversal);
         var lines = context.IsNewStoreMode
             ? []
             : await LoadPredictionLinesAsync(storeCode, context, productCodes, movements, pending);
@@ -102,33 +169,43 @@ internal sealed class StoreInventoryRecalculator(ISqlSugarClient db)
             ?? StoreInventoryReader.DistinctCodes(
                 lines.Select(line => line.ProductCode)
                     .Concat(movements.Select(movement => movement.ProductCode))
+                    .Concat(counts.Keys)
                     .Concat(existing.Where(row => row.IsActive).Select(row => row.ProductCode)));
         var products = await _reader.LoadProductsAsync(codes);
 
         var linesByProduct = lines.ToLookup(line => line.ProductCode!, StringComparer.OrdinalIgnoreCase);
         var movementsByProduct = movements.ToLookup(movement => movement.ProductCode, StringComparer.OrdinalIgnoreCase);
+        var goodsMovedByProduct = goodsMoved.ToLookup(movement => movement.ProductCode, StringComparer.OrdinalIgnoreCase);
         var existingByProduct = existing.ToLookup(row => row.ProductCode, StringComparer.OrdinalIgnoreCase);
-        var salesByProduct = (await _reader.LoadSalesAsync(storeCode, context.WindowStart, context.Today, productCodes))
-            .ToLookup(sale => sale.ProductCode, StringComparer.OrdinalIgnoreCase);
-        var setSalesByProduct = (await _reader.LoadSetSalesAsync(storeCode, context.WindowStart, context.Today, productCodes))
-            .ToLookup(sale => sale.ProductCode, StringComparer.OrdinalIgnoreCase);
+        var salesByProduct = dailySales.ToLookup(sale => sale.ProductCode, StringComparer.OrdinalIgnoreCase);
+        var setSalesByProduct = dailySetSales.ToLookup(sale => sale.ProductCode, StringComparer.OrdinalIgnoreCase);
         var zone = await StoreInventoryTime.GetZoneAsync(db, storeCode);
 
         var result = new List<ProductCalculation>();
         foreach (var product in products.Values.Where(product => !product.IsOpenItem))
         {
             var productMovements = movementsByProduct[product.ProductCode].ToList();
+            var movedBack = goodsMovedByProduct[product.ProductCode].ToList();
+            var cameAndWent = movedBack
+                .Select(movement => movement.ReversesMovementGuid)
+                .OfType<string>()
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var flows = productMovements
-                .Where(movement => !movement.IsReversed)
+                .Where(movement => !movement.IsReversed || cameAndWent.Contains(movement.MovementGuid))
                 .Select(movement => new StockFlow(
                     movement.SetCodeId,
                     movement.EffectiveAt,
                     movement.Quantity,
-                    StoreStockCalculator.IsReceiptType(movement.MovementType)))
+                    StoreStockCalculator.IsReceiptType(movement.MovementType),
+                    CountOnly: movement.IsReversed))
+                // 反向的那笔按多了还是少了分进出，「怎么算出来的」里才不会写成进货 −24。
+                .Concat(movedBack.Select(movement => new StockFlow(
+                    movement.SetCodeId, movement.EffectiveAt, movement.Quantity, IsReceipt: movement.Quantity > 0m, CountOnly: true)))
                 .Concat(linesByProduct[product.ProductCode].SelectMany(line =>
                     product.ResolveSlots(line.Barcode)
                         .Select(slot => new StockFlow(slot, line.Document.EffectiveDate, line.Quantity, IsReceipt: true))));
             var slots = BuildSlots(product, productMovements, existingByProduct[product.ProductCode].ToList(), utcNow, zone);
+            var productCounts = counts.GetValueOrDefault(product.ProductCode);
             var results = product.IsSet
                 ? StoreStockCalculator.Calculate(
                     context,
@@ -140,16 +217,27 @@ internal sealed class StoreInventoryRecalculator(ISqlSugarClient db)
                     setSalesByProduct[product.ProductCode]
                         .Where(sale => sale.SetCodeId.Length == 0)
                         .SelectMany(sale => SetSaleCandidates.Parse(sale.CandidatesJson)
-                            .Select(group => new StockUnresolvedSale(sale.SalesDate, group.SetCodeIds, group.Quantity))))
+                            .Select(group => new StockUnresolvedSale(sale.SalesDate, group.SetCodeIds, group.Quantity))),
+                    productCounts)
                 : StoreStockCalculator.Calculate(
                     context,
                     slots,
                     flows,
-                    salesByProduct[product.ProductCode].Select(sale => new StockSale(string.Empty, sale.Date, sale.Quantity)));
+                    salesByProduct[product.ProductCode].Select(sale => new StockSale(string.Empty, sale.Date, sale.Quantity)),
+                    counts: productCounts);
             result.Add(new ProductCalculation(product, results));
         }
         return result;
     }
+
+    /// <summary>
+    /// 撤销的时候货是不是真的又动了：入库以「货退回去了」撤的，货来过、后来走了；调货撤回的，箱子跟着回去了。
+    /// 入库之后盘过的商品，实盘数里已经有（调出的是已经没有）这批货，撤销那一刻要再减（加）一次。
+    /// 别的撤销（点错单、数量不对、登记错）只是把记录改对，实盘数本来就是对的，不动它。
+    /// </summary>
+    private static bool IsGoodsMoved(StoreStockMovement reversal) =>
+        reversal.MovementType is StoreStockMovementTypes.TransferIn or StoreStockMovementTypes.TransferOut
+        || reversal.Reason == StoreStockUndoReasons.GoodsReturned;
 
     /// <summary>
     /// 老分店参与预测的单据行：启用日之前的、没入过库的。启用日起的单据入库了才算数（那时看流水，不看单据）。
@@ -273,15 +361,16 @@ internal sealed class StoreInventoryRecalculator(ISqlSugarClient db)
             ProductCode = before?.ProductCode ?? productCode,
             SetCodeId = before?.SetCodeId ?? result.SetCodeId,
             Source = result.Source,
-            BaselineQuantity = 0m,
+            BaselineQuantity = result.BaselineQuantity,
             BaselineAt = result.BaselineAt,
             MovementQuantity = result.MovementQuantity,
             SalesQuantity = result.SalesQuantity,
             OpeningQuantity = result.OpeningQuantity,
             SalesToday = result.SalesToday,
+            PredictedQuantity = result.PredictedQuantity,
             PredictedConfidence = result.Confidence,
             UnresolvedSalesQuantity = result.UnresolvedSalesQuantity,
-            LastCountedAt = before?.LastCountedAt,
+            LastCountedAt = result.LastCountedAt,
             LastReceivedAt = result.LastReceivedAt,
             LastReceivedQuantity = result.LastReceivedQuantity,
             Sales28Days = result.Sales28Days,

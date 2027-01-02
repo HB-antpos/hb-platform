@@ -140,16 +140,16 @@ async function parseResponse<T>(response: Response): Promise<T> {
 async function rawFetch<T>(url: string, options: RequestOptions = {}): Promise<{ response: Response; payload: T }> {
   const { method = 'GET', params, data, headers, signal, cache } = options
   const requestUrl = buildRequestUrl(url, params)
-  const isFormDataBody = typeof FormData !== 'undefined' && data instanceof FormData
+  // FormData 要由浏览器自己补 multipart boundary，Blob（直接传一张照片）用它自己的类型：两种都原样发，不能写 JSON 头。
+  const isRawBody = data instanceof FormData || data instanceof Blob
   const response = await fetch(requestUrl, {
     method,
     credentials: 'include',
     headers: {
-      // FormData 必须交给浏览器/运行时自动补 multipart boundary，不能手动写 JSON 头。
-      ...(data && !isFormDataBody ? { 'Content-Type': 'application/json' } : {}),
+      ...(data && !isRawBody ? { 'Content-Type': 'application/json' } : {}),
       ...headers,
     },
-    body: data ? (isFormDataBody ? data : JSON.stringify(data)) : undefined,
+    body: data ? (isRawBody ? data : JSON.stringify(data)) : undefined,
     signal,
     cache,
   })

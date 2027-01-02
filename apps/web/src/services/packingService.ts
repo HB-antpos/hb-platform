@@ -137,6 +137,16 @@ export async function voidPackCarton(cartonGuid: string) {
   return unwrapApiData(await request.post<ApiResponse<PackCartonDetail>>(cartonUrl(cartonGuid, '/void')))
 }
 
+/** 撤销发出：箱从「在路上」回到发出方存放，跟着发出记的库存流水写一条反向的。只有启用了库存的分店有。 */
+export async function undoDispatchPackCarton(cartonGuid: string) {
+  return unwrapApiData(await request.post<ApiResponse<PackCartonDetail>>(cartonUrl(cartonGuid, '/undo-dispatch')))
+}
+
+/** 撤销签收：箱回到「在路上」、还给发出方，跟着签收记的库存流水写一条反向的。 */
+export async function undoReceivePackCarton(cartonGuid: string) {
+  return unwrapApiData(await request.post<ApiResponse<PackCartonDetail>>(cartonUrl(cartonGuid, '/undo-receive')))
+}
+
 /** 设置箱的存放位置（位置名称或位置条码）；传空清除。 */
 export async function setPackCartonLocation(cartonGuid: string, locationCode: string | null) {
   return unwrapApiData(
@@ -239,6 +249,16 @@ export async function reopenPackPallet(palletGuid: string) {
 
 export async function voidPackPallet(palletGuid: string) {
   return unwrapApiData(await request.post<ApiResponse<PackPalletDetail>>(palletUrl(palletGuid, '/void')))
+}
+
+/** 撤销整托发出：托盘上还没有箱被签收时才行。 */
+export async function undoDispatchPackPallet(palletGuid: string) {
+  return unwrapApiData(await request.post<ApiResponse<PackPalletDetail>>(palletUrl(palletGuid, '/undo-dispatch')))
+}
+
+/** 撤销整托签收：整托签收后原样存放（没开过托、托上的箱没动过）时才行。 */
+export async function undoReceivePackPallet(palletGuid: string) {
+  return unwrapApiData(await request.post<ApiResponse<PackPalletDetail>>(palletUrl(palletGuid, '/undo-receive')))
 }
 
 export async function setPackPalletLocation(palletGuid: string, locationCode: string | null) {

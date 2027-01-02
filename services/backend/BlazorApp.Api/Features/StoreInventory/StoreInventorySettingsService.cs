@@ -15,6 +15,12 @@ public sealed record StoreInventorySettingDto
 
     /// <summary>能不能在这家店入库和撤销；false = 只能看。</summary>
     public bool CanReceive { get; init; }
+
+    /// <summary>能不能在这家店盘点。</summary>
+    public bool CanCount { get; init; }
+
+    /// <summary>能不能在这家店登记自用、损耗、其它出入库。</summary>
+    public bool CanAdjust { get; init; }
     public bool IsEnabled { get; init; }
     public DateOnly? EnabledDate { get; init; }
     public bool IsNewStoreMode { get; init; }
@@ -250,6 +256,8 @@ internal sealed class StoreInventorySettingsService(SqlSugarContext context, Tim
             StoreCode = store.StoreCode,
             StoreName = store.StoreName,
             CanReceive = store.CanReceive,
+            CanCount = store.CanCount,
+            CanAdjust = store.CanAdjust,
             IsEnabled = setting?.IsEnabled ?? false,
             EnabledDate = setting == null ? null : DateOnly.FromDateTime(setting.EnabledDate),
             IsNewStoreMode = setting?.IsNewStoreMode ?? false,

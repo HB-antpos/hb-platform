@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-// 分店库存的接线契约：组件渲染不到的约定，读源码静态核对。
+// 分店库存的接线契约：组件渲染不到的约定，读源码静态核对。盘点、自用和损耗、预测校验三个子目录见 tabsContract.test.ts。
 
 const directory = 'src/pages/PosAdmin/StoreInventory'
 const read = (path: string) => readFileSync(resolve(path), 'utf8')
@@ -26,7 +26,16 @@ assert.ok(/\.canUndo/.test(sourceOf('ReceiptsTab.tsx')) && /\.canUndo/.test(sour
 
 // 保活：隐藏时不发请求，也不跟着别的页面的地址改状态。
 const page = sourceOf('index.tsx')
-assert.ok(page.includes('useKeepAliveContext()') && page.includes("active={active && query.tab === 'stocks'}") && page.includes("active={active && query.tab === 'receipts'}"))
+assert.ok(page.includes('useKeepAliveContext()'))
+const tabs = ['stocks', 'stocktake', 'receipts', 'adjustments', 'forecast']
+for (const tab of tabs) assert.ok(page.includes(`active={active && query.tab === '${tab}'}`), `${tab} 页签没轮到它时不能发请求`)
+assert.equal(page.split('key={store.storeCode}').length - 1, tabs.length, '换了分店，每个页签都要重新开始，不能还挂着上一家的数和草稿')
+// 没有启用库存的店：页签一个都不挂，新接口就一个都不会发（tabRequests.test.tsx 照这个接法测）。
+const enabledOnly = page.slice(page.indexOf('{store ? (\n        <div className="store-inventory-stack">'), page.indexOf('<ReceiptDrawer target={receipt}'))
+for (const tab of ['<StocktakeTab', '<AdjustmentsTab', '<ForecastTab']) {
+  assert.ok(enabledOnly.includes(tab) && page.split(tab).length === 2, `${tab}> 只能在有启用库存的店时出现`)
+}
+assert.ok(/\.\.\.\(canManage \? \[\{\s+key: 'forecast'/.test(page), '「预测校验」只给能管理分店库存的账号看')
 assert.ok(page.includes('location.pathname !== STORE_INVENTORY_PATH') && page.includes('{ replace: true }'))
 // 抽屉挂在页面外面，页面藏起来时不会跟着藏，每一个都要看 active；只转手 open 的由外层负责。
 const drawers = sources.flatMap(({ name, text }) => [...text.matchAll(/\bopen=\{([^}]*)\}/g)].map((match) => ({ name, open: match[1] })))

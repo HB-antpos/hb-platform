@@ -29,10 +29,10 @@ import type { Tr } from './text'
  * 商品写货号和名称、供应商写名称，不带内部编码；也不带进货价。
  */
 
-type ExportStore = Pick<StoreInventorySetting, 'storeCode' | 'storeName'>
+export type ExportStore = Pick<StoreInventorySetting, 'storeCode' | 'storeName'>
 
 /** 翻页期间后台可能刚好更新了库存，同一个商品会换到别的页：按编号去重。 */
-async function fetchAll<T>(
+export async function fetchAll<T>(
   pageSize: number,
   load: (page: number) => Promise<{ items: T[]; total: number }>,
   keyOf: (item: T) => string,
@@ -45,17 +45,17 @@ async function fetchAll<T>(
   }
 }
 
-function joined(parts: (string | null | undefined | false)[]): string {
+export function joined(parts: (string | null | undefined | false)[]): string {
   return parts.filter(Boolean).join(' · ')
 }
 
 /** 2027-01-01T14:30:00 → 2027-01-01 14:30 */
-function minuteOf(value: string | undefined): string | undefined {
+export function minuteOf(value: string | undefined): string | undefined {
   return value?.slice(0, 16).replace('T', ' ')
 }
 
 /** 整数不留小数点；带小数的最多两位。 */
-function countFormat(value: number | undefined): string {
+export function countFormat(value: number | undefined): string {
   return value === undefined || Number.isInteger(value) ? '#,##0' : '#,##0.##'
 }
 

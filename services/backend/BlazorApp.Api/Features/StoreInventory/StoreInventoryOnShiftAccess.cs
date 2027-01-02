@@ -38,7 +38,11 @@ internal sealed class StoreInventoryOnShiftAccess(
     /// <summary>鉴权处理器先用它挡掉绝大多数请求，不查库。改设置、看全部分店不在其中。</summary>
     public static bool IsOnShiftPermission(string permission) =>
         string.Equals(permission, Permissions.Inventory.View, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(permission, Permissions.Inventory.Receive, StringComparison.OrdinalIgnoreCase);
+        || string.Equals(permission, Permissions.Inventory.Receive, StringComparison.OrdinalIgnoreCase)
+        // 第 2 批：盘点、自用损耗和其它出入库，店员在班同样可用。
+        || string.Equals(permission, Permissions.Inventory.Count, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(permission, Permissions.Inventory.Adjust, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(permission, Permissions.Inventory.Reorder, StringComparison.OrdinalIgnoreCase);
 
     public async Task<bool> TryAuthorizeAsync(string userGuid, string permission)
     {

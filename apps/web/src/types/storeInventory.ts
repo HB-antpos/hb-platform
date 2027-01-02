@@ -100,8 +100,39 @@ export interface StockSummary {
   suppliers: StockSupplierOption[]
 }
 
-/** start 新店从 0 开始 / receipt 进货 / sales 卖出 / out 返仓等其它减少 */
-export type StockStepKind = 'start' | 'receipt' | 'sales' | 'out'
+/** 盘点时，同一个商品在别的区域上次盘到的，减掉之后卖的，还剩几件。 */
+export interface StocktakeOtherArea {
+  areaGuid: string
+  areaName?: string
+  countedAt: string
+  countedQuantity: number
+  /** 之后卖了几件（从它里面扣的） */
+  soldQuantity: number
+  /** 之后另外进出了几件：不知道放在哪个区域，没算进来；不为 0 要提醒把那个区域也盘一下 */
+  movedQuantity: number
+  remaining: number
+}
+
+/** 实盘数是怎么加出来的。 */
+export interface StockCountInfo {
+  countGuid?: string
+  /** 没有 = 单品盘点 */
+  areaName?: string
+  countedAt: string
+  countedByName?: string
+  shelfQuantity: number
+  boxQuantity: number
+  otherAreas: StocktakeOtherArea[]
+  countedQuantity: number
+  /** 盘点当天、盘点之前卖的：已经不在货架上，不再扣 */
+  soldBefore: number
+  /** 盘点那一刻照预测口径算的数；新店、半年内没有进货的没有 */
+  predictedQuantity?: number
+  predictedConfidence?: StockConfidence
+}
+
+/** start 新店从 0 开始 / count 盘点，从这一刻起以实盘数为准 / receipt 进货 / sales 卖出 / out 返仓等其它减少 */
+export type StockStepKind = 'start' | 'count' | 'receipt' | 'sales' | 'out'
 
 export interface StockStep {
   kind: StockStepKind
@@ -112,6 +143,8 @@ export interface StockStep {
   balance: number
   /** 这一段卖超了，从 0 接着往后算 */
   resetToZero: boolean
+  /** 盘点那一步才有 */
+  count?: StockCountInfo
 }
 
 export interface StockExplanation {
@@ -142,8 +175,18 @@ export interface StockQueryResult {
 
 export type ReceiptDocumentType = 'invoice' | 'order'
 export type ReceiveMethod = 'manual' | 'on-sign' | 'overdue'
-/** document-removed 不能选：库存关着的时候单据删了、退回或换了分店，重新打开时系统替它撤的 */
-export type UndoReason = 'wrong-document' | 'wrong-quantity' | 'goods-returned' | 'document-removed' | 'other'
+/**
+ * 撤销单据的原因。能选的只有前三个和 other；document-removed 是库存关着的时候单据删了、退回或换了分店，
+ * 重新打开时系统替它撤的；transfer-* 是调货那边撤销发出、撤销签收时记的。
+ */
+export type UndoReason =
+  | 'wrong-document'
+  | 'wrong-quantity'
+  | 'goods-returned'
+  | 'document-removed'
+  | 'transfer-dispatch-undone'
+  | 'transfer-receive-undone'
+  | 'other'
 
 export type StockMovementKind =
   | 'invoice'
@@ -157,6 +200,22 @@ export type StockMovementKind =
   | 'store-use'
   | 'write-off'
   | 'count'
+
+/** 手工登记的四种；只有 other-in 是加库存。 */
+export type StockAdjustmentKind = 'store-use' | 'write-off' | 'other-in' | 'other-out'
+
+/** 自用 cleaning、display、office、other / 损耗 damaged、expired、stolen、other / 其它入库 gift、no-document、other / 其它出库 return-to-supplier、other */
+export type StockAdjustmentReason =
+  | 'cleaning'
+  | 'display'
+  | 'office'
+  | 'damaged'
+  | 'expired'
+  | 'stolen'
+  | 'gift'
+  | 'no-document'
+  | 'return-to-supplier'
+  | 'other'
 
 export interface StockMovement {
   id: string
@@ -173,7 +232,8 @@ export interface StockMovement {
   method?: ReceiveMethod
   operatorName?: string
   isReversal: boolean
-  reason?: UndoReason
+  /** 同一个代码在不同 kind 里意思不一样：单据的是撤销原因，自用、损耗、其它出入库的是登记原因 */
+  reason?: UndoReason | StockAdjustmentReason
   note?: string
   isReversed: boolean
   /** 启用日之前的单据：没有入库，只参与预测 */
@@ -321,6 +381,10 @@ export interface StoreInventorySetting {
   storeCode: string
   storeName: string
   canReceive: boolean
+  /** 能不能在这家店盘点（网页上是作废盘点单、认领待认领的码） */
+  canCount: boolean
+  /** 能不能登记、撤销自用和损耗 */
+  canAdjust: boolean
   isEnabled: boolean
   enabledDate?: string
   /** 新店：从 0 开始按入库累加，不做预测 */

@@ -18,6 +18,8 @@
       "sortByOrderDate": "Sort by order date",
       "sortByOutboundDate": "Sort by outbound date",
       "sortOrderShort": "Order",
+      "hqAllocation": "HQ allocation",
+      "hqAllocationHint": "Head office created this order from Warehouse allocation; the store did not place it",
       "sortOutboundShort": "Outbound",
       "colQuantityVolume": "Qty · Volume",
       "sortByOrderAmount": "Sort by order amount",

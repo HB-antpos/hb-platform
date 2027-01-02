@@ -121,7 +121,9 @@
       "cartonItems": "Carton items",
       "removeCarton": "Remove",
       "dispatch": "Dispatch",
-      "dispatchPallet": "Dispatch pallet"
+      "dispatchPallet": "Dispatch pallet",
+      "undoDispatch": "Undo dispatch",
+      "undoReceive": "Undo receipt"
     },
     "confirm": {
       "voidCarton": "Void this carton? Its items will no longer count.",
@@ -132,7 +134,11 @@
       "dispatchCarton": "Send this carton to \"{{name}}\"? The receiver scans it to receive it and you can no longer edit it.",
       "dispatchPallet": "Send this pallet to \"{{name}}\"? The receiver scans it to receive it and you can no longer edit it.",
       "deactivateLocation": "Deactivate location \"{{name}}\"? It can no longer be chosen; cartons already there are not affected.",
-      "removeCarton": "Remove {{no}} from the pallet?"
+      "removeCarton": "Remove {{no}} from the pallet?",
+      "undoDispatchCarton": "Undo dispatching this carton? It goes back into storage here and the stock recorded for this dispatch is reversed.",
+      "undoDispatchPallet": "Undo dispatching this pallet? It goes back into storage here and the stock recorded for this dispatch is reversed.",
+      "undoReceiveCarton": "Undo receiving this carton? It goes back to in transit with the sender and the stock recorded for this receipt is reversed.",
+      "undoReceivePallet": "Undo receiving this pallet? It goes back to in transit with the sender and the stock recorded for this receipt is reversed."
     },
     "message": {
       "destinationSaved": "Destination updated",
@@ -147,7 +153,11 @@
       "cartonDispatched": "Dispatched. Waiting for the receiver",
       "palletDispatched": "Pallet dispatched. Waiting for the receiver",
       "locationSaved": "Storage location updated",
-      "locationItemSaved": "Location saved"
+      "locationItemSaved": "Location saved",
+      "cartonDispatchUndone": "Dispatch undone. The carton is back in storage here",
+      "palletDispatchUndone": "Dispatch undone. The pallet is back in storage here",
+      "cartonReceiveUndone": "Receipt undone. The carton is back in transit",
+      "palletReceiveUndone": "Receipt undone. The pallet is back in transit"
     },
     "note": {
       "reopenCarton": "To add or remove items, reopen the carton first, then scan its number at the packing station to continue. The carton number stays, and your name and the time are recorded.",
@@ -171,7 +181,14 @@
       "other": "Other",
       "empty": "No history yet",
       "dispatched": "Dispatched",
-      "received": "Received"
+      "received": "Received",
+      "dispatchUndone": "Dispatch undone",
+      "receiveUndone": "Receipt undone"
+    },
+    "setChildren": {
+      "label": "Set items",
+      "child": "{{name}} ×{{quantity}}",
+      "whole": "Whole set ×{{quantity}}"
     },
     "pallets": {
       "addCartonPlaceholder": "Scan or type a carton number to put a sealed carton on this pallet",

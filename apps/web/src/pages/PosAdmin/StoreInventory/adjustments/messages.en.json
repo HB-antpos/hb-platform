@@ -1,0 +1,103 @@
+{
+  "storeStockAdjust": {
+    "record": "Record",
+    "filters": {
+      "kinds": "All types",
+      "reasonAll": "All reasons",
+      "range": "Dates",
+      "search": "Item no., barcode or name"
+    },
+    "summary": {
+      "title": "Totals",
+      "note": "By date and store. Undone records are left out",
+      "scope": "Stores included",
+      "thisStore": "This store",
+      "allStores": "All stores",
+      "pieces": "{{quantity}} pcs",
+      "records_one": "{{count}} record",
+      "records_other": "{{count}} records",
+      "missingCost_one": "{{count}} record has no cost price and is not in the value",
+      "missingCost_other": "{{count}} records have no cost price and are not in the value",
+      "noCost": "No cost price",
+      "none": "Nothing recorded",
+      "total": "Total"
+    },
+    "columns": {
+      "at": "Time",
+      "kind": "Type",
+      "quantity": "Qty",
+      "reason": "Reason",
+      "note": "Note",
+      "photos": "Photos",
+      "amount": "Value",
+      "operator": "Recorded by",
+      "undo": "Undo"
+    },
+    "reversed": "Undone",
+    "reversedBy": "{{time}} by {{name}}",
+    "photoOf": "Photo of {{product}}",
+    "empty": "No matching records",
+    "undo": {
+      "button": "Undo",
+      "title": "Undo this record?",
+      "description": "{{product}}, {{quantity}} pcs: this comes out of the totals and stock is put back. A reverse entry stays in the history.",
+      "done": "Undone"
+    },
+    "lookup": {
+      "placeholder": "Scan a barcode, or type an item no. or barcode and press Enter",
+      "find": "Find",
+      "searching": "Looking…",
+      "notFound": "No product with this item no. or barcode: {{code}}",
+      "notTracked": "This is an open item. Stock is not kept for open items",
+      "chooseProduct_one": "This code matches {{count}} product. Choose it to go on",
+      "chooseProduct_other": "This code matches {{count}} products. Choose one",
+      "choose": "Choose",
+      "caseCode": "This is a full carton barcode. Enter the total number of pcs below"
+    },
+    "form": {
+      "title": "Record store use, write-offs and other stock in or out",
+      "kind": "Type",
+      "kindHint": {
+        "storeUse": "Used up by the store itself. Taken off stock.",
+        "writeOff": "Damaged, expired or stolen. Taken off stock.",
+        "otherIn": "Goods that came without a supplier invoice or warehouse order. Added to stock.",
+        "otherOut": "For example, goods returned to a supplier. Taken off stock."
+      },
+      "product": "Product",
+      "quantity": "Quantity",
+      "itemQuantity": "Quantity of {{item}}",
+      "stockNow": "{{quantity}} in stock now",
+      "reason": "Reason",
+      "note": "Note",
+      "notePlaceholder": "Optional",
+      "photos": "Photos",
+      "photosHint": "Up to {{total}}, optional",
+      "addPhoto": "Add photo",
+      "removePhoto": "Remove photo {{index}}",
+      "photo": "Photo {{index}}",
+      "photoFailed": "Not saved",
+      "after": "Stock after this: {{before}} → {{after}}",
+      "statsOnly": "No stock figure for this product: recorded in the totals only, stock does not change",
+      "startsStock": "No stock figure for this product yet: it will have one after this",
+      "missing": {
+        "product": "Find the product first",
+        "quantity": "Enter a quantity",
+        "reason": "Choose a reason",
+        "photos": "Photos are still uploading",
+        "failedPhotos": "A photo was not saved. Remove it or add it again"
+      },
+      "submit": "Submit",
+      "close": "Close",
+      "done": "Recorded: {{kind}}, {{product}}, {{quantity}} pcs",
+      "next": "Ready for the next product",
+      "earlier": "Your last attempt had already been recorded as it was then: {{reason}}, {{quantity}} pcs. What you changed after that is not recorded. To change it, undo that record and enter it again.",
+      "unknown": "There was no reply, so this may or may not be recorded. Pressing Submit again will not record it twice. Before you close this, check whether it is in the list.",
+      "conflict": "Your last attempt had already been recorded and is in the list. What you have now is not recorded yet, so press Submit again."
+    },
+    "export": {
+      "reversedAt": "Undone at",
+      "reversedBy": "Undone by",
+      "photoCount": "Photos"
+    }
+  }
+}

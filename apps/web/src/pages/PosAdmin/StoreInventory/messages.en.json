@@ -10,7 +10,10 @@
     "noStoreForManager": "No store has stock turned on yet. Open \"Stock settings\" at the top right to start.",
     "tabs": {
       "stocks": "Stock",
-      "receipts": "Receiving"
+      "stocktake": "Stocktake",
+      "receipts": "Receiving",
+      "adjustments": "Store use & write-offs",
+      "forecast": "Estimate check"
     },
     "actions": {
       "refresh": "Refresh",
@@ -79,6 +82,12 @@
     "calc": {
       "title": "How this is worked out",
       "start": "Turned on {{date}}, starting from 0",
+      "counted": "Counted {{time}}: {{parts}}",
+      "plus": " + ",
+      "shelf": "shelf {{quantity}}",
+      "boxes": "stored cartons {{quantity}}",
+      "otherAreas": "other areas {{quantity}}",
+      "soldBefore": "{{quantity}} sold earlier that day had already left the shelf, so not taken off again",
       "receipt": "Received {{date}}",
       "out": "Returns and other reductions {{date}}",
       "sold": "Sold {{from}} to {{to}}",
@@ -94,7 +103,14 @@
       "accumulatedNote": "Added up from the day stock was turned on",
       "oversoldNote": "Sold more than received, needs checking",
       "none": "No deliveries in the last 6 months and never counted, so there is no stock figure.",
-      "retired": "Discontinued set items, stock kept but no longer updated: {{items}}"
+      "retired": "Discontinued set items, stock kept but no longer updated: {{items}}",
+      "comparison": "Estimate vs count",
+      "predictedThen": "Estimated {{quantity}}",
+      "countedQuantity": "Counted {{quantity}}",
+      "overestimated": "{{quantity}} too high",
+      "underestimated": "{{quantity}} too low",
+      "sameAsCounted": "Spot on",
+      "gapPercent": "{{percent}}%"
     },
     "movements": {
       "title": "History",
@@ -111,10 +127,14 @@
         "sale": "Sales",
         "unresolvedSale": "Sales, item unknown",
         "undo": "Receive undone",
+        "count": "Stocktake",
+        "voidCount": "Stocktake voided",
+        "undoAdjustment": "{{kind}} undone",
         "other": "Other"
       },
       "invoiceNo": "{{supplier}} invoice {{no}}",
       "orderNo": "Warehouse order {{no}}",
+      "singleCount": "Single-item count",
       "beforeEnabled": "Before stock was on, estimate only",
       "reversed": "Undone",
       "effectiveFrom": "Counts from {{date}}",
@@ -150,6 +170,26 @@
       "wrongQuantity": "Wrong quantity, will redo",
       "goodsReturned": "Goods sent back",
       "documentRemoved": "Document deleted, reopened or moved to another store",
+      "transferDispatchUndone": "Dispatch undone",
+      "transferReceiveUndone": "Sign-off undone",
+      "other": "Other"
+    },
+    "adjustKind": {
+      "storeUse": "Store use",
+      "writeOff": "Write-off",
+      "otherIn": "Other stock in",
+      "otherOut": "Other stock out"
+    },
+    "adjustReason": {
+      "cleaning": "Cleaning",
+      "display": "Display",
+      "office": "Office",
+      "damaged": "Damaged",
+      "expired": "Expired",
+      "stolen": "Stolen",
+      "gift": "Free goods",
+      "noDocument": "No paperwork",
+      "returnToSupplier": "Returned to supplier",
       "other": "Other"
     },
     "receipts": {
@@ -305,6 +345,22 @@
       "notReceived": "This document has not been received.",
       "orderNotCompleted": "This order is not completed yet.",
       "nothingToReceive": "There is nothing to receive.",
+      "undoDispatchFirst": "A carton from this order has already left the store, and stock went down when it did. Undo the dispatch in Packing first. If only the quantity is wrong, choose “Wrong quantity, will redo”.",
+      "notReady": "Stock is still being worked out for this store. Try again in a few minutes.",
+      "areaNotFound": "Area not found. It may have been deleted.",
+      "areaNameExists": "Another area already has this name, possibly one no longer in use. Choose another name.",
+      "areaInUse": "This area is being counted. Submit or void that count first.",
+      "countNotFound": "Count not found.",
+      "countNotOpen": "This count has already been submitted or voided.",
+      "countChanged": "This count has just changed. The page now shows the latest version, so check it and try again.",
+      "countEmpty": "Nothing has been counted yet.",
+      "countMissingUndecided": "Some products still need a choice: count as 0 or leave unchanged.",
+      "countLineInvalid": "Some products on this count no longer track stock. Remove them, then submit.",
+      "unclaimedNotFound": "This scanned code was not found.",
+      "adjustmentNotFound": "Record not found.",
+      "adjustmentConflict": "This was not recorded. Submit it again.",
+      "photoInvalid": "Photos must be JPG, PNG or WebP, up to 8 MB.",
+      "photoStorageFailed": "The photo was not saved. Try again.",
       "network": "Cannot connect. Try again.",
       "unknown": "That did not work. Try again."
     }

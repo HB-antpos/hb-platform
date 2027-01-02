@@ -13,6 +13,9 @@ import type {
   StockSource,
   StockStatusFilter,
 } from '../../../types/storeInventory'
+import { adjustmentParams, DEFAULT_ADJUSTMENT_FILTERS, parseAdjustmentFilters, type AdjustmentFilters } from './adjustments/filters'
+import { DEFAULT_FORECAST_FILTERS, forecastParams, parseForecastFilters, type ForecastFilters } from './forecastCheck/filters'
+import { DEFAULT_STOCKTAKE_FILTERS, parseStocktakeFilters, stocktakeParams, type StocktakeFilters } from './stocktake/filters'
 
 /**
  * 分店库存页的纯逻辑：地址栏参数、数字和日期怎么显示、套装展开、核对实收。不依赖 React、i18n 和 DOM。
@@ -30,7 +33,8 @@ export const WAREHOUSE_SUPPLIER_CODE = '200'
 
 // ---- 地址栏 ----
 
-export const STORE_INVENTORY_TABS = ['stocks', 'receipts'] as const
+/** forecast 只有能管理分店库存的账号看得到，页面拿到权限之后再把别人退回「库存」。 */
+export const STORE_INVENTORY_TABS = ['stocks', 'stocktake', 'receipts', 'adjustments', 'forecast'] as const
 export type StoreInventoryTab = (typeof STORE_INVENTORY_TABS)[number]
 
 const STOCK_SOURCES: readonly StockSource[] = ['counted', 'accumulated', 'predicted', 'none']
@@ -62,7 +66,10 @@ export interface StoreInventoryQuery {
   tab: StoreInventoryTab
   storeCode?: string
   stocks: StockFilters
+  stocktake: StocktakeFilters
   receipts: ReceiptFilters
+  adjustments: AdjustmentFilters
+  forecast: ForecastFilters
 }
 
 export const DEFAULT_STOCK_FILTERS: StockFilters = { keyword: '', sort: 'cover', descending: false }
@@ -99,6 +106,9 @@ export function parseStoreInventorySearch(search: string): StoreInventoryQuery {
         keyword,
       }
       : DEFAULT_RECEIPT_FILTERS,
+    stocktake: tab === 'stocktake' ? parseStocktakeFilters(params) : DEFAULT_STOCKTAKE_FILTERS,
+    adjustments: tab === 'adjustments' ? parseAdjustmentFilters(params) : DEFAULT_ADJUSTMENT_FILTERS,
+    forecast: tab === 'forecast' ? parseForecastFilters(params) : DEFAULT_FORECAST_FILTERS,
   }
 }
 
@@ -107,6 +117,7 @@ export function serializeStoreInventoryQuery(query: StoreInventoryQuery): string
   const put = (key: string, value: string | undefined) => {
     if (value) params.set(key, value)
   }
+  const putAll = (values: Record<string, string | undefined>) => Object.entries(values).forEach(([key, value]) => put(key, value))
   put('store', query.storeCode)
   if (query.tab === 'stocks') {
     const { supplierCode, source, status, keyword, sort, descending } = query.stocks
@@ -116,12 +127,18 @@ export function serializeStoreInventoryQuery(query: StoreInventoryQuery): string
     put('q', keyword)
     put('sort', sort === DEFAULT_STOCK_FILTERS.sort ? undefined : sort)
     put('desc', descending ? '1' : undefined)
-  } else {
+  } else if (query.tab === 'receipts') {
     const { documentType, status, range, keyword } = query.receipts
     put('type', documentType)
     put('status', status)
     put('days', range === DEFAULT_RECEIPT_FILTERS.range ? undefined : String(range))
     put('q', keyword)
+  } else if (query.tab === 'stocktake') {
+    putAll(stocktakeParams(query.stocktake))
+  } else if (query.tab === 'adjustments') {
+    putAll(adjustmentParams(query.adjustments))
+  } else {
+    putAll(forecastParams(query.forecast))
   }
   return params.toString()
 }
@@ -138,6 +155,39 @@ export function formatQuantity(value: number | null | undefined): string {
 /** 进出数量：+24、−20。 */
 export function formatSigned(value: number): string {
   return value > 0 ? `+${formatQuantity(value)}` : formatQuantity(value)
+}
+
+const moneyFormat = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' })
+
+/** 按进货价算的金额：$71.30，负数用「−」。 */
+export function formatMoney(value: number): string {
+  return moneyFormat.format(value).replace('-', '−')
+}
+
+/** 占百分之几；不到 1% 的不写成 0%，没满的不写成 100%。没有分母的算不出。 */
+export function percentOf(part: number, total: number): string | null {
+  if (total <= 0) return null
+  const percent = (part / total) * 100
+  if (percent > 0 && percent < 1) return '<1%'
+  return `${percent < 100 ? Math.min(99, Math.round(percent)) : 100}%`
+}
+
+export interface ForecastGap {
+  /** over 多估 / under 少估 / same 一样 */
+  kind: 'over' | 'under' | 'same'
+  quantity: number
+  /** 差占实盘百分之几；实盘是 0 的算不出 */
+  percent: number | null
+}
+
+/** 预测和实盘差多少，以实盘为准。 */
+export function forecastGapOf(predicted: number, counted: number): ForecastGap {
+  const difference = round2(predicted - counted)
+  return {
+    kind: difference > 0 ? 'over' : difference < 0 ? 'under' : 'same',
+    quantity: Math.abs(difference),
+    percent: counted > 0 ? Math.round((Math.abs(difference) / counted) * 100) : null,
+  }
 }
 
 /** 日均：一位小数；卖得很慢的（不到 0.1）留两位，免得都显示成 0。 */
@@ -389,6 +439,22 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   DOCUMENT_NOT_RECEIVED: 'errors.notReceived',
   ORDER_NOT_COMPLETED: 'errors.orderNotCompleted',
   NOTHING_TO_RECEIVE: 'errors.nothingToReceive',
+  UNDO_DISPATCH_FIRST: 'errors.undoDispatchFirst',
+  INVENTORY_NOT_READY: 'errors.notReady',
+  COUNT_AREA_NOT_FOUND: 'errors.areaNotFound',
+  COUNT_AREA_NAME_EXISTS: 'errors.areaNameExists',
+  COUNT_AREA_IN_USE: 'errors.areaInUse',
+  COUNT_NOT_FOUND: 'errors.countNotFound',
+  COUNT_NOT_OPEN: 'errors.countNotOpen',
+  COUNT_CHANGED: 'errors.countChanged',
+  COUNT_EMPTY: 'errors.countEmpty',
+  COUNT_MISSING_UNDECIDED: 'errors.countMissingUndecided',
+  COUNT_LINE_INVALID: 'errors.countLineInvalid',
+  COUNT_UNCLAIMED_NOT_FOUND: 'errors.unclaimedNotFound',
+  ADJUSTMENT_NOT_FOUND: 'errors.adjustmentNotFound',
+  ADJUSTMENT_CONFLICT: 'errors.adjustmentConflict',
+  PHOTO_INVALID: 'errors.photoInvalid',
+  PHOTO_STORAGE_FAILED: 'errors.photoStorageFailed',
 }
 
 export type InventoryError = { kind: 'abort' } | { kind: 'error'; key: string; message: string | null }
@@ -398,12 +464,12 @@ interface RawError {
   payload?: { errorCode?: unknown; message?: unknown }
 }
 
-function errorCodeOf(error: unknown): string {
+export function errorCodeOf(error: unknown): string {
   const code = ((error ?? {}) as RawError).payload?.errorCode
   return typeof code === 'string' ? code : ''
 }
 
-/** 单据在别处被动过（别人刚入了库、撤了、改了、删了）：页面上这份已经不对，要重新取。 */
+/** 在别处被动过（别人刚入了库、撤了、作废了盘点单、改了区域）：页面上这份已经不对，要重新取。 */
 const CHANGED_ELSEWHERE: ReadonlySet<string> = new Set([
   'INVENTORY_NOT_ENABLED',
   'DOCUMENT_NOT_FOUND',
@@ -413,6 +479,14 @@ const CHANGED_ELSEWHERE: ReadonlySet<string> = new Set([
   'DOCUMENT_NOT_RECEIVED',
   'ORDER_NOT_COMPLETED',
   'NOTHING_TO_RECEIVE',
+  'COUNT_AREA_NOT_FOUND',
+  'COUNT_AREA_NAME_EXISTS',
+  'COUNT_AREA_IN_USE',
+  'COUNT_NOT_FOUND',
+  'COUNT_NOT_OPEN',
+  'COUNT_CHANGED',
+  'COUNT_UNCLAIMED_NOT_FOUND',
+  'ADJUSTMENT_NOT_FOUND',
 ])
 
 export function isChangedElsewhere(error: unknown): boolean {

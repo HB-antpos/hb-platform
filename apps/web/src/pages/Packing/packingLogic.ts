@@ -224,6 +224,58 @@ export function canDispatchCarton(carton: PackCartonSummary, viewerOwnerCode: st
   )
 }
 
+// ---- 撤销发出 / 撤销签收（启用了库存的分店才有）----
+
+interface PackUndoFlags {
+  ownerCode: string
+  canUndoDispatch?: boolean | null
+  canUndoReceive?: boolean | null
+}
+
+/**
+ * 这里能不能点「撤销发出」：箱 / 托盘的状态行不行由接口说了算（canUndoDispatch，没启用库存的店不会给）；
+ * 这里只再看两件事：它现在还在当前地点名下（在路上的货还算发出方的），这个账号在这里能重新开箱 / 开托。
+ */
+export function canUndoDispatchAt(item: PackUndoFlags, viewerOwnerCode: string, canReopen: boolean): boolean {
+  return item.canUndoDispatch === true && canReopen && sameCode(item.ownerCode, viewerOwnerCode)
+}
+
+/** 这里能不能点「撤销签收」：同上，签收后货归接收方，所以只有接收方这边有。 */
+export function canUndoReceiveAt(item: PackUndoFlags, viewerOwnerCode: string, canReopen: boolean): boolean {
+  return item.canUndoReceive === true && canReopen && sameCode(item.ownerCode, viewerOwnerCode)
+}
+
+// ---- 套装子项 ----
+
+export interface PackSetChildPart {
+  /** 子项编号；按整套算的那一份为 null。 */
+  setCodeId: string | null
+  /** 给人看的名字：货号优先，其次条码、子项编号；整套那一份为 null。 */
+  label: string | null
+  quantity: number
+}
+
+/**
+ * 套装这一行是怎么分的：分到各子项的件数（只列分到了的），最后是没分子项、按整套算的件数。
+ * 接口没给子项信息（没启用库存的店、不是套装）时返回空数组，界面什么都不多显示。
+ */
+export function setChildParts(item: Pick<PackCartonItem, 'quantity' | 'children' | 'unassignedQuantity'>): PackSetChildPart[] {
+  const children = item.children ?? []
+  if (children.length === 0) {
+    return []
+  }
+  const assigned = children
+    .filter((child) => child.quantity > 0)
+    .map((child) => ({
+      setCodeId: child.setCodeId,
+      label: child.itemNumber?.trim() || child.barcode?.trim() || child.setCodeId,
+      quantity: child.quantity,
+    }))
+  // 接口给了就用接口的；没给就自己减（不会小于 0）。
+  const whole = item.unassignedQuantity ?? Math.max(0, item.quantity - assigned.reduce((sum, part) => sum + part.quantity, 0))
+  return whole > 0 ? [...assigned, { setCodeId: null, label: null, quantity: whole }] : assigned
+}
+
 /** 托盘能不能发出：已封托、托盘上有箱、去向是其他分店 / 总仓。 */
 export function canDispatchPallet(pallet: PackPalletSummary, viewerOwnerCode: string): boolean {
   return (

@@ -19,7 +19,17 @@ internal static class StoreInventoryLock
         """;
 
     /// <returns>false = 等了一会儿还没轮到。</returns>
-    public static async Task<bool> TryAcquireAsync(ISqlSugarClient db, string storeCode, int timeoutMs = DefaultTimeoutMs)
+    public static Task<bool> TryAcquireAsync(ISqlSugarClient db, string storeCode, int timeoutMs = DefaultTimeoutMs) =>
+        AcquireAsync(db, $"StoreInventory:{storeCode.Trim().ToUpperInvariant()}", timeoutMs);
+
+    /// <summary>
+    /// 锁住一张盘点单：录数量、提交、作废同一时刻只有一处在改。录数量只拿这把、不拿分店锁，盘点时收银和入库都不受影响；
+    /// 提交和作废先拿它、再拿分店锁，顺序固定。
+    /// </summary>
+    public static Task<bool> TryAcquireCountAsync(ISqlSugarClient db, string countGuid) =>
+        AcquireAsync(db, $"StoreStockCount:{countGuid.Trim().ToUpperInvariant()}", DefaultTimeoutMs);
+
+    private static async Task<bool> AcquireAsync(ISqlSugarClient db, string resource, int timeoutMs)
     {
         if (!db.Ado.IsAnyTran())
         {
@@ -32,7 +42,7 @@ internal static class StoreInventoryLock
         }
         return await db.Ado.GetIntAsync(
             AcquireSql,
-            new SugarParameter("@resource", $"StoreInventory:{storeCode.Trim().ToUpperInvariant()}"),
+            new SugarParameter("@resource", resource),
             new SugarParameter("@timeoutMs", timeoutMs)) >= 0;
     }
 

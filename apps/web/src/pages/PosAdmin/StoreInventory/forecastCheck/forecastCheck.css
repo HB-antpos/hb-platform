@@ -1,0 +1,85 @@
+/* 「预测校验」页签（类名前缀 store-forecast-）。面板、表格、数字卡沿用 storeInventory.css 和 tabParts.css。 */
+
+.store-forecast-range {
+  width: 224px;
+}
+
+/* 五档分布：名称、条、数字各一格，名称和数字按最长的那个定宽，条按最多的那档等比 */
+.store-forecast-bands {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 14px 6px;
+  color: #475467;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  list-style: none;
+}
+
+.store-forecast-bands > li {
+  display: contents;
+}
+
+.store-forecast-bands i {
+  height: 18px;
+  border-radius: 3px;
+  background: #f2f4f7;
+}
+
+.store-forecast-bands em {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+
+.store-forecast-bands em.is-within {
+  background: #17b26a;
+}
+
+.store-forecast-bands em.is-near {
+  background: #fdb022;
+}
+
+.store-forecast-bands em.is-far {
+  background: #f04438;
+}
+
+.store-forecast-bands b {
+  color: #1f2430;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.store-forecast-note {
+  padding: 0 14px 12px;
+}
+
+.store-forecast-over {
+  color: #cf1322;
+}
+
+.store-forecast-verdict.is-trusted {
+  color: #237804;
+}
+
+.store-forecast-verdict.is-high {
+  color: #ad4e00;
+}
+
+.store-forecast-verdict.is-low {
+  color: #cf1322;
+}
+
+.store-forecast-verdict.is-few {
+  color: #667085;
+}
+
+@media (max-width: 767px) {
+  .store-forecast-range {
+    flex: 1;
+    width: auto;
+  }
+}
