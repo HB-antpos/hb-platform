@@ -16,6 +16,7 @@ import DepositsTab from './DepositsTab'
 import ExpensesTab from './ExpensesTab'
 import {
   chooseCashErrorText,
+  isStoreCashPath,
   parseCashSearch,
   resolveCashError,
   resolveCashFilters,
@@ -50,9 +51,12 @@ export default function StoreCashPage() {
   // 页面文案都在 storeCash.* 下；tr 只是少写前缀，键名由契约测试静态核对。
   const tr = useCallback<Tr>((key, params) => t(`storeCash.${key}`, params) as string, [t])
   const tf = useCallback<Tr>((key, params) => t(key, params) as string, [t])
-  const { active } = useKeepAliveContext()
+  const { active: groupActive } = useKeepAliveContext()
   const location = useLocation()
   const navigate = useNavigate()
+  // 「结算与现金」合并页的几个标签共用一个保活键：切到同组的别的标签（比如从这里后退到日结记录）时，
+  // 保活那一层还是激活的。要再看地址是不是本页，不然别的标签在前台时本页还算激活，详情抽屉会盖在别的标签上。
+  const active = groupActive && isStoreCashPath(location.pathname)
 
   const [query, setQuery] = useState<CashPageQuery>(() => parseCashSearch(location.search))
   const serialized = serializeCashQuery(query)

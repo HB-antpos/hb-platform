@@ -5,7 +5,7 @@ import StatusPill from '../../../components/listToolbar/StatusPill'
 import { useIsMobile } from '../../../hooks/useIsMobile'
 import { getCashDeposit, voidCashDeposit } from '../../../services/storeCashService'
 import type { CashDepositDetail } from '../../../types/storeCash'
-import { EMPTY_CELL, formatAud, formatStoreDateTime, isVoided } from './logic'
+import { detailOfOpen, EMPTY_CELL, formatAud, formatStoreDateTime, isVoided, type OpenedDetail } from './logic'
 import { Amount, LoadErrorAlert, type Tr } from './parts'
 import ReasonModal from './ReasonModal'
 import { useCashRequest } from './useCashRequest'
@@ -31,34 +31,47 @@ const THUMB_SIZE = 88
 export default function DepositDrawer({ target, timeZone, active, tr, errorText, onClose, onChanged }: DepositDrawerProps) {
   const isMobile = useIsMobile()
   const requestKey = target ? `${target.depositGuid}:${target.seq}` : null
-  const detailRequest = useCashRequest<CashDepositDetail>(
+  // 关上时 target 变空：还按最后打开的那一次显示，收起的动画里内容不会先空掉。
+  const [lastKey, setLastKey] = useState(requestKey)
+  if (requestKey !== null && requestKey !== lastKey) setLastKey(requestKey)
+  const shownKey = requestKey ?? lastKey
+  const detailRequest = useCashRequest<OpenedDetail<CashDepositDetail>>(
     requestKey,
-    (signal) => getCashDeposit(target?.depositGuid as string, signal),
+    // 取回来的详情带上它是哪一次打开取的，下面只认这一次的。
+    async (signal) => ({ key: requestKey as string, detail: await getCashDeposit(target?.depositGuid as string, signal) }),
     active && target !== null,
   )
   // 作废成功后直接用接口返回的新详情，不必再请求一次。
-  const [updated, setUpdated] = useState<CashDepositDetail | null>(null)
+  const [updated, setUpdated] = useState<OpenedDetail<CashDepositDetail> | null>(null)
   const [voidOpen, setVoidOpen] = useState(false)
+  // 作废请求在不在路上，记在抽屉这一层。页面被切走时抽屉里的内容（连确认弹窗）会被卸载，切回来弹窗是新的一份，
+  // 它自己记的「提交中」没了；不在这里记着传给它，提交还在路上就能再点一次确认。
+  const [voiding, setVoiding] = useState(false)
 
   useEffect(() => {
     setUpdated(null)
     setVoidOpen(false)
   }, [requestKey])
 
-  const detail = updated ?? detailRequest.data
+  // 只显示这一次打开取到的那一份。换了一条（或同一条关上再打开）、新的还没取到时，手上那份还是上一次的：
+  // 显示出来会让人以为是这一条，点「作废」作废的却是上一条。没取到之前显示加载中。
+  const detail = detailOfOpen(updated, shownKey) ?? detailOfOpen(detailRequest.data, shownKey)
   const loadError = detailRequest.error ? errorText(detailRequest.error) : null
   const voided = detail ? isVoided(detail) : false
 
   const submitVoid = async (reason: string) => {
-    if (!detail) return
+    if (!detail || shownKey === null) return
+    setVoiding(true)
     try {
       const result = await voidCashDeposit(detail.depositGuid, reason)
-      setUpdated(result)
+      setUpdated({ key: shownKey, detail: result })
       setVoidOpen(false)
       message.success(tr('void.success'))
       onChanged()
     } catch (error) {
       throw new Error(errorText(error) ?? tr('errors.unknown'))
+    } finally {
+      setVoiding(false)
     }
   }
 
@@ -66,11 +79,14 @@ export default function DepositDrawer({ target, timeZone, active, tr, errorText,
 
   return (
     <Drawer
-      open={target !== null}
+      // 抽屉挂在页面外面：页面被切走、或换到别的页签时要跟着收起来，不然会盖在别的页面上。切回来还在。
+      open={target !== null && active}
       width={isMobile ? '100%' : 600}
       title={detail ? tr('deposits.drawerTitle', { date: detail.depositDate }) : tr('deposits.drawerTitleLoading')}
       destroyOnHidden
-      onClose={onClose}
+      // 提交还在路上时不能关。这时按 Esc，确认弹窗不接（提交中不让关），会直接关到抽屉；
+      // 关了再打开同一条，晚到的结果对不上那一次打开，抽屉里就一直是作废之前的样子。
+      onClose={() => { if (!voiding) onClose() }}
       extra={(
         <Button
           icon={<ReloadOutlined />}
@@ -168,7 +184,9 @@ export default function DepositDrawer({ target, timeZone, active, tr, errorText,
       ) : null}
 
       <ReasonModal
-        open={voidOpen}
+        // 和抽屉一样，页面被切走时跟着收起来。
+        open={voidOpen && active}
+        busy={voiding}
         title={tr('void.depositTitle')}
         description={detail ? tr('void.depositDescription', { date: detail.depositDate, amount: formatAud(detail.totalAmount) }) : ''}
         fieldLabel={tr('void.reasonLabel')}

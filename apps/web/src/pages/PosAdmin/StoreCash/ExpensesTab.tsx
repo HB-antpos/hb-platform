@@ -77,11 +77,13 @@ export default function ExpensesTab({ context, filters, query, active, tr, tf, e
     (signal) => loadAll(signal),
     active,
   )
-  const result = listRequest.data
+  // 收银系统筛选后没有可看的分店时不取数。useCashRequest 手上留着的还是上一家店的数和上一次的错误，
+  // 都不算现在的，不显示。
+  const result = listQuery ? listRequest.data : null
   const items = useMemo(() => (result?.status === 'ok' ? result.items : []), [result])
   const summary = useMemo(() => summarizeExpenses(items), [items])
   const loading = listRequest.loading
-  const loadError = listRequest.error ? errorText(listRequest.error) : null
+  const loadError = listQuery && listRequest.error ? errorText(listRequest.error) : null
   const exporter = useCsvExport(tr, errorText)
 
   const openDrawer = useCallback((expenseGuid: string) => {
@@ -307,7 +309,14 @@ export default function ExpensesTab({ context, filters, query, active, tr, tf, e
           columns={columns}
           dataSource={items}
           scroll={{ x: 1150 }}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tr('expenses.empty')} /> }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={listQuery ? tr('expenses.empty') : tr('overview.emptyRegister')}
+              />
+            ),
+          }}
           rowClassName={(item) => {
             if (isVoided(item)) return 'store-cash-row-clickable store-cash-row-voided'
             return item.reviewStatus === 'Flagged' ? 'store-cash-row-clickable store-cash-row-flagged' : 'store-cash-row-clickable'

@@ -16,6 +16,7 @@ const deposits = read(`${directory}/DepositsTab.tsx`)
 const expenses = read(`${directory}/ExpensesTab.tsx`)
 const depositDrawer = read(`${directory}/DepositDrawer.tsx`)
 const expenseDrawer = read(`${directory}/ExpenseDrawer.tsx`)
+const reasonModal = read(`${directory}/ReasonModal.tsx`)
 const logic = read(`${directory}/logic.ts`)
 const csv = read(`${directory}/csv.ts`)
 const css = read(`${directory}/storeCash.css`)
@@ -66,6 +67,65 @@ for (const drawer of [depositDrawer, expenseDrawer]) {
   assert(drawer.includes('<Image.PreviewGroup>') && drawer.includes('loading="lazy"'), '存单 / 收据图片要懒加载并可放大翻页')
 }
 assert(deposits.includes('drawerSeqRef.current += 1') && expenses.includes('drawerSeqRef.current += 1'), '每次打开详情都重新取数据')
+
+// 详情抽屉：跟着页面收起；只显示这一次打开取到的那一份（不然换一条时先露出上一条，操作按钮也对着上一条）
+for (const drawer of [depositDrawer, expenseDrawer]) {
+  assert(drawer.includes('open={target !== null && active}'), '详情抽屉要跟着页面收起，不盖在别的页面上')
+  assert(
+    drawer.includes('detailOfOpen(updated, shownKey) ?? detailOfOpen(detailRequest.data, shownKey)'),
+    '详情抽屉只显示这一次打开取到的那一份',
+  )
+  assert(!drawer.includes('updated ?? detailRequest.data'), '不能直接显示手上留着的上一份详情')
+  assert(drawer.includes('const shownKey = requestKey ?? lastKey'), '关上时还按最后打开的那一次显示，收起的动画里内容不先空掉')
+}
+assert(depositDrawer.includes('open={voidOpen && active}') && expenseDrawer.includes('open={active}'), '确认弹窗也跟着页面收起')
+
+// 页面被切走时抽屉里的内容（连确认弹窗）会被卸载，切回来弹窗是新的一份：提交在不在路上由抽屉记着传进去，
+// 不然提交还在路上就能再点一次确认。
+assert(depositDrawer.includes('busy={voiding}') && expenseDrawer.includes('busy={submitting}'), '提交在不在路上由抽屉传给确认弹窗')
+assert(
+  /finally \{\s*setVoiding\(false\)/.test(depositDrawer) && /finally \{\s*setSubmitting\(false\)/.test(expenseDrawer),
+  '提交结束（成功或失败）都要收回「提交中」',
+)
+assert(reasonModal.includes('const submitting = submittingHere || busy'), '确认弹窗把外面传进来的「提交中」也算上')
+// 提交还在路上时不能关抽屉：这时按 Esc，确认弹窗不接，会直接关到抽屉；关了再开，晚到的结果就对不上那一次打开。
+assert(
+  depositDrawer.includes('if (!voiding) onClose()') && expenseDrawer.includes('if (!submitting) onClose()'),
+  '提交中不能关抽屉',
+)
+// 取回来的详情带的键必须就是传给钩子的那个键，不然永远对不上，一直显示加载中。
+for (const drawer of [depositDrawer, expenseDrawer]) {
+  assert(drawer.includes('key: requestKey as string'), '详情带的键要和查询键是同一个')
+}
+
+// 「结算与现金」合并页的几个标签共用一个保活键：切到同组别的标签时保活层还是激活的，要再看地址是不是本页，
+// 不然别的标签在前台时本页还算激活，详情抽屉会盖在别的标签上。
+assert(
+  page.includes('const { active: groupActive } = useKeepAliveContext()')
+    && page.includes('const active = groupActive && isStoreCashPath(location.pathname)'),
+  '同组别的标签在前台时，本页不算激活',
+)
+
+// 查询键为空（收银系统筛选后没有可看的分店）时不取数：手上留着的上一份数和上一次的错误都不算现在的
+assert(
+  overview.includes('noStoreInScope ? null : overviewRequest.data') && overview.includes('!noStoreInScope && overviewRequest.error'),
+  '总览：没有可看的分店时不显示上一次的数和错误',
+)
+assert(
+  daily.includes('requestKey === null ? null : dailyRequest.data') && daily.includes('requestKey !== null && dailyRequest.error'),
+  '按日明细：没有可看的分店时不显示、不导出上一家店的数，也不显示上一次的错误',
+)
+assert(
+  deposits.includes('storeCode ? listRequest.data : null') && deposits.includes('storeCode && listRequest.error'),
+  '存款：没有可看的分店时不显示上一家店的数和上一次的错误',
+)
+assert(
+  expenses.includes('listQuery ? listRequest.data : null') && expenses.includes('listQuery && listRequest.error'),
+  '支出：没有可看的分店时不显示上一家店的数和上一次的错误',
+)
+for (const source of [daily, deposits, expenses]) {
+  assert(source.includes("tr('overview.emptyRegister')"), '没有可看的分店时，空表格要说明是收银系统筛选没有分店')
+}
 
 // 导出：纯前端 CSV，带 BOM，分页拉全量有上限
 assert(csv.includes("CSV_BOM = '\\uFEFF'") && csv.includes('text/csv;charset=utf-8'), 'CSV 必须 UTF-8 带 BOM')

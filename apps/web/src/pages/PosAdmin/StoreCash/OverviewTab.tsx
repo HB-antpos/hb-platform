@@ -43,10 +43,11 @@ export default function OverviewTab({ context, filters, query, active, tr, tf, e
     (signal) => getCashOverview({ from: filters.from, to: filters.to, storeCodes }, signal),
     active,
   )
-  // 不取数时 useCashRequest 会留着上一次的结果，这里显式清空，避免显示筛选前的分店。
+  // 不取数时 useCashRequest 会留着上一次的结果（数和错误），这里显式清空，避免显示筛选前的分店，
+  // 也避免留着一条点「重试」没有反应的旧报错。
   const overview = noStoreInScope ? null : overviewRequest.data
   const loading = overviewRequest.loading
-  const loadError = overviewRequest.error ? errorText(overviewRequest.error) : null
+  const loadError = !noStoreInScope && overviewRequest.error ? errorText(overviewRequest.error) : null
   const exporter = useCsvExport(tr, errorText)
 
   const openingMissingCount = overview?.rows.filter((row) => row.openingMissing).length ?? 0

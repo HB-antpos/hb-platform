@@ -30,6 +30,15 @@ export const DEFAULT_T2_VISIBLE_DAYS = 14
 export const CASH_TABS = ['overview', 'daily', 'deposits', 'expenses'] as const
 export type CashTab = (typeof CASH_TABS)[number]
 
+/**
+ * 当前地址是不是本页。「结算与现金」合并页的几个标签共用一个保活键，保活那一层分不出在前台的是哪个标签，要靠地址。
+ * 末尾多余的斜杠不算差别，和合并页外壳匹配标签的口径一致（router/navGroupLogic 的 matchNavGroupTab）。
+ */
+export function isStoreCashPath(pathname: string): boolean {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  return normalized === STORE_CASH_PATH
+}
+
 // ---------------------------------------------------------------------------
 // 日期
 // ---------------------------------------------------------------------------
@@ -542,6 +551,25 @@ export function isReasonValid(text: string | null | undefined): boolean {
 /** 核对标记里只有「存疑」必须写说明。 */
 export function reviewNoteRequired(status: CashReviewStatus): boolean {
   return status === 'Flagged'
+}
+
+// ---------------------------------------------------------------------------
+// 详情抽屉
+// ---------------------------------------------------------------------------
+
+/** 一份详情，带着它是哪一次打开取到的（键 = 单号 + 第几次打开）。 */
+export interface OpenedDetail<T> {
+  key: string
+  detail: T
+}
+
+/**
+ * 详情抽屉只显示「这一次打开」取到的那一份。
+ * 换了一条（或同一条关上再打开）、新的还没取到时，手上那份还是上一次的：
+ * 显示出来会让人以为是这一条，点作废 / 核对，操作的却是上一条。
+ */
+export function detailOfOpen<T>(held: OpenedDetail<T> | null | undefined, openKey: string | null): T | null {
+  return held && openKey !== null && held.key === openKey ? held.detail : null
 }
 
 // ---------------------------------------------------------------------------
