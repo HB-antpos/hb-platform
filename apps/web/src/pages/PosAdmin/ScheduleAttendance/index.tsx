@@ -3066,7 +3066,7 @@ export default function ScheduleAttendancePage() {
               ) : null}
             </div>
           ) : null}
-          {/* 拖拽托盘：5 个固定常用班次，拖到某一天会打开排班弹窗（已预选这一天和这个时段） */}
+          {/* 拖拽托盘：6 个固定常用班次，拖到某一天会打开排班弹窗（已预选这一天和这个时段） */}
           {/* 手机触屏不能拖拽，托盘在手机上没用还会撑宽页面，不显示 */}
           {storeCode && access.canEditAttendanceSchedule && canEditSelectedStore && !phoneEnv.phone ? (
             <div className="sce-tray">

@@ -13,7 +13,7 @@ const readLocale = (language: string) =>
     scheduleManagement: Record<string, any>;
   };
 
-// 常用班次固定 5 个，默认 09:00–17:30，不再有旧的 QUICK_SHIFTS 与对应文案
+// 常用班次固定 6 个，默认 09:00–17:30，不再有旧的 QUICK_SHIFTS 与对应文案
 assert.ok(card.includes("SHIFT_PRESETS.map((shift) => ("), "编辑器里的常用班次来自固定常量");
 assert.ok(!card.includes("QUICK_SHIFTS"), "旧的常用班次常量应已移除");
 assert.ok(card.includes("startTime: DEFAULT_SHIFT.startTime") && card.includes("endTime: DEFAULT_SHIFT.endTime"), "新建班次默认时段取 DEFAULT_SHIFT");
