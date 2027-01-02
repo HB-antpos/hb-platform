@@ -344,22 +344,28 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
         Data.Db.Aop.OnLogExecuting = (sql, parameters) =>
             statements.Add((sql, (parameters ?? []).Select(parameter => parameter.Value).ToArray()));
 
-        Ok(await Orders().CreateOrdersAsync(Hana, Request(null, (Orion, "W1", 48m), (Inala, "W1", 48m), (never, "W1", 12m))));
+        var batch = Ok(await Orders().CreateOrdersAsync(Hana, Request(null, (Orion, "W1", 48m), (Inala, "W1", 48m), (never, "W1", 12m))));
 
         Data.Db.Aop.OnLogExecuting = (_, _) => { };
         var insertedAt = statements.FindLastIndex(statement => IsBatchOrderInsert(statement.Sql));
         var switchAt = statements.FindIndex(insertedAt, statement => statement.Sql.Contains(nameof(StoreStockSetting), StringComparison.Ordinal));
         Assert.True(switchAt > insertedAt);
         // 读开关之后的语句都是 Orion 的刷新。Inala（启用了但库存还没算出来）和从没启用的那家店，
-        // 店号没有再出现在任何一条语句里：既不在参数里，也不在拼进语句的清单里。
+        // 店号和它们那张配货单的单号都没有再出现在任何一条语句里：既不在参数里，也不在拼进语句的清单里。
+        // 单号也要看：读订单明细是按单号读的，语句里不带店号。
         var refresh = statements.Skip(switchAt + 1).ToList();
-        Assert.NotEmpty(refresh);
-        foreach (var storeCode in new[] { Inala, never })
+        bool Mentions((string Sql, object?[] Values) statement, string text) =>
+            statement.Sql.Contains($"'{text}'", StringComparison.Ordinal)
+            || statement.Values.Any(value => value is string parameter && parameter.Trim() == text);
+        foreach (var order in batch.Orders.Where(order => order.StoreCode != Orion))
         {
-            Assert.DoesNotContain(refresh, statement =>
-                statement.Sql.Contains($"'{storeCode}'", StringComparison.Ordinal)
-                || statement.Values.Any(value => value is string text && text.Trim() == storeCode));
+            Assert.DoesNotContain(refresh, statement => Mentions(statement, order.StoreCode) || Mentions(statement, order.OrderGuid));
         }
+        // 对照：Orion 的店号和单号是看得到的，上面「没出现」不是因为这样找找不到。
+        var orion = batch.Orders.Single(order => order.StoreCode == Orion);
+        Assert.Equal(2, batch.Orders.Count(order => order.StoreCode != Orion));
+        Assert.Contains(refresh, statement => Mentions(statement, Orion));
+        Assert.Contains(refresh, statement => Mentions(statement, orion.OrderGuid));
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), Row("W1"));
         Assert.Empty(Warnings());
     }
@@ -456,6 +462,118 @@ public sealed class StoreReorderAllocationSubmittedTests : IDisposable
         var entry = Assert.Single(_log.Entries);
         Assert.Equal((LogLevel.Warning, null), (entry.Level, entry.Exception));
         Assert.Equal((Untouched, Untouched), (Row("W1"), Row("W1", Inala)));
+    }
+
+    [Theory]
+    // 整批入口和单张订单入口走的是同一段。两种都不该再刷：库存被关了；库存要重新算（启用日改了，库存日期清空）。
+    [InlineData(true, "off")]
+    [InlineData(true, "not-calculated")]
+    [InlineData(false, "off")]
+    [InlineData(false, "not-calculated")]
+    public async Task 读完开关到拿到锁之间这家店的库存被关了或要重新算_拿着锁重读一遍_这家店到此为止(bool batch, string change)
+    {
+        Data.Enable(storeCode: Orion);
+        Data.Enable(storeCode: Inala);
+        AddWarehouseItem("W1", Orion, Inala);
+        await _db.RunAsync(Orion);
+        await _db.RunAsync(Inala);
+        var orionOrder = Data.AddOrder(Today, [("W1", 24m, null)], Orion, flowStatus: 1);
+        var inalaOrder = Data.AddOrder(Today, [("W1", 24m, null)], Inala, flowStatus: 1);
+        // Orion 的开关已经读过、正要读它这张单的明细（还没拿锁）的时候，总部从另一个请求改了它的库存设置。
+        var headOffice = Data.NewContext().Db;
+        var afterChange = new List<string>();
+        var changed = false;
+        Data.Db.Aop.OnLogExecuting = (sql, _) =>
+        {
+            if (changed)
+            {
+                afterChange.Add(sql);
+                return;
+            }
+            if (!sql.Contains(nameof(WareHouseOrderDetails), StringComparison.Ordinal))
+            {
+                return;
+            }
+            changed = true;
+            var setting = headOffice.Queryable<StoreStockSetting>().First(item => item.StoreCode == Orion);
+            if (change == "off")
+            {
+                setting.IsEnabled = false;
+            }
+            else
+            {
+                setting.StockDate = null;
+            }
+            headOffice.Updateable(setting).UpdateColumns(item => new { item.IsEnabled, item.StockDate }).ExecuteCommand();
+        };
+
+        if (batch)
+        {
+            await Listener().OrdersSubmittedAsync([(Orion, orionOrder), (Inala, inalaOrder)]);
+        }
+        else
+        {
+            await Listener().OrderSubmittedAsync(Orion, orionOrder);
+        }
+
+        Data.Db.Aop.OnLogExecuting = (_, _) => { };
+        Assert.True(changed);
+        // 改了之后 Orion 只多了一条语句：拿到锁后重读它的开关。发现不该刷，事务回滚，到此为止。
+        // 整批里下一家店从读它那张单的明细开始。
+        var reread = Assert.Single(afterChange.TakeWhile(sql => !sql.Contains(nameof(WareHouseOrderDetails), StringComparison.Ordinal)));
+        Assert.True(IsRead(reread));
+        Assert.Contains(nameof(StoreStockSetting), reread, StringComparison.Ordinal);
+        Assert.Equal(Untouched, Row("W1"));
+        // 不是出错：不记警告，连接上不留事务和限时令牌。
+        Assert.Empty(_log.Entries);
+        Assert.False(Data.Db.Ado.IsAnyTran());
+        Assert.Null(Data.Db.Ado.CancellationToken);
+        // 整批里排在后面的 Inala 照常刷到：缺 38、路上 24，还差 14 → 按 12 取整是 24。
+        Assert.Equal(batch ? (StoreReorderStatuses.Due, 24, 24m) : Untouched, Row("W1", Inala));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 读完开关到拿到锁之间库存又往后算了一天_按拿到锁时的那一天算已订未到(bool batch)
+    {
+        Data.Enable(storeCode: Orion);
+        AddWarehouseItem("W1", Orion);
+        await _db.RunAsync(Orion);
+        // 一张整 60 天前的旧单（12 个）：按清晨的库存日期还算在路上，再往后一天就超过 60 天、不算了。
+        Data.AddOrder(Today.AddDays(1 - StoreReorderRules.PendingDocumentMaxAgeDays), [("W1", 12m, null)], Orion, flowStatus: 1);
+        // 刚生成的这张单（12 个）哪一天都算。
+        var order = Data.AddOrder(Today, [("W1", 12m, null)], Orion, flowStatus: 1);
+        var headOffice = Data.NewContext().Db;
+        var changed = false;
+        Data.Db.Aop.OnLogExecuting = (sql, _) =>
+        {
+            if (changed || !sql.Contains(nameof(WareHouseOrderDetails), StringComparison.Ordinal))
+            {
+                return;
+            }
+            // 开关读过之后、拿锁之前，这家店的库存又往后算了一天。
+            changed = true;
+            var setting = headOffice.Queryable<StoreStockSetting>().First(item => item.StoreCode == Orion);
+            setting.StockDate = Today.AddDays(1);
+            headOffice.Updateable(setting).UpdateColumns(item => new { item.StockDate }).ExecuteCommand();
+        };
+
+        if (batch)
+        {
+            await Listener().OrdersSubmittedAsync([(Orion, order)]);
+        }
+        else
+        {
+            await Listener().OrderSubmittedAsync(Orion, order);
+        }
+
+        Data.Db.Aop.OnLogExecuting = (_, _) => { };
+        Assert.True(changed);
+        Assert.Empty(_log.Entries);
+        // 按新的一天：旧单不算了，路上只有刚生成的 12 个；缺 38，还差 26 → 按 12 取整是 36。
+        // （按读开关时的那一天算的话，两张单都算：路上 24、建议 24。）
+        Assert.Equal((StoreReorderStatuses.Due, 36, 12m), Row("W1"));
     }
 
     [Fact]

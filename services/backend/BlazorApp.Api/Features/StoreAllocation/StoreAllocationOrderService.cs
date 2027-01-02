@@ -206,7 +206,8 @@ internal sealed class StoreAllocationOrderService(
         // 走到这里整批已经提交、事务已经结束，要返回的结果也取好了。把这几家店订货推荐里这批商品当场刷新：
         // 它们从现在起算已订未到，分店当天不会照着推荐把总部已经配的货再订一遍。
         // 这一步自己不抛异常、不改上面的结果；没启用库存的店只读一下开关；整批一个总时限，到点就收手。
-        // 重复提交拿回第一次结果的那两条路不走这里：第一次生成时已经刷过（没刷上的等第二天清晨整店重算），重放保持只读。
+        // 重复提交拿回第一次结果的那两条路不走这里，重放保持只读：第一次生成时已经刷过；
+        // 没刷上的、上面取返回值失败而没来得及刷的，都等第二天清晨整店重算。
         await new StoreReorderOrderSubmittedListener(_db, timeProvider, logger)
             .OrdersSubmittedAsync(created.Orders.Select(order => ((string?)order.StoreCode, (string?)order.OrderGuid)).ToList());
         return StoreAllocationResult<StoreAllocationBatchDto>.Ok(created);

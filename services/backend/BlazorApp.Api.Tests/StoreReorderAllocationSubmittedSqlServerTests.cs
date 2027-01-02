@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Diagnostics;
 using BlazorApp.Api.Data.SchemaMigrations;
 using BlazorApp.Api.Features.StoreAllocation;
@@ -14,9 +15,10 @@ using static BlazorApp.Api.Tests.StoreInventoryTestDatabase;
 namespace BlazorApp.Api.Tests;
 
 /// <summary>
-/// 总部生成配货单之后的订货推荐刷新，在真实 SQL Server 上的两件事（SQLite 测不出来）：
+/// 总部生成配货单之后的订货推荐刷新，在真实 SQL Server 上的三件事（SQLite 测不出来）：
 /// - 刷新确实排在生成的事务提交之后：刷新在等别人的锁时，别的连接已经读得到这批配货单。
 /// - 时限是整批一个数：被别的事务挡住时，几家店加起来只等一个时限，不是每家各等一个。
+/// - 刷新到一半连接断了：不往外抛，不在这条连接上留下死掉的事务，后面的店和之后的语句照常。
 /// 口径在 <see cref="StoreReorderAllocationSubmittedTests"/>。
 /// </summary>
 [Trait("Category", "SQL")]
@@ -170,6 +172,65 @@ public sealed class StoreReorderAllocationSubmittedSqlServerTests : IDisposable
 
         Assert.Equal(2, log.Entries.Count);
         Assert.All(stores, store => Assert.Equal((StoreReorderStatuses.Due, 24, 24m), Row("W1", store)));
+    }
+
+    [StoreInventorySqlServerFact]
+    public async Task 整批刷新_真库上中途连接被数据库掐断_不往外抛_不留事务_后面的店和这条连接照常()
+    {
+        Data.Enable(storeCode: Orion);
+        Data.Enable(storeCode: Inala);
+        AddWarehouseItem("W1", Orion, Inala);
+        await _db.RunAsync(Orion);
+        await _db.RunAsync(Inala);
+        // 两家店各有一张刚生成的配货单：W1 24 个。
+        var orders = new[] { Orion, Inala }
+            .Select(store => ((string?)store, (string?)Data.AddOrder(Today, [("W1", 24m, null)], store, flowStatus: 1)))
+            .ToList();
+        var submitting = Data.NewContext().Db;
+        var log = new ReorderTestLogger();
+        // Orion 清单上的这一行正被别的事务改着：Orion 的刷新会卡在它上面。
+        var blocker = Data.NewContext().Db;
+        await blocker.Ado.BeginTranAsync();
+        await blocker.Updateable<StoreReorderSuggestion>()
+            .SetColumns(row => row.SuggestedQuantity == 99)
+            .Where(row => row.StoreCode == Orion && row.ProductCode == "W1")
+            .ExecuteCommandAsync();
+
+        var refreshing = Task.Run(() =>
+            new StoreReorderOrderSubmittedListener(submitting, Data.Clock, log, TimeSpan.FromSeconds(30)).OrdersSubmittedAsync(orders));
+        // 找到卡住的那个会话（就是刷新用的连接），让数据库把它掐断：相当于刷新到一半，到数据库的连接断了。
+        var admin = Data.NewContext().Db;
+        var session = 0;
+        for (var attempt = 0; attempt < 100 && session == 0; attempt++)
+        {
+            await Task.Delay(100);
+            session = await admin.Ado.GetIntAsync(
+                "SELECT ISNULL((SELECT TOP 1 session_id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0 AND database_id = DB_ID()), 0)");
+        }
+        Assert.NotEqual(0, session);
+        await admin.Ado.ExecuteCommandAsync($"KILL {session}");
+        await blocker.Ado.RollbackTranAsync();
+
+        // 不往外抛：调用它的「生成配货单」照常把已经取好的结果返回。
+        await refreshing.WaitAsync(TimeSpan.FromSeconds(20));
+
+        // 断掉的那家店只记一条带数据库异常的警告；死掉的事务和限时令牌都没留在这条连接上。
+        var entry = Assert.Single(log.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.IsAssignableFrom<DbException>(entry.Exception);
+        Assert.Contains(Orion, entry.Message, StringComparison.Ordinal);
+        Assert.False(submitting.Ado.IsAnyTran());
+        Assert.Null(submitting.Ado.CancellationToken);
+        // Orion 没刷上，留着清晨的数；排在它后面的 Inala 照常刷到：缺 38、路上 24，还差 14 → 按 12 取整是 24。
+        Assert.Equal(Untouched, Row("W1", Orion));
+        Assert.Equal((StoreReorderStatuses.Due, 24, 24m), Row("W1", Inala));
+
+        // 这条连接之后照常能用（返回结果之前还要在它上面查权限）：再来一次，Orion 也刷到了。
+        Assert.Equal(2, await submitting.Queryable<StoreStockSetting>().CountAsync(setting => setting.IsEnabled));
+        await new StoreReorderOrderSubmittedListener(submitting, Data.Clock, log).OrdersSubmittedAsync(orders);
+
+        Assert.Single(log.Entries);
+        Assert.Equal((StoreReorderStatuses.Due, 24, 24m), Row("W1", Orion));
     }
 
     /// <summary>订单号一个接一个地给，不重复。</summary>

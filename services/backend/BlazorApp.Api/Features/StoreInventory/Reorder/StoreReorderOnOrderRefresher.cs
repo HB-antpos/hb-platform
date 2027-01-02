@@ -291,11 +291,11 @@ internal sealed class StoreReorderOrderSubmittedListener(
         }
         for (var index = 0; index < pending.Count; index++)
         {
-            // 到时限了：收手，后面的店不再开始。
+            // 到时限了：收手，后面的店不再开始。Started 是已经轮到过的店数，其中没刷成的各自另有一条警告。
             if (deadline.IsCancellationRequested)
             {
                 logger.LogWarning(
-                    "配货单生成后订货推荐没刷完：到时限了，剩下的店等下次整店重算: Done={DoneCount}, Left={LeftCount}",
+                    "配货单生成后订货推荐没刷完：到时限了，剩下的店等下次整店重算: Started={StartedCount}, Left={LeftCount}",
                     index, pending.Count - index);
                 return;
             }
@@ -334,7 +334,7 @@ internal sealed class StoreReorderOrderSubmittedListener(
     /// <summary>一家已经启用库存、库存也算出来了的店：把这张单上的商品刷新一遍。</summary>
     private async Task RefreshStoreAsync(StoreStockSetting setting, string orderGuid)
     {
-        var stockDate = setting.StockDate!.Value;
+        var storeCode = setting.StoreCode;
         var productCodes = StoreInventoryReader.DistinctCodes(await db.Queryable<WareHouseOrderDetails>()
             .Where(line => line.OrderGUID == orderGuid && !line.IsDeleted && line.ProductCode != null)
             .Select(line => line.ProductCode)
@@ -347,24 +347,33 @@ internal sealed class StoreReorderOrderSubmittedListener(
         if (db.Ado.IsAnyTran())
         {
             logger.LogWarning(
-                "仓库订单提交后订货推荐没刷新：提交的事务还没结束: Store={StoreCode}, Order={OrderGuid}", setting.StoreCode, orderGuid);
+                "仓库订单提交（或配货单生成）后订货推荐没刷新：提交的事务还没结束: Store={StoreCode}, Order={OrderGuid}", storeCode, orderGuid);
             return;
         }
         await db.Ado.BeginTranAsync();
         try
         {
             // 整店重算正在写这家店时等它写完：它读已订未到的时候这张单可能还没提交，轮到这里再补上。
-            if (!await StoreReorderLock.TryAcquireAsync(db, setting.StoreCode, lockWaitMs))
+            if (!await StoreReorderLock.TryAcquireAsync(db, storeCode, lockWaitMs))
             {
                 await RollbackAsync();
                 logger.LogWarning(
-                    "仓库订单提交后订货推荐没刷新：这家店的订货推荐一直在重算，没等到: Store={StoreCode}, Order={OrderGuid}",
-                    setting.StoreCode, orderGuid);
+                    "仓库订单提交（或配货单生成）后订货推荐没刷新：这家店的订货推荐一直在重算，没等到: Store={StoreCode}, Order={OrderGuid}",
+                    storeCode, orderGuid);
+                return;
+            }
+            // 读开关到拿到锁之间可能隔了一阵（等别人的锁；一批配货单里排在后面的店，最多隔到整批的时限）：
+            // 这期间总部可能关了这家店的库存、改了启用日，库存也可能又往后算了一天。
+            // 拿着锁重读一遍、以这时候的为准，和整店重算一样；关了、库存要重新算的不刷。
+            if (await db.Queryable<StoreStockSetting>().FirstAsync(item => item.StoreCode == storeCode)
+                is not { IsEnabled: true, StockDate: { } stockDate } current)
+            {
+                await RollbackAsync();
                 return;
             }
             // 按库存算到的那一天算，和整店重算用的是同一天。
             await new StoreReorderOnOrderRefresher(db).RefreshAsync(
-                setting, stockDate.Date, timeProvider.GetUtcNow().UtcDateTime, productCodes);
+                current, stockDate.Date, timeProvider.GetUtcNow().UtcDateTime, productCodes);
             await db.Ado.CommitTranAsync();
         }
         catch
