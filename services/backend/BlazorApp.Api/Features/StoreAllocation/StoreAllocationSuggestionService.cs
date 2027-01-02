@@ -249,6 +249,8 @@ internal sealed class StoreAllocationSuggestionService(
         string StoreCode, ReorderParameters Days, IReadOnlyDictionary<string, OnOrder> OnOrder, IReadOnlySet<string> Delisted);
 
     /// <summary>一个没有库存数据的格子。</summary>
+    /// <param name="StoreCode">哪家店。</param>
+    /// <param name="ProductCode">哪个商品。</param>
     /// <param name="CoverDays">这家店按仓库的参数算出来的覆盖天数。</param>
     /// <param name="OnOrderQuantity">已经订了、还没到店的数量。</param>
     private sealed record NoStockCell(string StoreCode, string ProductCode, int CoverDays, decimal OnOrderQuantity);
