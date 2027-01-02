@@ -14,7 +14,7 @@ interface Recorded extends Pick<EntryInput, "entryId" | "draftId" | "sequence" |
 /** 照后端 StocktakeEntryLog.Add：同一份草稿的只看序号，时刻对不上就挪到前后两条之间，排在后录的前面。 */
 function addTo(history: readonly Recorded[], entry: Recorded): Recorded[] {
   const isSameDraft = (other: Recorded) => entry.draftId !== undefined && other.draftId === entry.draftId;
-  const earlier = history.filter((other) => isSameDraft(other) && other.sequence! < entry.sequence!).at(-1);
+  const earlier = history.filter((other) => isSameDraft(other) && other.sequence! <= entry.sequence!).at(-1);
   const laterIndex = history.findIndex((other) => isSameDraft(other) && other.sequence! > entry.sequence!);
   const at = Math.min(Math.max(entry.at, earlier?.at ?? entry.at), history[laterIndex]?.at ?? Infinity);
   return history.toSpliced(laterIndex < 0 ? history.length : laterIndex, 0, { ...entry, at });

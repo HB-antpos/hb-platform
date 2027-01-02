@@ -105,14 +105,15 @@ test("带上是哪份草稿的第几条；发出去的那一刻才算隔了几�
   assert.deepEqual(JSON.parse(JSON.stringify(toEntryInput(raw, 9_000))), { ...order, code: "955", mode: "add", quantity: 1, secondsAgo: 0 });
 });
 
-test("每录一条编一个号，越录越大：传完了接着往下编；草稿没了再录，是另一份", () => {
-  const record = (draft: CountDraft, entryId: string) => appendEntry(draft, { entryId, enteredAt: 0, mode: "add", quantity: 1, slot: slotOf(MUG, "") });
+test("每录一条编一个号，越录越大：跟着钟走，钟往回拨了接着加一，传完了也接着往下编；草稿没了再录，是另一份", () => {
+  const record = (draft: CountDraft, entryId: string, seconds: number) =>
+    appendEntry(draft, { entryId, enteredAt: Date.UTC(2026, 0, 1) + seconds * 1000, mode: "add", quantity: 1, slot: slotOf(MUG, "") });
   const ordersOf = (draft: CountDraft) => draft.entries.map((entry) => [entry.entryId, entry.draftId, entry.sequence]);
-  const draft = record(record(EMPTY_DRAFT, "a"), "b");
-  assert.deepEqual(ordersOf(draft), [["a", "a", 1], ["b", "a", 2]]);
-  const sent = applyResults(null, draft, countOf(), ["a", "b"].map((entryId) => ({ entryId, status: "saved", candidates: [] })));
-  assert.deepEqual(ordersOf(record(sent.draft, "c")), [["c", "a", 3]]);
-  assert.deepEqual(ordersOf(record(EMPTY_DRAFT, "d")), [["d", "d", 1]]);
+  const draft = record(record(record(EMPTY_DRAFT, "a", 60.2), "b", 60.9), "c", 5);
+  assert.deepEqual(ordersOf(draft), [["a", "a", 60], ["b", "a", 61], ["c", "a", 62]]);
+  const sent = applyResults(null, draft, countOf(), ["a", "b", "c"].map((entryId) => ({ entryId, status: "saved", candidates: [] })));
+  assert.deepEqual([ordersOf(record(sent.draft, "d", 6)), ordersOf(record(sent.draft, "d", 90))], [[["d", "a", 63]], [["d", "a", 90]]]);
+  assert.deepEqual(ordersOf(record(EMPTY_DRAFT, "e", -9)), [["e", "e", 1]], "钟慢到那一天之前，从 1 数起");
 });
 
 test("认出来是哪一格的都一起传，同一格录了几次也一起；一次最多 100 条", () => {

@@ -94,7 +94,7 @@ function parseDraft(value: unknown): CountDraft {
   if (!isRecord(value)) return EMPTY_DRAFT;
   return {
     entries: listOf(value.entries, isPendingEntry),
-    nextOrder: isOrder(value.nextOrder) ? value.nextOrder : undefined,
+    lastOrder: isOrder(value.lastOrder) ? value.lastOrder : undefined,
     unclaimed: listOf(value.unclaimed, isPendingUnclaimed),
     choices: listOf(value.choices, isChoice),
   };

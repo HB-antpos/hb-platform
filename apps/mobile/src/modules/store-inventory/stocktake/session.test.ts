@@ -239,6 +239,25 @@ test("网络慢，同一格连录三次，每次都在前一条还没得到答�
   assert.deepEqual([rowsOf(session), serverRows(phone), waitingOf(session)], [{ "P1/": 11 }, { "P1/": 11 }, 0]);
 });
 
+test("手机上存的草稿退回去过（突然没电、重装后从备份恢复）：再录的照样排在已经传上去的后面", async () => {
+  const phone = createPhone();
+  const first = await startCounting(phone);
+  await first.record("c1", add(1));
+  await first.retry();
+  const backup = [...phone.disk];
+  for (const quantity of [10, 5]) await first.record("c1", add(quantity));
+  await first.retry();
+  phone.kill();
+  phone.disk.clear();
+  for (const [key, value] of backup) phone.disk.set(key, value);
+
+  phone.clock.advance(60_000);
+  const second = phone.open();
+  await second.record("c1", recount(8));
+  await second.retry();
+  assert.deepEqual([rowsOf(second), serverRows(phone), waitingOf(second)], [{ "P1/": 8 }, { "P1/": 8 }, 0]);
+});
+
 test("没信号时录 10、马上重数成 8：手机早就放弃的那一次，信号回来才迟到，服务器上还是 8", async () => {
   const phone = createPhone();
   const session = await startCounting(phone);
@@ -860,7 +879,7 @@ test("坏掉的本机数据当没有，不影响打开；索引坏了，再打�
 
   phone.disk.set(keyOf(":sheet"), "{坏的");
   const draft = JSON.parse(phone.disk.get(keyOf(":draft"))!);
-  phone.disk.set(keyOf(":draft"), JSON.stringify({ ...draft, nextOrder: { draftId: 7 }, entries: [null, { entryId: "x" }, ...draft.entries] }));
+  phone.disk.set(keyOf(":draft"), JSON.stringify({ ...draft, lastOrder: { draftId: 7 }, entries: [null, { entryId: "x" }, ...draft.entries] }));
   const second = phone.open();
   await second.retry();
   assert.deepEqual([rowsOf(second), serverRows(phone)], [{ "P1/": 10 }, { "P1/": 10 }], "底稿坏了，没传完的照样传上去");
@@ -868,8 +887,8 @@ test("坏掉的本机数据当没有，不影响打开；索引坏了，再打�
   phone.server.before = offline;
   await second.record("c1", add(1));
   await second.retry();
-  const [{ entryId, draftId, sequence }] = second.getState().counts.c1.draft.entries;
-  assert.deepEqual([draftId, sequence], [entryId, 1], "编号坏了，当另一份草稿重新编");
+  const [{ entryId, draftId }] = second.getState().counts.c1.draft.entries;
+  assert.equal(draftId, entryId, "编号坏了，当另一份草稿重新编");
   phone.disk.set(keyOf(":index"), "[1, 2");
   const third = phone.open();
   await third.retry();

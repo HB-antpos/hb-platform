@@ -73,8 +73,8 @@ export interface CountSheet extends CountDetail {
 
 export interface CountDraft {
   entries: PendingEntry[];
-  /** 下一条录入的编号。录过头一条才有；都传完了也留着，接着往下编 */
-  nextOrder?: EntryOrder;
+  /** 最后录的那条的编号。都传完了也留着，接着往下编 */
+  lastOrder?: EntryOrder;
   unclaimed: PendingUnclaimed[];
   /** 核对时给「上次盘到、这次没盘到」选的，提交之前一直留着 */
   choices: MissingDecision[];
@@ -208,10 +208,18 @@ function mustKeepOrder(before: PendingEntry, entry: PendingEntry): boolean {
   return !mine || !others || mine.some((code) => others.includes(code));
 }
 
-/** 新录的一条编上号，接到队尾。草稿的编号就用它头一条录入的编号，一样不会重。 */
+/** 序号从这一天起按秒数。后端存的是 int，够用到 2094 年。 */
+const SEQUENCE_START = Date.UTC(2026, 0, 1);
+
+/**
+ * 新录的一条编上号，接到队尾。草稿的编号就用它头一条录入的编号，一样不会重。
+ * 序号跟着手机的钟走，钟往回拨了就接着上一条加一。不能从 1 数起：手机突然没电、重装后从备份恢复，草稿会退回到以前的样子，
+ * 传上去过的号就会再用一遍，新录的重数排到它们前面去。
+ */
 export function appendEntry(draft: CountDraft, entry: Omit<PendingEntry, keyof EntryOrder>): CountDraft {
-  const order = draft.nextOrder ?? { draftId: entry.entryId, sequence: 1 };
-  return { ...draft, entries: [...draft.entries, { ...entry, ...order }], nextOrder: { ...order, sequence: order.sequence + 1 } };
+  const { draftId, sequence } = draft.lastOrder ?? { draftId: entry.entryId, sequence: 0 };
+  const order = { draftId, sequence: Math.max(sequence + 1, Math.floor((entry.enteredAt - SEQUENCE_START) / 1000)) };
+  return { ...draft, entries: [...draft.entries, { ...entry, ...order }], lastOrder: order };
 }
 
 /** 在等服务器答复的。要人处理的不算，它们不会自己再传。 */
