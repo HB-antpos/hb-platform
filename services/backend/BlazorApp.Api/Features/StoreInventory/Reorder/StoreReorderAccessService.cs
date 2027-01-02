@@ -102,7 +102,7 @@ internal sealed class StoreReorderAccessService(
 
 /// <summary>
 /// 「订货推荐」入口跟着分店启用库存走：名下没有一家店启用库存时不出现；在启用了库存的店上班的店员，App 里补一个临时入口。
-/// 总部账号（管理员、能改订货参数的）名下是全部分店：有一家店启用了才出现。
+/// 总部账号（管理员、能改订货参数的）名下是全部营业中的分店：其中有一家启用了才出现。
 /// 所以一家店都没启用时，所有账号的菜单都和没有这个功能时一样。
 /// </summary>
 internal sealed class StoreReorderMenuEntry(
@@ -128,10 +128,8 @@ internal sealed class StoreReorderMenuEntry(
                 return false;
             }
             // 和「分店库存」入口不同：那个入口要留给总部去启用第一家店；订货推荐在没有店启用库存之前什么都算不出来，不用先露出来。
-            if (op.CanManage)
-            {
-                return await context.Db.Queryable<StoreStockSetting>().AnyAsync(setting => setting.IsEnabled);
-            }
+            // 总部账号也按接口给的分店范围判断（全部营业中的分店）：只剩停业、删除的店还开着库存时不算，
+            // 不然入口出来了，点进去却一家店都没有。
             var codes = op.Inventory.Stores.Select(store => store.StoreCode).ToList();
             return await context.Db.Queryable<StoreStockSetting>()
                 .AnyAsync(setting => setting.IsEnabled && codes.Contains(setting.StoreCode));

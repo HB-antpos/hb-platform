@@ -232,6 +232,8 @@ assert.equal(shouldHidePrimaryTabBar("/store-inventory/adjust"), true, "自用�
 assert.equal(shouldHidePrimaryTabBar("/store-inventory/stocktake"), false, "盘点区域仍显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/store-inventory/count-records"), false, "盘点记录仍显示全局底栏，不能被 count 误伤");
 assert.equal(shouldHidePrimaryTabBar("/store-inventory/count-record"), false, "一张盘点单仍显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/store-reorder/supplier"), true, "订货推荐的供应商明细底部是合计和「已下单」，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/store-reorder"), false, "订货推荐首页仍显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/policy"), true, "策略编辑底部是保存栏，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/policy/kiosk"), true, "策略分类页同样不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/enroll"), true, "开通新平板底部是「生成开通码」按钮，不显示全局底栏");
@@ -747,6 +749,8 @@ assert.equal(zhWorkbench.routes.dailyCloses, "日结记录", "中文工作台必
 assert.equal(enWorkbench.routes.dailyCloses, "Daily closes", "英文工作台必须显示 Daily closes");
 assert.equal(zhWorkbench.routes.storeInventory, "库存管理", "中文工作台必须显示库存管理");
 assert.equal(enWorkbench.routes.storeInventory, "Store stock", "英文工作台必须显示 Store stock");
+assert.equal(zhWorkbench.routes.storeReorder, "订货推荐", "中文工作台必须显示订货推荐");
+assert.equal(enWorkbench.routes.storeReorder, "Reorder suggestions", "英文工作台必须显示 Reorder suggestions");
 assert.deepEqual(
   buildWorkbenchSections(["local-supplier-invoices"]).map((section) => ({
     key: section.key,
@@ -771,6 +775,7 @@ assert.deepEqual(
     "cart",
     "orders",
     "sales-orders",
+    "store-reorder",
     "store-inventory",
     "local-supplier-invoices",
     "installment-orders",
@@ -783,7 +788,7 @@ assert.deepEqual(
   [
     {
       key: "product-purchasing",
-      itemRouteNames: ["container-new-products", "home", "cart", "orders", "local-supplier-invoices", "store-inventory"],
+      itemRouteNames: ["container-new-products", "home", "cart", "orders", "local-supplier-invoices", "store-inventory", "store-reorder"],
     },
     {
       key: "product-sales",

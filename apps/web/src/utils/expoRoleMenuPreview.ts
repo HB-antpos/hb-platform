@@ -95,6 +95,7 @@ const STORE_ROUTE_NAMES = new Set([
   'seasonal-product-insights',
   'local-supplier-invoices',
   'store-inventory',
+  'store-reorder',
   'installment-orders',
   'store-vouchers',
   'store-cash',
@@ -141,6 +142,12 @@ const PERMISSION_ALIAS_GROUPS: readonly PermissionAliasGroup[] = [
     aliasCodes: [P.Users.View],
     oneWay: true,
   },
+  {
+    // 能改库存设置的（Inventory.Manage）自动具备订货推荐的权限，和后端 Permissions 里的隐含关系一致；反过来不成立。
+    canonicalCode: P.Inventory.Reorder,
+    aliasCodes: [P.Inventory.Manage],
+    oneWay: true,
+  },
 ]
 
 const permissionAliasMap = new Map<string, string[]>()
@@ -169,6 +176,7 @@ const TAB_PATHS: Record<string, string> = {
   'domestic-purchase': '/(shell)/domestic-purchase',
   'local-supplier-invoices': '/(shell)/local-supplier-invoices',
   'store-inventory': '/(shell)/store-inventory',
+  'store-reorder': '/(shell)/store-reorder',
   'installment-orders': '/(shell)/installment-orders',
   advertisements: '/(shell)/advertisements',
   promotions: '/(shell)/promotions',
@@ -229,6 +237,7 @@ const ROUTE_LABELS: Record<string, Pick<ExpoAppMenuDefinition, 'zhTitle' | 'enTi
   'domestic-purchase': { zhTitle: '中国采购', enTitle: 'China Purchase' },
   'local-supplier-invoices': { zhTitle: '澳洲进货', enTitle: 'AU Invoices' },
   'store-inventory': { zhTitle: '库存管理', enTitle: 'Store Stock' },
+  'store-reorder': { zhTitle: '订货推荐', enTitle: 'Reorder suggestions' },
   advertisements: { zhTitle: '广告', enTitle: 'Advertisements' },
   promotions: { zhTitle: '促销', enTitle: 'Promotions' },
   reports: { zhTitle: '报表', enTitle: 'Reports' },
@@ -400,6 +409,15 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     permissionCodes: [P.Inventory.View],
     order: 46,
     ...ROUTE_LABELS['store-inventory'],
+  },
+  {
+    // 订货推荐：和库存管理一样跟着分店启用库存走，这里只按权限预览。
+    routeName: 'store-reorder',
+    titleKey: 'tabs.storeReorder',
+    icon: 'cart-arrow-down',
+    permissionCodes: [P.Inventory.Reorder],
+    order: 46,
+    ...ROUTE_LABELS['store-reorder'],
   },
   {
     routeName: 'advertisements',

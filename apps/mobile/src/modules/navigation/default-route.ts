@@ -24,6 +24,7 @@ export type AppTabPath =
   | "/(shell)/domestic-purchase"
   | "/(shell)/local-supplier-invoices"
   | "/(shell)/store-inventory"
+  | "/(shell)/store-reorder"
   | "/(shell)/installment-orders"
   | "/(shell)/advertisements"
   | "/(shell)/promotions"
@@ -88,6 +89,8 @@ export const TAB_PATHS: Record<string, AppTabPath> = {
   "local-supplier-invoices": "/(shell)/local-supplier-invoices",
   // 库存管理：首页、库存列表、商品库存、流水、入库、核对实收同在 store-inventory 栈内。
   "store-inventory": "/(shell)/store-inventory",
+  // 订货推荐：首页（供应商列表）和供应商明细同在 store-reorder 栈内。
+  "store-reorder": "/(shell)/store-reorder",
   "installment-orders": "/(shell)/installment-orders",
   advertisements: "/(shell)/advertisements",
   promotions: "/(shell)/promotions",
@@ -181,6 +184,8 @@ const DEVICE_MODE_BLOCKED_ROUTE_NAMES = new Set([
   "store-cash",
   // 入库和撤销要记是谁点的，库存接口按账号权限与可操作分店授权，设备会话没有用户账号，设备模式不展示入口。
   "store-inventory",
+  // 订货推荐同上：标已下单、点「不要」要记是谁点的，接口按账号权限与可操作分店授权，设备模式不展示入口。
+  "store-reorder",
   // 收银端设置按账号的 PosSettings.View / Manage 与可查看门店授权，设备会话没有用户账号，设备模式不展示入口。
   "pos-settings",
   // 收银屏消息按账号的 PosMessages.View / Send 与可操作分店授权，设备会话没有用户账号，设备模式不展示入口。

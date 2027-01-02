@@ -228,8 +228,8 @@ assert.equal(
   true
 );
 
-assert.equal(IOS_REVIEW_MENU_ITEMS.length, 21);
-assert.equal(new Set(IOS_REVIEW_ROUTE_NAMES).size, 21);
+assert.equal(IOS_REVIEW_MENU_ITEMS.length, 22);
+assert.equal(new Set(IOS_REVIEW_ROUTE_NAMES).size, 22);
 assert.equal(
   IOS_REVIEW_EXCLUDED_ROUTE_NAMES.includes("container-new-products"),
   true,

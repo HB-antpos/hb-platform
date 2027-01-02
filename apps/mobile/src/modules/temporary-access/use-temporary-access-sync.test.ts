@@ -141,6 +141,12 @@ async function run() {
   // 同时有店长授的功能：那一个照旧要补拉账号。
   await restart({ menuItems: menu("packing*", "store-inventory*") });
   assert.deepEqual(refreshes.splice(0), [60_000]);
+  // 订货推荐同样打卡就出现：停在供应商明细页时闭店，退回工作台并说清原因；也不用补拉账号。
+  await restart({ pathname: "/store-reorder/supplier", menuItems: menu("attendance", "store-reorder*") });
+  assert.deepEqual(refreshes, [], "订货推荐也没有授权记录，不用补拉账号");
+  await update({ menuItems: menu("attendance") });
+  assert.deepEqual(exits, ["/(shell)/workbench"]);
+  assert.deepEqual(alerts, ["lost.title(workbench:routes.storeReorder)|lost.reasons.offShift"]);
   // 菜单里没有临时页面的，不定时核对。
   intervals.length = 0;
   await restart({ menuItems: menu("attendance") });

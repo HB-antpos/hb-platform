@@ -377,6 +377,17 @@ namespace BlazorApp.Api.Services
             },
             new()
             {
+                RouteName = "store-reorder",
+                TitleKey = "tabs.storeReorder",
+                Icon = "cart-arrow-down",
+                // 订货推荐：和库存管理一样跟着分店启用库存走（StoreReorderMenuEntry 接在 StoreInventoryMenuGate 上），
+                // 打卡上班的店员靠在班自动补上。设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
+                // Order 同为 46：排序是稳定的，按源码顺序紧跟在 store-inventory 后面。
+                Permission = Permissions.Inventory.Reorder,
+                Order = 46,
+            },
+            new()
+            {
                 RouteName = "advertisements",
                 TitleKey = "tabs.advertisements",
                 Icon = "image-multiple",
