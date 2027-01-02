@@ -3,12 +3,11 @@ using System.Diagnostics;
 using System.Net;
 using Hbpos.Client.Wpf.Models;
 using Hbpos.Client.Wpf.Services;
-using Microsoft.Extensions.Time.Testing;
 
 namespace Hbpos.Client.Tests;
 
 // Square 刷卡等待期间，「查询结账状态」与「查询付款详情」两个幂等读取遇到瞬时错误时的有界重试。
-// 时间走 FakeTimeProvider：退避等待与总预算（TerminalTimeout）都由测试推进虚拟时间，不靠墙钟硬等。
+// 时间走假时钟（WaitTrackingFakeTimeProvider）：退避等待与总预算（TerminalTimeout）都由测试推进虚拟时间，不靠墙钟硬等。
 // 响应体沿用生产环境真实格式（Hbpos API 的 ApiResult 包装）。
 public sealed partial class ConfiguredCardTerminalClientTests
 {
@@ -247,8 +246,9 @@ public sealed partial class ConfiguredCardTerminalClientTests
         // 预算到期时重试还没用尽（用尽需要 11 次查询、约 63 秒以上的退避）。
         Assert.True(harness.Script.CheckoutGets < RetryExpectedAttemptsWhenExhausted,
             $"checkout polls={harness.Script.CheckoutGets}");
-        // 虚拟时间只比预算多出收尾推进的几步，绝不是重试用尽所需的 60+ 秒。
-        Assert.InRange(harness.Elapsed, budget, budget + TimeSpan.FromSeconds(20));
+        // 预算一到就收尾：虚拟时间正好停在预算上，不是重试用尽所需的 60+ 秒。
+        // 收尾（取消终端结账、写失败记录）不等虚拟时钟，这段时间测试循环不拨钟，所以是精确值、与机器快慢无关。
+        Assert.Equal(budget, harness.Elapsed);
     }
 
     [Fact]
@@ -616,12 +616,15 @@ public sealed partial class ConfiguredCardTerminalClientTests
     /// <summary>被测客户端 + 虚拟时钟 + 记录用仓储。默认总预算 10 分钟，远大于重试用尽所需时间。</summary>
     private sealed class SquareRetryHarness
     {
+        // 推进虚拟时间的上限：默认总预算 10 分钟，正常流程远用不到 1 小时；到了说明流程卡在一个永远等不完的等待上。
+        private static readonly TimeSpan MaxVirtualAdvance = TimeSpan.FromHours(1);
+
         private readonly DateTimeOffset _startedAt;
 
         public SquareRetryHarness(SquareRetryScript script, TimeSpan? terminalTimeout = null, TimeSpan? cancelConfirmWindow = null, ISquareDirectGateway? directGateway = null)
         {
             Script = script;
-            Time = new FakeTimeProvider();
+            Time = new WaitTrackingFakeTimeProvider();
             script.DelayClock = Time;
             _startedAt = Time.GetUtcNow();
             Repository = new RecordingFailureSquarePaymentAttemptRepository();
@@ -641,7 +644,7 @@ public sealed partial class ConfiguredCardTerminalClientTests
 
         public SquareRetryScript Script { get; }
 
-        public FakeTimeProvider Time { get; }
+        public WaitTrackingFakeTimeProvider Time { get; }
 
         public RecordingFailureSquarePaymentAttemptRepository Repository { get; }
 
@@ -660,27 +663,41 @@ public sealed partial class ConfiguredCardTerminalClientTests
         }
 
         /// <summary>
-        /// 启动付款并逐秒推进虚拟时间直到结束。每步先让出真实线程时间，保证被测代码已登记好退避 / 轮询计时器再推进；
-        /// 以真实时间上限兜底，避免被测代码卡住时测试挂死。
+        /// 启动付款并逐秒推进虚拟时间直到结束。只在付款流程确实停在虚拟时钟上等（轮询间隔、重试退避、替身里的网络延迟）时才拨钟，
+        /// 所以虚拟时间走到哪里由流程的逻辑决定，和机器快慢无关；以真实时间上限兜底，避免被测代码卡住时测试挂死。
         /// </summary>
         public Task<PaymentAuthorizationResult> RunToCompletionAsync() => AdvanceUntilCompletedAsync(AuthorizeAsync());
 
-        /// <summary>已启动（可能已被调用方取消）的付款：逐秒推进虚拟时间直到结束，同样以真实时间上限兜底。</summary>
+        /// <summary>已启动（可能已被调用方取消）的付款：逐秒推进虚拟时间直到结束，规则同 <see cref="RunToCompletionAsync"/>。</summary>
         public async Task<PaymentAuthorizationResult> AdvanceUntilCompletedAsync(Task<PaymentAuthorizationResult> authorizeTask)
         {
             var watch = Stopwatch.StartNew();
-            while (!authorizeTask.IsCompleted && watch.Elapsed < AsyncTestWaitSupport.DefaultTimeout)
+            while (!authorizeTask.IsCompleted)
             {
-                await Task.Delay(10);
-                if (authorizeTask.IsCompleted)
+                if (watch.Elapsed >= AsyncTestWaitSupport.DefaultTimeout || Elapsed >= MaxVirtualAdvance)
                 {
-                    break;
+                    throw new TimeoutException(
+                        $"付款流程没有结束：真实时间已过 {watch.Elapsed.TotalSeconds:0.0} 秒，虚拟时间已推进 {Elapsed}；" +
+                        (Time.HasPendingWait
+                            ? "流程仍停在虚拟时钟的等待上。"
+                            : "流程既没结束、也没停在虚拟时钟的等待上：它在等真实时间，或卡在某个不走虚拟时钟的替身里。"));
                 }
 
-                Time.Advance(TimeSpan.FromSeconds(1));
+                if (Time.HasPendingWait)
+                {
+                    // 流程停在虚拟时钟上：只有拨钟它才会往下走。被叫醒的那一步多数当场跑完并挂上下一个等待，
+                    // 少数会落到别的线程上继续跑（这时等待数为零，走下面的分支等它）。
+                    Time.Advance(TimeSpan.FromSeconds(1));
+                }
+                else
+                {
+                    // 流程正在别的线程上跑这一步（比如预算到期、收银员取消之后的收尾），或者在等真实时间（取消确认窗口）：
+                    // 不拨钟，只让出真实时间。这里要是继续拨，机器一慢虚拟时间就跑过头。
+                    await Task.Delay(1);
+                }
             }
 
-            return await authorizeTask.WaitAsync(AsyncTestWaitSupport.DefaultTimeout);
+            return await authorizeTask;
         }
 
         /// <summary>

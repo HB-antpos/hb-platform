@@ -158,7 +158,12 @@ internal sealed class SalesStatisticsProductStoreDailySourceReader
                 posmContext,
                 targetDate,
                 nextDate,
-                detailGuidSet
+                detailGuidSet,
+                SupplementalReturnDuplicateRules.BuildNegativeDetailKeys(
+                    detailRows,
+                    row => row.OrderGuid,
+                    row => row.ProductCode,
+                    row => row.Quantity)
             );
         var rawRows = detailRows.Concat(supplementalReturnRows).Concat(hbSalesRows).ToList();
         await ResolveAuthoritativeOpenItemCatalogAsync(

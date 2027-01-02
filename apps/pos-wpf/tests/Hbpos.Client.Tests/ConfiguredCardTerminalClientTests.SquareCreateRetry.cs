@@ -222,7 +222,8 @@ public sealed partial class ConfiguredCardTerminalClientTests
         Assert.False(result.Approved);
         Assert.True(result.ResultUnknown);
         Assert.Equal(2, harness.Script.Creates);
-        Assert.InRange(harness.Elapsed, budget, budget + TimeSpan.FromSeconds(5));
+        // 预算一到就收尾，虚拟时间正好停在预算上。
+        Assert.Equal(budget, harness.Elapsed);
     }
 
     [Fact]

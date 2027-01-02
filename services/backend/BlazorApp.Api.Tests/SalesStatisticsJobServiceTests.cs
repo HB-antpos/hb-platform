@@ -3933,6 +3933,296 @@ public sealed class SalesStatisticsJobServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateProductStoreDailyStatistics_旧收银又卖又退的小票退货只冲减一次()
+    {
+        // 旧收银同一张小票又卖又退时，同一件退货记两遍：明细里一行负数，退货表里又一行，两边行号不同，
+        // 按行号排重排不掉。付款已是扣掉退货后的净额，所以只能算明细那一行。
+        var targetDate = new DateTime(2026, 5, 5);
+        await SeedProductAsync("P-MIXED-SOLD");
+        await SeedProductAsync("P-MIXED-RETURNED");
+        // 原单在更早的日期，只用来给退货记录提供原明细。
+        await SeedSaleAsync(
+            orderGuid: "ORDER-MIXED-ORIGINAL",
+            detailGuid: "DETAIL-MIXED-ORIGINAL",
+            productCode: "P-MIXED-RETURNED",
+            branchCode: "1018",
+            orderTime: targetDate.AddDays(-3).AddHours(9),
+            quantity: 1,
+            actualAmount: 10m,
+            supplierCode: "200"
+        );
+        await SeedSaleAsync(
+            orderGuid: "ORDER-MIXED",
+            detailGuid: "DETAIL-MIXED-SOLD",
+            productCode: "P-MIXED-SOLD",
+            branchCode: "1018",
+            orderTime: targetDate.AddHours(10),
+            quantity: 2,
+            actualAmount: 20m,
+            supplierCode: "200"
+        );
+        await SeedSaleDetailAsync("ORDER-MIXED", "DETAIL-MIXED-NEGATIVE", "P-MIXED-RETURNED", -1, -10m, "200");
+        // 付款合计 = 20 - 10，与明细合计（含负数行）相等。
+        await SeedPaymentAsync("PAY-MIXED-REFUND", "ORDER-MIXED", -10m, targetDate.AddHours(10).AddMinutes(1));
+        await SeedReturnRecordAsync(
+            returnOrderGuid: "ORDER-MIXED",
+            returnDetailGuid: "RETURN-MIXED-ROW",
+            originalOrderGuid: "ORDER-MIXED-ORIGINAL",
+            originalDetailGuid: "DETAIL-MIXED-ORIGINAL",
+            productCode: "P-MIXED-RETURNED",
+            branchCode: "1018",
+            orderTime: targetDate.AddHours(10),
+            returnQuantity: 1m,
+            returnAmount: 10m,
+            insertOrder: false
+        );
+        await SeedStoreSalesStatisticAsync(targetDate, "1018", 10m, 1);
+
+        await CreateService().UpdateProductStoreDailyStatistics(targetDate);
+
+        var stats = await _localDb.Queryable<ProductStoreDailySalesStatistic>()
+            .Where(x => x.Date == targetDate && x.BranchCode == "1018")
+            .ToListAsync();
+        var state = await LoadRefreshStateAsync(targetDate);
+
+        var returned = Assert.Single(stats, x => x.ProductCode == "P-MIXED-RETURNED");
+        Assert.Equal(-1, returned.TotalQuantity); // 不是 -2
+        Assert.Equal(-10m, returned.TotalAmount); // 不是 -20
+        var sold = Assert.Single(stats, x => x.ProductCode == "P-MIXED-SOLD");
+        Assert.Equal(2, sold.TotalQuantity);
+        Assert.Equal(20m, sold.TotalAmount);
+        Assert.Equal(SalesStatisticRefreshStatus.Fresh, state!.Status);
+    }
+
+    [Fact]
+    public async Task UpdateProductStoreDailyStatistics_同单只有别的商品记了负数明细时退货表的退货照常冲减()
+    {
+        // 判断重复只看「同一张单 + 同一个商品」：这张单的负数明细是别的商品，
+        // 退货表里这件退货只记了一遍，仍要补减，不能因为整张单有负数明细就丢掉。
+        var targetDate = new DateTime(2026, 5, 6);
+        await SeedProductAsync("P-OTHER-SOLD");
+        await SeedProductAsync("P-OTHER-NEGATIVE");
+        await SeedProductAsync("P-OTHER-RECORD-ONLY");
+        await SeedSaleAsync(
+            orderGuid: "ORDER-OTHER-ORIGINAL",
+            detailGuid: "DETAIL-OTHER-ORIGINAL",
+            productCode: "P-OTHER-RECORD-ONLY",
+            branchCode: "1018",
+            orderTime: targetDate.AddDays(-2).AddHours(9),
+            quantity: 1,
+            actualAmount: 10m,
+            supplierCode: "200"
+        );
+        await SeedSaleAsync(
+            orderGuid: "ORDER-OTHER",
+            detailGuid: "DETAIL-OTHER-SOLD",
+            productCode: "P-OTHER-SOLD",
+            branchCode: "1018",
+            orderTime: targetDate.AddHours(10),
+            quantity: 3,
+            actualAmount: 30m,
+            supplierCode: "200"
+        );
+        await SeedSaleDetailAsync("ORDER-OTHER", "DETAIL-OTHER-NEGATIVE", "P-OTHER-NEGATIVE", -1, -5m, "200");
+        await SeedPaymentAsync("PAY-OTHER-REFUND", "ORDER-OTHER", -5m, targetDate.AddHours(10).AddMinutes(1));
+        await SeedReturnRecordAsync(
+            returnOrderGuid: "ORDER-OTHER",
+            returnDetailGuid: "RETURN-OTHER-ROW",
+            originalOrderGuid: "ORDER-OTHER-ORIGINAL",
+            originalDetailGuid: "DETAIL-OTHER-ORIGINAL",
+            productCode: "P-OTHER-RECORD-ONLY",
+            branchCode: "1018",
+            orderTime: targetDate.AddHours(10),
+            returnQuantity: 1m,
+            returnAmount: 10m,
+            insertOrder: false
+        );
+        // 分店营业额是付款合计 25（件数 3 - 1）；退货表补减的 1 件 10 元由对账调整项扣掉。
+        await SeedStoreSalesStatisticAsync(targetDate, "1018", 25m, 2);
+
+        await CreateService().UpdateProductStoreDailyStatistics(targetDate);
+
+        var stats = await _localDb.Queryable<ProductStoreDailySalesStatistic>()
+            .Where(x => x.Date == targetDate && x.BranchCode == "1018")
+            .ToListAsync();
+        var state = await LoadRefreshStateAsync(targetDate);
+
+        var recordOnly = Assert.Single(stats, x => x.ProductCode == "P-OTHER-RECORD-ONLY");
+        Assert.Equal(-1, recordOnly.TotalQuantity);
+        Assert.Equal(-10m, recordOnly.TotalAmount);
+        var negative = Assert.Single(stats, x => x.ProductCode == "P-OTHER-NEGATIVE");
+        Assert.Equal(-1, negative.TotalQuantity);
+        Assert.Equal(-5m, negative.TotalAmount);
+        var sold = Assert.Single(stats, x => x.ProductCode == "P-OTHER-SOLD");
+        Assert.Equal(3, sold.TotalQuantity);
+        Assert.Equal(30m, sold.TotalAmount);
+        Assert.Equal(SalesStatisticRefreshStatus.Fresh, state!.Status);
+    }
+
+    [Fact]
+    public async Task UpdateProductStoreDailyStatistics_退货记录没有商品编码时按原明细的商品判断是否重复()
+    {
+        var targetDate = new DateTime(2026, 5, 7);
+        await SeedProductAsync("P-BLANK-SOLD");
+        await SeedProductAsync("P-BLANK-RETURNED");
+        await SeedSaleAsync(
+            orderGuid: "ORDER-BLANK-ORIGINAL",
+            detailGuid: "DETAIL-BLANK-ORIGINAL",
+            productCode: "P-BLANK-RETURNED",
+            branchCode: "1018",
+            orderTime: targetDate.AddDays(-1).AddHours(9),
+            quantity: 1,
+            actualAmount: 10m,
+            supplierCode: "200"
+        );
+        await SeedSaleAsync(
+            orderGuid: "ORDER-BLANK",
+            detailGuid: "DETAIL-BLANK-SOLD",
+            productCode: "P-BLANK-SOLD",
+            branchCode: "1018",
+            orderTime: targetDate.AddHours(10),
+            quantity: 2,
+            actualAmount: 20m,
+            supplierCode: "200"
+        );
+        await SeedSaleDetailAsync("ORDER-BLANK", "DETAIL-BLANK-NEGATIVE", "P-BLANK-RETURNED", -1, -10m, "200");
+        await SeedPaymentAsync("PAY-BLANK-REFUND", "ORDER-BLANK", -10m, targetDate.AddHours(10).AddMinutes(1));
+        // 退货记录自己没有商品编码：统计按原明细的商品记这件退货，判断重复也要用同一个商品。
+        await SeedReturnRecordAsync(
+            returnOrderGuid: "ORDER-BLANK",
+            returnDetailGuid: "RETURN-BLANK-ROW",
+            originalOrderGuid: "ORDER-BLANK-ORIGINAL",
+            originalDetailGuid: "DETAIL-BLANK-ORIGINAL",
+            productCode: "",
+            branchCode: "1018",
+            orderTime: targetDate.AddHours(10),
+            returnQuantity: 1m,
+            returnAmount: 10m,
+            insertOrder: false
+        );
+        await SeedStoreSalesStatisticAsync(targetDate, "1018", 10m, 1);
+
+        await CreateService().UpdateProductStoreDailyStatistics(targetDate);
+
+        var returned = await _localDb.Queryable<ProductStoreDailySalesStatistic>()
+            .Where(x => x.Date == targetDate && x.BranchCode == "1018" && x.ProductCode == "P-BLANK-RETURNED")
+            .FirstAsync();
+        var state = await LoadRefreshStateAsync(targetDate);
+
+        Assert.NotNull(returned);
+        Assert.Equal(-1, returned!.TotalQuantity);
+        Assert.Equal(-10m, returned.TotalAmount);
+        Assert.Equal(SalesStatisticRefreshStatus.Fresh, state!.Status);
+    }
+
+    [Fact]
+    public async Task GetProductStoreDailyReturnAdjustmentsAsync_重复退货不进对账调整项_已冻结的日期保留当时口径()
+    {
+        // 对账摘要要和库里那天的统计用同一口径：还能重算的日期与统计写入一致（重复退货不再补减）；
+        // 旧销售库断开后不能重算的日期，库里的统计是按当时的口径算的，调整项也保持当时的算法。
+        var openDate = new DateTime(2026, 5, 8);
+        var frozenDate = new DateTime(2026, 4, 8);
+        foreach (var (date, tag) in new[] { (openDate, "OPEN"), (frozenDate, "FROZEN") })
+        {
+            await SeedSaleAsync(
+                orderGuid: $"ORDER-ADJ-{tag}",
+                detailGuid: $"DETAIL-ADJ-{tag}-SOLD",
+                productCode: "P-ADJ-SOLD",
+                branchCode: "1018",
+                orderTime: date.AddHours(10),
+                quantity: 2,
+                actualAmount: 20m,
+                supplierCode: "200"
+            );
+            await SeedSaleDetailAsync($"ORDER-ADJ-{tag}", $"DETAIL-ADJ-{tag}-NEGATIVE", "P-ADJ-RETURNED", -1, -10m, "200");
+            await SeedReturnRecordAsync(
+                returnOrderGuid: $"ORDER-ADJ-{tag}",
+                returnDetailGuid: $"RETURN-ADJ-{tag}-ROW",
+                originalOrderGuid: "ORDER-ADJ-ORIGINAL",
+                originalDetailGuid: "DETAIL-ADJ-ORIGINAL",
+                productCode: "P-ADJ-RETURNED",
+                branchCode: "1018",
+                orderTime: date.AddHours(10),
+                returnQuantity: 1m,
+                returnAmount: 10m,
+                insertOrder: false
+            );
+        }
+        var service = CreateService();
+
+        using (LegacyDatabaseGate.OverrideForTests(hqEnabled: false, hbSalesEnabled: false))
+        {
+            Assert.Empty(await service.GetProductStoreDailyReturnAdjustmentsAsync(openDate));
+
+            var frozen = Assert.Single(await service.GetProductStoreDailyReturnAdjustmentsAsync(frozenDate));
+            Assert.Equal("1018", frozen.BranchCode);
+            Assert.Equal(-10m, frozen.TotalAmount);
+            Assert.Equal(-1, frozen.TotalQuantity);
+        }
+
+        // 旧销售库还连着时这个日期仍可重算，和统计写入一样不再补减。
+        using (LegacyDatabaseGate.OverrideForTests(hqEnabled: false, hbSalesEnabled: true))
+        {
+            Assert.Empty(await service.GetProductStoreDailyReturnAdjustmentsAsync(frozenDate));
+        }
+    }
+
+    [Fact]
+    public async Task Load2025PosmDailySnapshotAsync_旧收银又卖又退的小票不把重复退货放进补充退货()
+    {
+        // 2025 日期的重算走预载快照，补充退货也要用同一条排重规则。
+        var targetDate = new DateTime(2025, 9, 5);
+        await SeedSaleAsync(
+            orderGuid: "ORDER-2025-MIXED",
+            detailGuid: "DETAIL-2025-SOLD",
+            productCode: "P-2025-SOLD",
+            branchCode: "1018",
+            orderTime: targetDate.AddHours(10),
+            quantity: 2,
+            actualAmount: 20m,
+            supplierCode: "200"
+        );
+        await SeedSaleDetailAsync("ORDER-2025-MIXED", "DETAIL-2025-NEGATIVE", "P-2025-RETURNED", -1, -10m, "200");
+        // 与负数明细是同一件退货，行号不同：不进补充退货。
+        await SeedReturnRecordAsync(
+            returnOrderGuid: "ORDER-2025-MIXED",
+            returnDetailGuid: "RETURN-2025-DUPLICATE",
+            originalOrderGuid: "ORDER-2025-ORIGINAL",
+            originalDetailGuid: "DETAIL-2025-ORIGINAL",
+            productCode: "P-2025-RETURNED",
+            branchCode: "1018",
+            orderTime: targetDate.AddHours(10),
+            returnQuantity: 1m,
+            returnAmount: 10m,
+            insertOrder: false
+        );
+        // 同一张单上另一个商品的退货只记在退货表里：仍是补充退货。
+        await SeedReturnRecordAsync(
+            returnOrderGuid: "ORDER-2025-MIXED",
+            returnDetailGuid: "RETURN-2025-RECORD-ONLY",
+            originalOrderGuid: "ORDER-2025-ORIGINAL",
+            originalDetailGuid: "DETAIL-2025-ORIGINAL-2",
+            productCode: "P-2025-RECORD-ONLY",
+            branchCode: "1018",
+            orderTime: targetDate.AddHours(10),
+            returnQuantity: 1m,
+            returnAmount: 5m,
+            insertOrder: false
+        );
+
+        var snapshot = await SalesStatisticsProductStoreDailySourceQueries.Load2025PosmDailySnapshotAsync(
+            CreatePosmSqlSugarContext(_posmDb),
+            targetDate
+        );
+
+        var supplemental = Assert.Single(snapshot.SupplementalReturnRows);
+        Assert.Equal("P-2025-RECORD-ONLY", supplemental.ProductCode);
+        Assert.Equal(-1m, supplemental.Quantity);
+        Assert.Equal(-5m, supplemental.ActualAmount);
+        Assert.Equal(2, snapshot.DetailRows.Count);
+    }
+
+    [Fact]
     public async Task UpdateSupplierStatistics_映射为空时应回退明细供应商并合并Unknown()
     {
         var targetDate = new DateTime(2026, 6, 17);

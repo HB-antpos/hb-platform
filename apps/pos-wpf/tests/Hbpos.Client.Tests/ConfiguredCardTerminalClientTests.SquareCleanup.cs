@@ -47,8 +47,7 @@ public sealed partial class ConfiguredCardTerminalClientTests
             CancelResponseStatus = "CANCEL_REQUESTED",
             CancelDelay = TimeSpan.FromSeconds(10),
             DismissDelay = TimeSpan.FromSeconds(10)
-        // 取消确认窗口走真实时间，期间测试循环仍在推进虚拟时间，会把 Elapsed 撑大；窗口设为零让它立即结束，
-        // 这样 Elapsed 才只反映「清理上限」本身。
+        // 取消确认窗口走真实时间：设为零让它立即结束，用例不用真等 15 秒。
         }, cancelConfirmWindow: TimeSpan.Zero);
         using var cancellation = new CancellationTokenSource();
 
@@ -60,8 +59,8 @@ public sealed partial class ConfiguredCardTerminalClientTests
         Assert.False(result.Approved);
         Assert.True(result.ResultUnknown);
         Assert.Equal(LocalSquarePaymentAttemptStatus.Unknown, harness.Repository.FailedStatus);
-        // 虚拟时间只比 15 秒上限多出收尾推进的几步，绝不是 20 秒以上。
-        Assert.InRange(harness.Elapsed, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(19));
+        // 清理在 15 秒上限处被截断：取消用掉 10 秒，关闭等到第 15 秒被打断，虚拟时间正好停在 15 秒，不是 20 秒。
+        Assert.Equal(TimeSpan.FromSeconds(15), harness.Elapsed);
     }
 
     [Fact]

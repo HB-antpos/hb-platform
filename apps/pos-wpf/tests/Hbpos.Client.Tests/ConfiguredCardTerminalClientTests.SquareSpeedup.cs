@@ -85,6 +85,6 @@ public sealed partial class ConfiguredCardTerminalClientTests
 
         Assert.True(result.Approved);
         Assert.Equal(3, harness.Script.CheckoutGets);
-        Assert.True(harness.Elapsed <= TimeSpan.FromSeconds(3), $"elapsed={harness.Elapsed}");
+        Assert.Equal(TimeSpan.FromSeconds(2), harness.Elapsed);
     }
 }

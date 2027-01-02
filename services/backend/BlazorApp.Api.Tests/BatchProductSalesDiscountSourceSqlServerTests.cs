@@ -147,6 +147,60 @@ public sealed partial class BatchProductSalesAnalysisSqlServerIntegrationTests
     }
 
     [BatchSalesSqlServerFact]
+    public async Task SourceReader_旧收银又卖又退的小票_重复退货记录不进事实也不进来源版本()
+    {
+        var day = new DateTime(2026, 6, 12);
+        await SeedProductsAsync(("P1", "001", null), ("P2", "002", null));
+        await _posm!.Insertable(new[]
+        {
+            new SalesOrder { OrderGuid = "O1", OrderTime = day.AddHours(9), BranchCode = "S1", Status = 1 },
+            new SalesOrder { OrderGuid = "M1", OrderTime = day.AddHours(10), BranchCode = "S1", Status = 1 },
+        }).ExecuteCommandAsync();
+        await _posm.Insertable(new[]
+        {
+            new PaymentDetail { PaymentGuid = "PAY-O1", OrderGuid = "O1", Amount = 10m },
+            // 付款已是扣掉退货后的净额：20 - 10。
+            new PaymentDetail { PaymentGuid = "PAY-M1", OrderGuid = "M1", Amount = 10m },
+        }).ExecuteCommandAsync();
+        await _posm.Insertable(new[]
+        {
+            new SalesOrderDetail { OrderDetailGuid = "D-O1-P1", OrderGuid = "O1", ProductCode = "P1", Quantity = 1, Price = 10m, Subtotal = 10m, ActualAmount = 10m, DiscountAmount = 0m },
+            new SalesOrderDetail { OrderDetailGuid = "D-M1-P2", OrderGuid = "M1", ProductCode = "P2", Quantity = 2, Price = 10m, Subtotal = 20m, ActualAmount = 20m, DiscountAmount = 0m },
+            new SalesOrderDetail { OrderDetailGuid = "D-M1-P1-NEG", OrderGuid = "M1", ProductCode = "P1", Quantity = -1, Price = 10m, Subtotal = -10m, ActualAmount = -10m, DiscountAmount = 0m },
+        }).ExecuteCommandAsync();
+        var reader = new BatchProductSalesDiscountSnapshotSourceReader(_catalog!, _posm, _hbs!);
+        var versionBefore = await reader.GetSourceVersionAsync(day, CancellationToken.None);
+
+        // 与 D-M1-P1-NEG 是同一件退货，只是行号不同：不是新的来源事实，版本不变，事实里也只冲减一次。
+        await _posm.Insertable(new SalesReturnRecord
+        {
+            ReturnDetailGuid = "RET-M1-P1", ReturnOrderGuid = "M1", OriginalOrderGuid = "O1", OriginalOrderDetailGuid = "D-O1-P1",
+            ProductCode = "P1", ReturnQuantity = 1m, ReturnAmount = 10m,
+        }).ExecuteCommandAsync();
+
+        Assert.Equal(versionBefore, await reader.GetSourceVersionAsync(day, CancellationToken.None));
+        var rows = await reader.ReadDayAsync(day, CancellationToken.None);
+        var p1 = rows.Where(row => row.BranchCode == "S1" && row.ProductCode == "P1").ToList();
+        Assert.Equal(0m, p1.Sum(row => row.Quantity)); // 1 - 1，不是 1 - 1 - 1
+        Assert.Equal(0m, p1.Sum(row => row.SalesAmount)); // 10 - 10
+        Assert.Equal(1m, p1.Sum(row => row.ReturnQuantity));
+
+        // 同一张单上 P2 的退货只记在退货表里：是来源事实，版本必须变，事实里也要补减。
+        await _posm.Insertable(new SalesReturnRecord
+        {
+            ReturnDetailGuid = "RET-M1-P2", ReturnOrderGuid = "M1", OriginalOrderGuid = "M1", OriginalOrderDetailGuid = "D-M1-P2",
+            ProductCode = "P2", ReturnQuantity = 1m, ReturnAmount = 10m,
+        }).ExecuteCommandAsync();
+
+        Assert.NotEqual(versionBefore, await reader.GetSourceVersionAsync(day, CancellationToken.None));
+        rows = await reader.ReadDayAsync(day, CancellationToken.None);
+        var p2 = rows.Where(row => row.BranchCode == "S1" && row.ProductCode == "P2").ToList();
+        Assert.Equal(1m, p2.Sum(row => row.Quantity)); // 2 - 1
+        Assert.Equal(10m, p2.Sum(row => row.SalesAmount)); // 10 × 20 ÷ (20 - 10) - 10
+        Assert.Equal(1m, p2.Sum(row => row.ReturnQuantity));
+    }
+
+    [BatchSalesSqlServerFact]
     public async Task SourceReader_GetSourceVersionAsync_HBS当天普通明细折扣率修正必须失效()
     {
         var day = new DateTime(2025, 2, 3);
