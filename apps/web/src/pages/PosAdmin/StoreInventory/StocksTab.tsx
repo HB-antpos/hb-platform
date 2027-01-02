@@ -74,6 +74,7 @@ export default function StocksTab({
   errorText,
   onFiltersChange,
   onOpenReceipt,
+  onOpenCount,
 }: {
   storeCode: string
   today: string
@@ -86,6 +87,7 @@ export default function StocksTab({
   errorText: (error: unknown) => string | null
   onFiltersChange: (filters: StockFilters) => void
   onOpenReceipt: (documentType: ReceiptDocumentType, documentGuid: string) => void
+  onOpenCount: (countGuid: string) => void
 }) {
   const filterKey = JSON.stringify([storeCode, filters])
   // 页码跟着筛选走：筛选一变就回第 1 页，不多发一次旧页码的请求。
@@ -396,6 +398,7 @@ export default function StocksTab({
                 tr={tr}
                 errorText={errorText}
                 onOpenReceipt={onOpenReceipt}
+                onOpenCount={onOpenCount}
               />
             ),
           }}

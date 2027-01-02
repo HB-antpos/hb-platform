@@ -1,0 +1,190 @@
+/* 盘点页签（类名前缀 store-stocktake-）。面板、表格、数字卡沿用 storeInventory.css 和 tabParts.css。 */
+
+.store-stocktake-of {
+  color: #667085;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+/* 数字卡里的区域名单：只占一行，放不下省略 */
+.store-stocktake-names {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.store-stocktake-status {
+  width: 128px;
+}
+
+/* 两条提示够宽就并排，少占一行 */
+.store-stocktake-notices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.store-stocktake-notices > .ant-alert {
+  flex: 1 1 420px;
+  align-items: center;
+  min-width: 0;
+}
+
+/* ---------- 区域 ---------- */
+
+.store-stocktake-state {
+  color: #667085;
+  white-space: nowrap;
+}
+
+.store-stocktake-state.is-done {
+  color: #237804;
+}
+
+.store-stocktake-state.is-counting {
+  color: #0958d9;
+}
+
+.store-stocktake-state.is-overdue {
+  color: #ad4e00;
+  font-weight: 600;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td.store-stocktake-more {
+  cursor: default;
+}
+
+.store-stocktake-inactive {
+  padding: 8px 14px;
+  border-top: 1px solid #f0f2f5;
+  font-size: 12px;
+}
+
+.store-stocktake-explain {
+  margin: 0;
+  color: #475467;
+}
+
+.store-stocktake-explain + form {
+  margin-top: 16px;
+}
+
+.store-stocktake-thresholds-footer {
+  display: flex;
+  gap: 8px;
+}
+
+.store-stocktake-thresholds-footer > :first-child {
+  margin-right: auto;
+}
+
+/* ---------- 盘点单 ---------- */
+
+.store-stocktake-short {
+  color: #cf1322;
+}
+
+.store-stocktake-order {
+  color: #667085;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.store-stocktake-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.store-stocktake-row-large > .ant-table-cell {
+  background: #fffbf2;
+}
+
+.store-stocktake-warning {
+  display: block;
+  color: #ad4e00;
+}
+
+/* ---------- 不认识的码 ---------- */
+
+/* 三个分组只占自己的宽度，不拉满一行 */
+.store-stocktake-groups {
+  align-self: flex-start;
+}
+
+.store-stocktake-codes-section h3 {
+  margin: 0;
+  color: #1f2430;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.store-stocktake-codes {
+  margin: 8px 0 0;
+  padding: 0;
+  border: 1px solid #e7eaf0;
+  border-radius: 10px;
+  list-style: none;
+}
+
+.store-stocktake-codes > li {
+  padding: 10px 14px;
+}
+
+.store-stocktake-codes > li + li {
+  border-top: 1px solid #f0f2f5;
+}
+
+.store-stocktake-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.store-stocktake-photo {
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.store-stocktake-code-main {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.store-stocktake-code-main > b {
+  color: #1f2430;
+  font-variant-numeric: tabular-nums;
+}
+
+.store-stocktake-code-main > small {
+  color: #667085;
+  font-size: 12px;
+}
+
+.store-stocktake-code-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.store-stocktake-claim {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+@media (max-width: 767px) {
+  .store-stocktake-status {
+    flex: 1;
+    width: auto;
+  }
+}

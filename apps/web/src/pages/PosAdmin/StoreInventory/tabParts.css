@@ -1,0 +1,151 @@
+/* 盘点、自用和损耗、预测校验三个页签共用（类名前缀 store-tab-）。面板、数字卡、表格沿用 storeInventory.css。 */
+
+.store-tab-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.store-tab-head h2 {
+  margin: 0;
+  color: #1f2430;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.store-tab-head > small {
+  color: #667085;
+  font-size: 12px;
+}
+
+.store-tab-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* 表格第一列和面板标题左边对齐 */
+.store-tab-panel .ant-table-cell:first-child {
+  padding-inline-start: 14px !important;
+}
+
+/* 一行提示：左边说明，右边入口 */
+.store-tab-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+/* 左窄右宽的两栏：右边放不下 680 就上下排。按内容区自己的宽度算，不管侧边菜单收没收。
+   1440 宽、菜单展开时内容区只有 1140 左右，要并排得下，格子的左右留白也收窄一点。 */
+.store-tab-columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.store-tab-columns > :first-child {
+  flex: 1 1 424px;
+  max-width: 100%;
+}
+
+.store-tab-columns > :last-child {
+  flex: 999 1 0;
+  min-width: min(100%, 680px);
+}
+
+.store-tab-columns .ant-table-cell {
+  padding-inline: 6px !important;
+}
+
+/* 按内容定列宽的表格，中英文都放得下：表头的词不拆开，时间、数字、状态不折行，挤的时候只折名称。 */
+.store-tab-auto .ant-table-thead .ant-table-cell {
+  word-break: keep-all;
+}
+
+.store-tab-auto .ant-table-tbody .store-tab-nowrap {
+  white-space: nowrap;
+}
+
+/* 点一行就按它筛选 */
+.store-tab-row-pick {
+  cursor: pointer;
+}
+
+.store-tab-row-selected > .ant-table-cell,
+.ant-table-wrapper .ant-table-tbody > tr.store-tab-row-selected:hover > td.ant-table-cell {
+  background: #e6f4ff;
+}
+
+/* 行里的名称：看着是文字，实际是按钮，键盘也能选这一行 */
+.store-tab-pick {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #1f2430;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.store-tab-pick:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* 一段说明文字里的几个数：一项一项排，放不下就折行 */
+.store-tab-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+  padding: 0;
+  color: #667085;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  list-style: none;
+}
+
+.store-tab-facts b {
+  margin-left: 4px;
+  color: #1f2430;
+  font-weight: 600;
+}
+
+.store-tab-facts .is-over b {
+  color: #237804;
+}
+
+.store-tab-facts .is-short b,
+.store-tab-facts .is-large b {
+  color: #cf1322;
+}
+
+/* 手机布局给所有表格定了最小 600 宽，表格自己不横滚，固定在右边的「查看」会被推到屏幕外面。
+   这三个页签的表格按内容定宽，在自己里面横滚。 */
+.mobile-layout .mobile-content .store-tab-table .ant-table {
+  min-width: 0;
+}
+
+@media (max-width: 767px) {
+  .store-tab-extra {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .store-tab-columns > :last-child {
+    min-width: 100%;
+  }
+}

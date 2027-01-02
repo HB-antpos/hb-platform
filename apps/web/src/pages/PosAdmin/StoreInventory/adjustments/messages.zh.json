@@ -1,0 +1,100 @@
+{
+  "storeStockAdjust": {
+    "record": "登记",
+    "filters": {
+      "kinds": "全部类型",
+      "reasonAll": "全部原因",
+      "range": "日期",
+      "search": "货号、条码、名称"
+    },
+    "summary": {
+      "title": "统计",
+      "note": "只看日期和分店，撤销的不算",
+      "scope": "分店范围",
+      "thisStore": "本店",
+      "allStores": "全部分店",
+      "pieces": "{{quantity}} 件",
+      "records": "{{count}} 笔",
+      "missingCost": "{{count}} 笔没录进货价，没算进金额",
+      "noCost": "没录进货价",
+      "none": "没有登记",
+      "total": "合计"
+    },
+    "columns": {
+      "at": "时间",
+      "kind": "类型",
+      "quantity": "数量",
+      "reason": "原因",
+      "note": "备注",
+      "photos": "照片",
+      "amount": "金额",
+      "operator": "登记人",
+      "undo": "撤销"
+    },
+    "reversed": "已撤销",
+    "reversedBy": "{{time}} {{name}}",
+    "photoOf": "{{product}} 的照片",
+    "empty": "没有符合条件的登记",
+    "undo": {
+      "button": "撤销",
+      "title": "撤销这笔登记？",
+      "description": "{{product}} {{quantity}} 件：从统计里去掉，库存也改回来。流水里留一条反向记录。",
+      "done": "已撤销"
+    },
+    "lookup": {
+      "placeholder": "扫条码，或输货号、条码后回车",
+      "find": "查找",
+      "searching": "正在找…",
+      "notFound": "没有这个货号或条码：{{code}}",
+      "notTracked": "这是无码商品，不管库存",
+      "chooseProduct": "这个码对上了 {{count}} 个商品，选一个",
+      "choose": "选这个",
+      "caseCode": "扫的是整箱的码，下面的数量请填总件数"
+    },
+    "form": {
+      "title": "登记自用、损耗和其它出入库",
+      "kind": "类型",
+      "kindHint": {
+        "storeUse": "店里自己用掉的，从库存里减。",
+        "writeOff": "坏了、过期了、被偷了，从库存里减。",
+        "otherIn": "不走进货单和仓库订单的到货，加进库存。",
+        "otherOut": "退给供应商这类，从库存里减。"
+      },
+      "product": "商品",
+      "quantity": "数量",
+      "itemQuantity": "{{item}} 的数量",
+      "stockNow": "现在 {{quantity}} 件",
+      "reason": "原因",
+      "note": "备注",
+      "notePlaceholder": "可不填",
+      "photos": "照片",
+      "photosHint": "最多 {{total}} 张，可不拍",
+      "addPhoto": "加照片",
+      "removePhoto": "删掉第 {{index}} 张照片",
+      "photo": "第 {{index}} 张照片",
+      "photoFailed": "没传上",
+      "after": "提交后库存 {{before}} → {{after}}",
+      "statsOnly": "没有库存数据：只记进统计，不改库存",
+      "startsStock": "现在没有库存数据，登记之后就有了",
+      "missing": {
+        "product": "先找到商品",
+        "quantity": "还没填数量",
+        "reason": "还没选原因",
+        "photos": "照片还在传",
+        "failedPhotos": "有照片没传上，删掉或重新加"
+      },
+      "submit": "提交",
+      "close": "关闭",
+      "done": "已登记：{{kind}} {{product}} {{quantity}} 件",
+      "next": "接着扫下一个",
+      "earlier": "上一次提交其实已经记上了，记的是那一次填的：{{reason}}，{{quantity}} 件。后来改的没记上，要改就先撤销那笔，再重新登记。",
+      "unknown": "没收到回音，不确定记上了没有。再点一次「提交」不会记两笔；要关掉的话，先看看列表里有没有这一笔。",
+      "conflict": "上一次提交其实已经记上了，列表里看得到。现在填的这笔还没记，请再点一次「提交」。"
+    },
+    "export": {
+      "reversedAt": "撤销时间",
+      "reversedBy": "撤销人",
+      "photoCount": "照片数"
+    }
+  }
+}

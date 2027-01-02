@@ -57,6 +57,9 @@ async function post<T>(path: string, data: unknown, signal?: AbortSignal): Promi
   return unwrapApiData(await request.post<ApiResponse<T>>(url(path), data, { signal }))
 }
 
+/** 盘点、自用损耗两个服务（storeStocktakeService、storeStockAdjustmentService）也用这几个，接口前缀只写一处。 */
+export { arrayOf, get as getInventory, post as postInventory, url as inventoryUrl, withChildren }
+
 function chunk<T>(values: readonly T[], size: number): T[][] {
   const chunks: T[][] = []
   for (let index = 0; index < values.length; index += size) chunks.push(values.slice(index, index + size))
@@ -94,7 +97,11 @@ export async function getStockDetail(storeCode: string, productCode: string, sig
   return {
     ...raw,
     item: withChildren(raw.item),
-    explanations: arrayOf(raw.explanations).map((explanation) => ({ ...explanation, steps: arrayOf(explanation.steps) })),
+    explanations: arrayOf(raw.explanations).map((explanation) => ({
+      ...explanation,
+      steps: arrayOf(explanation.steps).map((step) =>
+        step.count ? { ...step, count: { ...step.count, otherAreas: arrayOf(step.count.otherAreas) } } : step),
+    })),
   }
 }
 
