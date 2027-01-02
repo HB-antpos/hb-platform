@@ -341,7 +341,7 @@ internal sealed class StoreInventoryReader(ISqlSugarClient db)
             line.AllocQuantity ?? line.Quantity ?? 0m));
     }
 
-    /// <summary>原始流水，不含撤销产生的反向记录；已经被撤销的也在里面（看 IsReversed）。</summary>
+    /// <summary>流水：已经被撤销的（看 IsReversed）、撤销产生的反向记录（看 IsReversal）都在里面，由算库存的那边挑。</summary>
     public async Task<List<StoreStockMovement>> LoadMovementsAsync(
         string storeCode, DateTime from, IReadOnlyCollection<string>? productCodes = null)
     {
@@ -349,12 +349,59 @@ internal sealed class StoreInventoryReader(ISqlSugarClient db)
         foreach (var codes in CodeChunks(productCodes))
         {
             result.AddRange(await db.Queryable<StoreStockMovement>()
-                .Where(movement => movement.StoreCode == storeCode && !movement.IsReversal && movement.EffectiveAt >= from)
+                .Where(movement => movement.StoreCode == storeCode && movement.EffectiveAt >= from)
                 .WhereIF(codes != null, movement => codes!.Contains(movement.ProductCode))
                 .ToListAsync());
         }
         return result;
     }
+
+    /// <summary>
+    /// 生效的盘点行（盘点单已提交、没作废），按商品编码。只留推算现在的库存用得上的（<see cref="StockCountTrack.Relevant"/>）；
+    /// 要看从前某一刻起每次盘点的情形，给 since。
+    /// </summary>
+    public async Task<Dictionary<string, List<StockCount>>> LoadCountsAsync(
+        string storeCode, IReadOnlyCollection<string>? productCodes = null, DateTime? since = null)
+    {
+        var result = new Dictionary<string, List<StockCount>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var codes in CodeChunks(productCodes))
+        {
+            var lines = await db.Queryable<StoreStockCountLine>()
+                .Where(line => line.StoreCode == storeCode && line.IsEffective)
+                .WhereIF(codes != null, line => codes!.Contains(line.ProductCode))
+                .Select(line => new StoreStockCountLine
+                {
+                    LineGuid = line.LineGuid,
+                    AreaGuid = line.AreaGuid,
+                    ProductCode = line.ProductCode,
+                    SetCodeId = line.SetCodeId,
+                    ShelfQuantity = line.ShelfQuantity,
+                    BoxQuantity = line.BoxQuantity,
+                    CountedAt = line.CountedAt,
+                    SalesBeforeOnDay = line.SalesBeforeOnDay,
+                    SalesAfterOnDay = line.SalesAfterOnDay,
+                    AreaClosedAt = line.AreaClosedAt,
+                })
+                .ToListAsync();
+            foreach (var product in lines.GroupBy(line => line.ProductCode, StringComparer.OrdinalIgnoreCase))
+            {
+                result[product.Key] = StockCountTrack.Relevant(product.Select(ToStockCount), since).ToList();
+            }
+        }
+        return result;
+    }
+
+    public static StockCount ToStockCount(StoreStockCountLine line) =>
+        new(
+            line.SetCodeId,
+            line.LineGuid,
+            line.AreaGuid,
+            line.CountedAt,
+            line.ShelfQuantity,
+            line.BoxQuantity,
+            line.SalesBeforeOnDay,
+            line.SalesAfterOnDay,
+            line.AreaClosedAt);
 
     /// <summary>每日销量统计。同一个商品一天可能按供应商拆成几行，要加总。</summary>
     public async Task<List<StockDailySales>> LoadSalesAsync(

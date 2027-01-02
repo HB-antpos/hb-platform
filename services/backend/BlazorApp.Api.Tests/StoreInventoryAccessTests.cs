@@ -58,8 +58,10 @@ public sealed class StoreInventoryAccessTests : IDisposable
         Enable("1003");
         _host.AddPunch("ClockIn", "09:00");
         var op = (await ResolveAsync()).Data!;
-        Assert.Equal([new StoreInventoryStore("1002", "Sydney A", CanReceive: true)], op.Stores);
+        Assert.Equal([new StoreInventoryStore("1002", "Sydney A", CanReceive: true) { CanCount = true, CanAdjust = true }], op.Stores);
         Assert.False(op.CanManage);
+        // 靠打卡放行的看不到按进货价算的金额。
+        Assert.False(op.CanSeeCost);
 
         _host.AddPunch("ClockOut", "12:30");
         Assert.Equal(403, (await ResolveAsync()).StatusCode);
@@ -134,6 +136,8 @@ public sealed class StoreInventoryAccessTests : IDisposable
 
         Assert.True(await AuthorizeAsync(Permissions.Inventory.View));
         Assert.True(await AuthorizeAsync(Permissions.Inventory.Receive));
+        Assert.True(await AuthorizeAsync(Permissions.Inventory.Count));
+        Assert.True(await AuthorizeAsync(Permissions.Inventory.Adjust));
         Assert.False(await AuthorizeAsync(Permissions.Inventory.Manage));
         Assert.False(await AuthorizeAsync(Permissions.SalesOrders.View));
         var extension = new Claim("token_use", "browser_extension");
@@ -167,45 +171,94 @@ public sealed class StoreInventoryAccessTests : IDisposable
 
         _permissions.Add(Permissions.Inventory.Receive);
         Assert.All((await ResolveAsync()).Data!.Stores, store => Assert.True(store.CanReceive));
+        // 「查看」「入库」两个权限都写明了不显示进货价和金额。
+        Assert.False((await ResolveAsync()).Data!.CanSeeCost);
+
+        // 盘点、登记自用损耗各管各的：有入库权限不等于能盘点。正式能盘点或登记的账号看得到金额。
+        Assert.All((await ResolveAsync()).Data!.Stores, store => Assert.False(store.CanCount || store.CanAdjust));
+        _permissions.Add(Permissions.Inventory.Count);
+        Assert.All((await ResolveAsync()).Data!.Stores, store => Assert.True(store.CanCount && !store.CanAdjust));
+        Assert.True((await ResolveAsync()).Data!.CanSeeCost);
+        _permissions.Add(Permissions.Inventory.Adjust);
+        var full = (await ResolveAsync()).Data!;
+        Assert.All(full.Stores, store => Assert.True(store.CanCount && store.CanAdjust));
+        Assert.True(full.CanSeeCost);
 
         _host.Main.Updateable<UserStore>().SetColumns(row => row.IsDeleted == true).Where(row => row.UserGUID == "staff").ExecuteCommand();
         Assert.Equal(403, (await ResolveAsync()).StatusCode);
     }
 
     [Fact]
-    public async Task 仓库经理看全部分店_能改设置_不能替分店入库_管理员都可以()
+    public async Task 店员另外授了查看权限_打卡后能盘点_仍然看不到金额()
+    {
+        _permissions.Add(Permissions.Inventory.View);
+        _host.AddPunch("ClockIn", "09:00");
+
+        // 两家店都能看；盘点和登记是打卡得来的，只在上班的那家店。
+        var op = (await ResolveAsync()).Data!;
+        Assert.Equal([("1002", true, true), ("1003", false, false)], op.Stores.Select(store => (store.StoreCode, store.CanCount, store.CanAdjust)));
+        Assert.False(op.CanSeeCost);
+    }
+
+    [Fact]
+    public async Task 仓库经理看全部分店_能改设置_不能替分店入库和盘点_管理员都可以()
     {
         _permissions.Add(Permissions.Inventory.Manage);
         var manager = (await ResolveAsync()).Data!;
         Assert.True(manager.CanManage);
         Assert.Equal(["1002", "1003", "1004"], manager.Stores.Select(store => store.StoreCode));
-        Assert.All(manager.Stores, store => Assert.False(store.CanReceive));
+        Assert.All(manager.Stores, store => Assert.False(store.CanReceive || store.CanCount || store.CanAdjust));
+        Assert.True(manager.CanSeeCost);
 
         _permissions.Clear();
         var admin = (await ResolveAsync(claims: new Claim(ClaimTypes.Role, Permissions.SuperAdminRoleNames[0]))).Data!;
         Assert.True(admin.CanManage);
         Assert.Equal(3, admin.Stores.Count);
-        Assert.All(admin.Stores, store => Assert.True(store.CanReceive));
+        Assert.All(admin.Stores, store => Assert.True(store.CanReceive && store.CanCount && store.CanAdjust));
     }
 
     // ---- 接口约束 ----
 
     [Fact]
-    public void 接口标注_整组要能看库存_入库撤销和改设置另外要权限()
+    public void 接口标注_整组要能看库存_入库撤销和改设置另外要权限() =>
+        AssertPolicies<StoreInventoryController>(new Dictionary<string, string?>
+        {
+            [nameof(StoreInventoryController.Receive)] = Permissions.Inventory.Receive,
+            [nameof(StoreInventoryController.Undo)] = Permissions.Inventory.Receive,
+            [nameof(StoreInventoryController.SaveSetting)] = Permissions.Inventory.Manage,
+        });
+
+    [Fact]
+    public void 接口标注_录数量核对提交作废要能盘点_门槛和预测校验要能管理()
     {
-        Assert.Equal(Permissions.Inventory.View, typeof(StoreInventoryController).GetCustomAttribute<AuthorizeAttribute>()!.Policy);
-        var policies = typeof(StoreInventoryController)
-            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-            .Where(method => method.GetCustomAttribute<AuthorizeAttribute>() != null)
-            .ToDictionary(method => method.Name, method => method.GetCustomAttribute<AuthorizeAttribute>()!.Policy);
+        AssertPolicies<StoreStocktakeController>(new Dictionary<string, string?>
+        {
+            [nameof(StoreStocktakeController.StartCount)] = Permissions.Inventory.Count,
+            [nameof(StoreStocktakeController.Lookup)] = Permissions.Inventory.Count,
+            [nameof(StoreStocktakeController.SaveEntries)] = Permissions.Inventory.Count,
+            [nameof(StoreStocktakeController.Review)] = Permissions.Inventory.Count,
+            [nameof(StoreStocktakeController.SubmitCount)] = Permissions.Inventory.Count,
+            [nameof(StoreStocktakeController.VoidCount)] = Permissions.Inventory.Count,
+            [nameof(StoreStocktakeController.AddUnclaimed)] = Permissions.Inventory.Count,
+            [nameof(StoreStocktakeController.SaveThresholds)] = Permissions.Inventory.Manage,
+            [nameof(StoreStocktakeController.GetForecastCheck)] = Permissions.Inventory.Manage,
+        });
+        AssertPolicies<StoreStockAdjustmentController>(new Dictionary<string, string?>
+        {
+            [nameof(StoreStockAdjustmentController.CreateAdjustment)] = Permissions.Inventory.Adjust,
+            [nameof(StoreStockAdjustmentController.UndoAdjustment)] = Permissions.Inventory.Adjust,
+        });
+    }
+
+    private static void AssertPolicies<TController>(Dictionary<string, string?> expected)
+    {
+        Assert.Equal(Permissions.Inventory.View, typeof(TController).GetCustomAttribute<AuthorizeAttribute>()!.Policy);
         Assert.Equal(
-            new Dictionary<string, string?>
-            {
-                [nameof(StoreInventoryController.Receive)] = Permissions.Inventory.Receive,
-                [nameof(StoreInventoryController.Undo)] = Permissions.Inventory.Receive,
-                [nameof(StoreInventoryController.SaveSetting)] = Permissions.Inventory.Manage,
-            },
-            policies);
+            expected,
+            typeof(TController)
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(method => method.GetCustomAttribute<AuthorizeAttribute>() != null)
+                .ToDictionary(method => method.Name, method => method.GetCustomAttribute<AuthorizeAttribute>()!.Policy));
     }
 
     [Fact]

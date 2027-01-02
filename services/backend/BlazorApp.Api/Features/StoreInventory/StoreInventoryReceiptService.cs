@@ -240,13 +240,16 @@ internal sealed class StoreInventoryReceiptService(
 
         var status = unmatched > 0 || !allArrived ? InboundStatuses.Partial : InboundStatuses.Received;
         var first = active.MinBy(movement => movement.OccurredAtUtc);
-        // 从哪一刻起算：进货单上填过入库日期的按那天，没填的就是现在；超期补的按单据日期（货其实早到了）。
+        // 从哪一刻起算：进货单上填过以前某天的入库日期的按那天，没填的、填的就是今天的是现在；超期补的按单据日期（货其实早到了）。
         // 进货单后来才匹配好的行，货是和第一次那批一起到的，跟第一次的时间走。
         // 签收自动入库的按签收那一刻：订单隔天才标完成、由每小时的任务补的，这中间卖掉的才减得对。
+        // 因为「数量不对」撤过、改好再入的，照原来那次的时刻。
+        var redone = active.Count == 0 && !actor.IsAutomatic ? await FindRedoneArrivalAsync(document, setting.StoreCode) : null;
         var effectiveAt = document.MovementType == StoreStockMovementTypes.SupplierInvoice && first != null
             ? first.EffectiveAt
             : signedAt
-                ?? (actor.Method == StoreStockReceiveMethods.Overdue || document.InboundDate < localNow ? document.EffectiveDate : localNow);
+                ?? redone?.Earliest
+                ?? (actor.Method == StoreStockReceiveMethods.Overdue || document.InboundDate < localNow.Date ? document.EffectiveDate : localNow);
         var priorInboundDate = first != null ? first.PriorInboundDate : document.InboundDate;
         var batchGuid = UuidHelper.GenerateUuid7();
         await StoreStockMovementWriter.InsertAsync(_db, drafts
@@ -261,7 +264,7 @@ internal sealed class StoreInventoryReceiptService(
                 Quantity = draft.Quantity,
                 DocumentQuantity = draft.DocumentQuantity,
                 OccurredAtUtc = utcNow,
-                EffectiveAt = effectiveAt,
+                EffectiveAt = redone?.Of(draft) ?? effectiveAt,
                 SourceGuid = document.DocumentGuid,
                 SourceLineGuid = draft.LineGuid,
                 SourceNo = document.DocumentNo,
@@ -294,6 +297,17 @@ internal sealed class StoreInventoryReceiptService(
         {
             return Fail(409, StoreInventoryErrorCodes.DocumentNotReceived, "这张单还没有入库，不用撤销");
         }
+        // 「数量不对，要重录」放行：改好会再入一次，数最后是平的；而且总部要改已入库的订单只有先撤销入库这一条路，
+        // 箱又可能已经被对方签收、撤不回来，连它也拦，这张单就再也改不了。
+        if (document.MovementType == StoreStockMovementTypes.WarehouseOrder
+            && reason != StoreStockUndoReasons.WrongQuantity
+            && await FindCartonStillOutAsync(document.DocumentGuid, setting.StoreCode) is { } cartonNo)
+        {
+            return Fail(
+                409, StoreInventoryErrorCodes.UndoDispatchFirst,
+                $"这张订单的箱 {cartonNo} 已经从本店发出去，发出时库存减过了，再撤销入库会多减一次。"
+                + "发错了就先在打包里撤销发出；只是数量不对，原因选「数量不对，要重录」");
+        }
 
         await StoreStockMovementWriter.ReverseAsync(_db, active, reason, note, op, utcNow, locked.LocalNow);
 
@@ -310,6 +324,33 @@ internal sealed class StoreInventoryReceiptService(
             active.Select(movement => movement.SourceLineGuid).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             -active.Sum(movement => movement.Quantity),
             UnmatchedCount: 0));
+    }
+
+    /// <summary>
+    /// 这张订单的货里，从本店按箱发出去、还没回来的一只箱的箱号；没有就是空。发出时已经按箱减过，再撤掉订单的入库就多减一次。
+    /// 和发出那头的「先入库再发出」是一对（<see cref="PackingTransferStock"/>）：调货流水的来源行记着那一程箱关联的订单，
+    /// 一只箱一程一个批次号，发出比收回多就是还在外面。不看箱现在关联哪张订单：旧箱会改装成别的订单。
+    /// </summary>
+    private async Task<string?> FindCartonStillOutAsync(string orderGuid, string storeCode)
+    {
+        var trips = await _db.Queryable<StoreStockMovement>()
+            .With(StoreInventoryTransaction.SeekOnly)
+            .Where(movement =>
+                movement.StoreCode == storeCode
+                && movement.SourceLineGuid == orderGuid
+                && (movement.MovementType == StoreStockMovementTypes.TransferOut
+                    || movement.MovementType == StoreStockMovementTypes.TransferIn)
+                && !movement.IsReversal
+                && !movement.IsReversed)
+            .Select(movement => new { movement.SourceGuid, movement.SourceNo, movement.BatchGuid, movement.MovementType })
+            .Distinct()
+            .ToListAsync();
+        return trips
+            .GroupBy(trip => trip.SourceGuid, StringComparer.OrdinalIgnoreCase)
+            .Where(carton => carton.Sum(trip => trip.MovementType == StoreStockMovementTypes.TransferOut ? 1 : -1) > 0)
+            .Select(carton => carton.First().SourceNo)
+            .Order(StringComparer.Ordinal)
+            .FirstOrDefault();
     }
 
     private async Task<StoreInventoryResult<ReceiptOutcomeDto>> RunLockedAsync(
@@ -417,6 +458,46 @@ internal sealed class StoreInventoryReceiptService(
         await _db.Queryable<WareHouseOrder>().FirstAsync(item => item.OrderGUID == orderGuid && !item.IsDeleted) is { } order
         && order.FlowStatus != StoreInventoryReader.CompletedOrderStatus
         && op.Find(order.StoreCode) != null;
+
+    /// <summary>
+    /// 这张单上次是因为「数量不对，要重录」撤的：那时货已经到了，只是数录错了。改好再入，要照原来那一刻算；
+    /// 按现在算的话，中间盘过的商品，这批货已经在实盘数里，会再加一遍。
+    /// 别的原因撤的不沿用：点错单是货还没到，货退回去了是要等它再来。
+    /// </summary>
+    private async Task<RedoneArrival?> FindRedoneArrivalAsync(StockDocument document, string storeCode)
+    {
+        var history = await _db.Queryable<StoreStockMovement>()
+            .Where(movement => movement.SourceGuid == document.DocumentGuid && movement.MovementType == document.MovementType && movement.StoreCode == storeCode)
+            .ToListAsync();
+        if (history.Where(movement => movement.IsReversal).MaxBy(movement => movement.OccurredAtUtc)
+            is not { Reason: StoreStockUndoReasons.WrongQuantity } last)
+        {
+            return null;
+        }
+        var undone = history
+            .Where(movement => movement.IsReversal && movement.BatchGuid == last.BatchGuid)
+            .Select(movement => movement.ReversesMovementGuid)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var arrival = new RedoneArrival(history.Where(movement => undone.Contains(movement.MovementGuid)).ToList());
+        // 撤销之后又另填了入库日期的，以填的为准。
+        return document.InboundDate is { } filled && filled.Date != arrival.Earliest.Date ? null : arrival;
+    }
+
+    /// <summary>被撤掉的那一次入库，各行原来是从哪一刻起算的。分几次签收的订单，每一行的时刻不一样。</summary>
+    private sealed class RedoneArrival(IReadOnlyCollection<StoreStockMovement> undone)
+    {
+        private readonly Dictionary<(string Line, string Slot), DateTime> _byLine = undone
+            .GroupBy(movement => Key(movement.SourceLineGuid, movement.SetCodeId))
+            .ToDictionary(line => line.Key, line => line.Min(movement => movement.EffectiveAt));
+
+        public DateTime Earliest { get; } = undone.Min(movement => movement.EffectiveAt);
+
+        /// <summary>改单时新加的行，货也是和那一批一起到的。</summary>
+        public DateTime Of(ReceiptDraft draft) => _byLine.GetValueOrDefault(Key(draft.LineGuid, draft.SetCodeId), Earliest);
+
+        private static (string, string) Key(string? lineGuid, string setCodeId) =>
+            ((lineGuid ?? string.Empty).ToUpperInvariant(), setCodeId.ToUpperInvariant());
+    }
 
     private Task<bool> HasBeenUndoneAsync(StockDocument document) =>
         _db.Queryable<StoreStockMovement>()

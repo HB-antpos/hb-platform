@@ -1,3 +1,5 @@
+using BlazorApp.Api.Features.StoreInventory.Stocktake;
+
 namespace BlazorApp.Api.Features.StoreInventory;
 
 // 库存接口的返回结构。日期和时间都是分店当地的；一律不带进货价和按进货价算的金额（店员在班时也能看这些接口）。
@@ -145,11 +147,15 @@ public sealed record StockDetailDto
 
 public sealed record StockExplanationDto(string SetCodeId, IReadOnlyList<StockStepDto> Steps);
 
-/// <param name="Kind">start 新店从 0 开始 / receipt 进货 / sales 卖出 / out 返仓等其它减少。</param>
+/// <param name="Kind">start 新店从 0 开始 / count 盘点，从这一刻起以实盘数为准 / receipt 进货 / sales 卖出 / out 返仓等其它减少。</param>
 /// <param name="Through">卖出那一步覆盖到哪天。</param>
 /// <param name="Balance">这一步之后的结余，归零之前的数，可能为负。</param>
 /// <param name="ResetToZero">这一段卖超了，从 0 接着往后算。</param>
-public sealed record StockStepDto(string Kind, DateOnly Date, DateOnly? Through, decimal Quantity, decimal Balance, bool ResetToZero);
+public sealed record StockStepDto(string Kind, DateOnly Date, DateOnly? Through, decimal Quantity, decimal Balance, bool ResetToZero)
+{
+    /// <summary>盘点那一步才有：实盘数怎么加出来的。</summary>
+    public StockCountInfoDto? Count { get; init; }
+}
 
 public sealed class StockQueryRequest
 {
@@ -175,8 +181,8 @@ public sealed record StockMovementDto
     public required string Id { get; init; }
 
     /// <summary>
-    /// invoice 进货单入库 / order 仓库订单入库 / sale 销售 / unresolved-sale 没分出子项的销售；
-    /// 后面的批次会有 transfer-in、transfer-out、other-in、other-out、store-use、write-off、count。
+    /// invoice 进货单入库 / order 仓库订单入库 / sale 销售 / unresolved-sale 没分出子项的销售 /
+    /// count 盘点 / store-use 自用 / write-off 损耗 / other-in、other-out 其它入库、出库；后面的批次会有 transfer-in、transfer-out。
     /// </summary>
     public required string Kind { get; init; }
 

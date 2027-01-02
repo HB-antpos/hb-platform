@@ -31,7 +31,7 @@ internal sealed class StoreInventoryRefresher(
     ILogger<StoreInventoryRefresher> logger
 )
 {
-    /// <summary>每晚重读最近几天的套装小票：断网的收银机会晚几天才把单传上来。</summary>
+    /// <summary>每晚重读最近几天的小票（套装卖的是哪个子项、盘点当天卖在盘点前还是后）：断网的收银机会晚几天才把单传上来。</summary>
     private const int SetSalesRecentDays = 7;
 
     /// <summary>昨天的销量统计迟迟没算完时，最晚等到分店当地几点。开门前总要有一个今天的数。</summary>
@@ -109,6 +109,7 @@ internal sealed class StoreInventoryRefresher(
         // 先记下统计算到哪一刻，再去读销量：读的过程中统计又更新了，下一轮会再减一次，不会漏。
         var syncedAt = (await GetSalesStateAsync(today))?.LastAggregatedAtUtc ?? timeProvider.GetUtcNow().UtcDateTime;
         await RefreshSetSalesAsync(setting, stockContext, cancellationToken);
+        await new StockCountSales(_db, posmContext.Db).RefreshAsync(setting.StoreCode, RecentFrom(setting, today), today);
 
         var builtFrom = setting.SetSalesBuiltFrom < stockContext.WindowStart ? setting.SetSalesBuiltFrom : stockContext.WindowStart;
         var changed = 0;
@@ -149,18 +150,20 @@ internal sealed class StoreInventoryRefresher(
             await setSales.RebuildAsync(setting.StoreCode, stockContext.WindowStart, stockContext.Today, cancellationToken);
             return;
         }
-        // 平时只重读最近一周；任务停过几天的，从上次算过的前一天接着补。
-        var recentFrom = stockContext.Today.AddDays(-SetSalesRecentDays);
-        if (setting.LastRecalculatedAtUtc is { } last && last.Date.AddDays(-1) < recentFrom)
-        {
-            recentFrom = last.Date.AddDays(-1);
-        }
+        var recentFrom = RecentFrom(setting, stockContext.Today);
         await setSales.RefreshRecentAsync(
             setting.StoreCode,
             stockContext.WindowStart,
             recentFrom < stockContext.WindowStart ? stockContext.WindowStart : recentFrom,
             stockContext.Today,
             cancellationToken);
+    }
+
+    /// <summary>平时只重读最近一周；任务停过几天的，从上次算过的前一天接着补。</summary>
+    private static DateTime RecentFrom(StoreStockSetting setting, DateTime today)
+    {
+        var recentFrom = today.AddDays(-SetSalesRecentDays);
+        return setting.LastRecalculatedAtUtc is { } last && last.Date.AddDays(-1) < recentFrom ? last.Date.AddDays(-1) : recentFrom;
     }
 
     /// <summary>白天：当天的销量统计更新过才动。</summary>
@@ -172,15 +175,18 @@ internal sealed class StoreInventoryRefresher(
             return StoreInventoryRefreshOutcome.Skipped;
         }
 
-        // 套装要先从小票认出卖的是哪个子项。这一步读收银库比较慢，放在分店锁外面，自己先提交。
+        // 套装要先从小票认出卖的是哪个子项，今天盘过的要按小票时间把今天的销量切开。这两步读收银库比较慢，放在分店锁外面，自己先提交。
         await new StoreInventorySetSales(_db, posmContext.Db).RebuildAsync(setting.StoreCode, today, today, cancellationToken);
+        await new StockCountSales(_db, posmContext.Db).RefreshAsync(setting.StoreCode, today, today);
 
         var done = await RunLockedAsync(setting, async current =>
         {
             var now = timeProvider.GetUtcNow().UtcDateTime;
             var recalculator = new StoreInventoryRecalculator(_db);
             await recalculator.ApplyTodaySalesAsync(current.StoreCode, today, now);
-            await recalculator.RecalculateAsync(current, today, await LoadSetsSoldTodayAsync(current.StoreCode, today), now);
+            var codes = await LoadSetsSoldTodayAsync(current.StoreCode, today);
+            codes.AddRange(await LoadCountedTodayAsync(current.StoreCode, today));
+            await recalculator.RecalculateAsync(current, today, StoreInventoryReader.DistinctCodes(codes), now);
             await _db.Updateable<StoreStockSetting>()
                 .SetColumns(item => item.SalesSyncedAtUtc == aggregatedAt)
                 .Where(item => item.StoreCode == current.StoreCode)
@@ -203,6 +209,14 @@ internal sealed class StoreInventoryRefresher(
             .ToListAsync();
         return StoreInventoryReader.DistinctCodes(sold.Select(sale => sale.ProductCode).Concat(counted));
     }
+
+    /// <summary>今天盘过的商品：今天的销量只有盘点之后的那部分要减，不能整天一起减，每次都按商品重算。</summary>
+    private Task<List<string>> LoadCountedTodayAsync(string storeCode, DateTime today) =>
+        _db.Queryable<StoreStock>()
+            .Where(stock => stock.StoreCode == storeCode && stock.IsActive && stock.LastCountedAt >= today)
+            .Select(stock => stock.ProductCode)
+            .Distinct()
+            .ToListAsync();
 
     /// <summary>
     /// 某天销量统计的状态。和读销量一样用快照：统计重算没提交时默认会读到它写了一半的时间，

@@ -16,8 +16,8 @@ public interface IStoreInventoryAccessService
 /// <summary>
 /// 分店库存的数据范围，只在这里算一次，后面的服务只认 StoreInventoryOperator.Stores：
 /// - 管理员：全部分店，都能入库，能改设置；
-/// - 持有 Inventory.Manage（仓库经理）：看全部分店、改设置；要入库还得另有 Inventory.Receive，并且只能在自己所属的店；
-/// - 持有 Inventory.View / Receive（店长、订货账号）：自己所属的分店；
+/// - 持有 Inventory.Manage（仓库经理）：看全部分店、改设置；要入库、盘点、登记自用损耗还得另有对应的权限，并且只能在自己所属的店；
+/// - 持有 Inventory.View / Receive / Count / Adjust（店长、订货账号）：自己所属的分店；
 /// - 打卡上班的店员：只有打卡的那家店（<see cref="StoreInventoryOnShiftAccess"/>）。
 /// </summary>
 internal sealed class StoreInventoryAccessService(
@@ -43,6 +43,8 @@ internal sealed class StoreInventoryAccessService(
             return Denied();
         }
         var canReceive = isAdmin || await HasPermissionAsync(user, Permissions.Inventory.Receive);
+        var canCount = isAdmin || await HasPermissionAsync(user, Permissions.Inventory.Count);
+        var canAdjust = isAdmin || await HasPermissionAsync(user, Permissions.Inventory.Adjust);
 
         var own = isAdmin ? [] : await LoadOwnStoreGuidsAsync(userGuid);
         var stores = (await context.Db.Queryable<Store>()
@@ -56,7 +58,11 @@ internal sealed class StoreInventoryAccessService(
                 Store = new StoreInventoryStore(
                     store.StoreCode,
                     store.StoreName,
-                    canReceive && (isAdmin || IsInScope(Permissions.Inventory.Receive, store.StoreCode, own.Contains(store.StoreGUID)))),
+                    canReceive && (isAdmin || IsInScope(Permissions.Inventory.Receive, store.StoreCode, own.Contains(store.StoreGUID))))
+                {
+                    CanCount = canCount && (isAdmin || IsInScope(Permissions.Inventory.Count, store.StoreCode, own.Contains(store.StoreGUID))),
+                    CanAdjust = canAdjust && (isAdmin || IsInScope(Permissions.Inventory.Adjust, store.StoreCode, own.Contains(store.StoreGUID))),
+                },
                 CanView = canManage || IsInScope(Permissions.Inventory.View, store.StoreCode, own.Contains(store.StoreGUID)),
             })
             .Where(item => item.CanView)
@@ -74,8 +80,18 @@ internal sealed class StoreInventoryAccessService(
         {
             name = user.Identity.Name ?? userGuid;
         }
-        return StoreInventoryResult<StoreInventoryOperator>.Ok(new StoreInventoryOperator(userGuid, name.Trim(), canManage, stores));
+        return StoreInventoryResult<StoreInventoryOperator>.Ok(new StoreInventoryOperator(userGuid, name.Trim(), canManage, stores)
+        {
+            // 按进货价算的金额：能管理的、正式有盘点或登记权限的（店长、订货账号）才给看。
+            // 只有「查看分店库存」的不给，那个权限的说明写明了不显示进货价和金额；靠打卡得来的（在班店员）也不给。
+            CanSeeCost = canManage
+                || IsFormal(canCount, Permissions.Inventory.Count)
+                || IsFormal(canAdjust, Permissions.Inventory.Adjust),
+        });
     }
+
+    private bool IsFormal(bool granted, string permission) =>
+        granted && TemporaryAccessRequest.FindStoreCodes(httpContextAccessor.HttpContext, permission) == null;
 
     /// <summary>靠打卡放行的只有打卡的那家店（不要求账号关联过它，借调也算）；正式权限是账号关联的分店。</summary>
     private bool IsInScope(string permission, string storeCode, bool isOwnStore) =>
