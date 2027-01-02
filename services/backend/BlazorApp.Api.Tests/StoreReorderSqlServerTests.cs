@@ -1,0 +1,388 @@
+using BlazorApp.Api.Features.StoreInventory;
+using BlazorApp.Api.Features.StoreInventory.Reorder;
+using BlazorApp.Api.Services.Background;
+using BlazorApp.Shared.DTOs;
+using BlazorApp.Shared.Models;
+using BlazorApp.Shared.Models.HBweb;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Xunit;
+using static BlazorApp.Api.Tests.StoreInventoryTestDatabase;
+using static BlazorApp.Api.Tests.StoreReorderTestDatabase;
+
+namespace BlazorApp.Api.Tests;
+
+/// <summary>
+/// 订货推荐在真实 SQL Server 上的回归：八张表是迁移脚本建的，每条查询和写入都真跑一遍。
+/// 只管 SQLite 测不出来的：SQL 翻译（联表分组、HAVING、带 NOLOCK 的联表）、date 列、联合主键的更新、
+/// 不分大小写的商品编码，和几个人同时操作时那把分店锁。口径本身在 SQLite 的测试里。
+/// </summary>
+[Trait("Category", "SQL")]
+public sealed class StoreReorderSqlServerTests : IDisposable
+{
+    private readonly StoreReorderTestDatabase _db =
+        new(Environment.GetEnvironmentVariable(StoreInventorySqlServerFactAttribute.ConnectionEnvironmentVariable));
+
+    private StoreInventoryTestDatabase Data => _db.Data;
+
+    public void Dispose() => _db.Dispose();
+
+    private static ReorderOpportunityRequest Request(string productCode, int? quantity = null, string? reason = null) =>
+        new() { StoreCode = StoreCode, ProductCode = productCode, Quantity = quantity, Reason = reason };
+
+    /// <summary>
+    /// 一家新店模式的分店（库存 = 入库的 − 启用之后卖的），几种商品各一个：
+    /// P1 澳洲供应商，库存 4、日均 1.5、去年同期也在卖、历史上按 12 个订过两次；
+    /// W1 仓库商品，库存 2、日均 1、路上有一张提交了的仓库订单 6 个；
+    /// W2 仓库商品，订的都是 6 个、档案里填的是 12；
+    /// SET 三个子项的套装，一个子项没货；
+    /// X1、D1、H1 本店没有、别的 8 家店都在卖（X1 去年同期也在卖，D1 是新品，H1 是过了节的圣诞商品）。
+    /// </summary>
+    private async Task SeedStoreAsync()
+    {
+        Data.Enable(new DateTime(2026, 12, 28), isNewStore: true);
+        _db.Db.Insertable(new HBLocalSupplier { Guid = "supplier-113", LocalSupplierCode = "113", Name = "Other Supplier" }).ExecuteCommand();
+
+        Data.AddProduct("P1", supplierCode: Supplier);
+        _db.AddStorePrice("P1", purchasePrice: 2.5m, retailPrice: 6m);
+        _db.AddSales("P1", new DateTime(2026, 12, 6), new DateTime(2026, 12, 26), _ => 2);
+        _db.AddSales("P1", new DateTime(2025, 11, 20), new DateTime(2026, 2, 10), _ => 2);
+        // 另一个供应商的停用商品天天在卖，只为让这家店每天都有销量统计（近 28 天才按 28 天算）。
+        Data.AddProduct("DAILY", supplierCode: "113");
+        Data.Db.Updateable<Product>().SetColumns(product => product.IsActive == false).Where(product => product.ProductCode == "DAILY").ExecuteCommand();
+        _db.AddSales("DAILY", new DateTime(2026, 11, 25), new DateTime(2027, 1, 10), _ => 1);
+        Data.AddInvoice(new DateTime(2026, 6, 1), [("P1", 12m)]);
+        Data.AddInvoice(new DateTime(2026, 6, 2), [("P1", 12m)]);
+        var first = Data.AddInvoice(new DateTime(2026, 12, 29), [("P1", 4m)]);
+        Success(await Data.ReceiveAsync("invoice", first));
+        Assert.Equal(4m, Data.Stock("P1")!.Quantity);
+
+        Data.AddProduct("W1", supplierCode: Warehouse);
+        _db.AddWarehouseProduct("W1", minOrderQuantity: 6);
+        _db.SetStock("W1", 2m);
+        _db.AddRecentSales("W1", 28);
+        Data.AddOrder(Today.AddDays(-1), [("W1", 6m, null)], flowStatus: 1);
+
+        Data.AddProduct("W2", supplierCode: Warehouse);
+        _db.AddWarehouseProduct("W2", minOrderQuantity: 12);
+        Data.AddOrder(new DateTime(2026, 6, 1), [("W2", 6m, 6m)]);
+        Data.AddOrder(new DateTime(2026, 6, 8), [("W2", 6m, 6m)]);
+
+        Data.AddProduct("SET", productType: 1, supplierCode: Warehouse);
+        _db.AddWarehouseProduct("SET");
+        var children = Data.AddSetChildren("SET", 1, "c1", "c2", "c3");
+        _db.SetStock("SET", 6m, children[0]);
+        _db.SetStock("SET", 6m, children[1]);
+        _db.SetStock("SET", 0m, children[2]);
+        _db.AddRecentSales("SET", 126);
+
+        foreach (var code in new[] { "X1", "D1", "H1" })
+        {
+            Data.AddProduct(code, supplierCode: Supplier);
+        }
+        _db.AddStorePrice("X1", purchasePrice: 2m, retailPrice: 5m);
+        _db.AddHoliday("H1", HolidayType.Christmas);
+        var stores = _db.AddSellingStores("X1");
+        _db.AddSellingStores("D1");
+        _db.AddSellingStores("H1");
+        // X1 去年这个时候各店也在卖：建档满一年的商品要靠它证明不是季节货。D1 是三个多月前才建的新品。
+        foreach (var code in stores)
+        {
+            _db.AddSales("X1", Today.AddDays(-364), Today.AddDays(-337), OneAndAHalf, code);
+        }
+        var created = Today.AddDays(-100);
+        Data.Db.Updateable<Product>().SetColumns(product => product.CreatedAt == created).Where(product => product.ProductCode == "D1").ExecuteCommand();
+    }
+
+    [StoreInventorySqlServerFact]
+    public async Task 从重算到已下单再到到货_每个查询和操作在真库上都跑得通()
+    {
+        await SeedStoreAsync();
+
+        // ---- 全公司的最小订货量 ----
+        Assert.Equal(new ProductOrderInnerRecalculation(3, 3, 0), await _db.Inners.RecalculateAsync(CancellationToken.None));
+        Assert.Equal(new ProductOrderInnerRecalculation(3, 0, 0), await _db.Inners.RecalculateAsync(CancellationToken.None));
+        // 商品编码不分大小写；没有记录的仓库商品用档案值，其余当 1。
+        var codes = new[] { "p1", "W1", "W2", "SET", "X1", "NO-SUCH" };
+        var effective = await _db.Inners.GetEffectiveAsync(codes);
+        Assert.Equal([12, 6, 6, 1, 1, 1], codes.Select(code => effective[code]));
+
+        // ---- 预计日均：近 28 天 1.5；去年同期往后 28 天每天 2 件、今年同比 42 ÷ 56 = 0.75，合起来还是 1.5 ----
+        var forecasts = await _db.Forecasts.ForecastAsync([StoreCode], ["P1", "W1"], Today);
+        Assert.Equal(new SalesForecast(42m, 1.5m, 56m, 2m, 0.75m, 1.5m), forecasts.Get(StoreCode, "p1"));
+        Assert.Equal(1m, forecasts.Get(StoreCode, "W1").ForecastDaily);
+        Assert.Equal(1.5m, (await _db.Forecasts.ForecastAsync([StoreCode], null, Today)).Get(StoreCode, "SET").ForecastDaily);
+
+        // ---- 整店重算 ----
+        var run = await _db.RunAsync();
+        Assert.Equal((StoreReorderRunOutcome.Calculated, 3, 2), (run.Outcome, run.SuggestionCount, run.OpportunityCount));
+        var p1 = _db.Suggestion("P1")!;
+        Assert.Equal(
+            (StoreReorderStatuses.Due, 12, 48, 1.5m, 42m, Today),
+            (p1.Status, p1.MinOrderQuantity, p1.SuggestedQuantity, p1.ForecastDailySales, p1.TargetQuantity, p1.RunDate));
+        Assert.Equal(4m, p1.StockQuantity);
+        Assert.Equal(0.75m, p1.YearOverYearRatio);
+        Assert.Equal(2.5m, p1.PurchasePrice);
+        var w1 = _db.Suggestion("W1")!;
+        Assert.Equal((StoreReorderStatuses.Due, 6, 24, 6m), (w1.Status, w1.MinOrderQuantity, w1.SuggestedQuantity, w1.OnOrderQuantity));
+        Assert.Equal(Today.AddDays(-2), w1.OnOrderDate);
+        var set = _db.Suggestion("SET")!;
+        Assert.Equal((38, 3, 1, 42m), (set.SuggestedQuantity, set.ChildCount, set.OutOfStockChildCount, set.TargetQuantity));
+        Assert.Equal(4m, set.StockQuantity);
+
+        var x1 = _db.Opportunity("X1")!;
+        Assert.Equal(
+            (8, 42m, 1.5m, 1.5m, 63, false, Supplier),
+            (x1.SellingStoreCount, x1.AverageStoreSales28Days, x1.AverageStoreDailySales, x1.StoreScaleFactor, x1.FirstOrderQuantity, x1.IsNewProduct, x1.SupplierCode));
+        Assert.Equal(1m, x1.LastYearForwardRatio);
+        Assert.True(_db.Opportunity("D1")!.IsNewProduct);
+        Assert.Null(_db.Opportunity("H1"));
+        var found = Assert.Single(await _db.Finder.FindAsync(StoreCode, ["x1", "H1"], Today));
+        Assert.Equal(("X1", 63), (found.ProductCode, found.FirstOrderQuantity));
+        // 一批分店 × 一批商品：各店的事实只查这几个商品，真库上也跑得通，和逐店查的一样（P1 本店有，不在里面）。
+        // 另一家是在卖 X1 的店：它自己有，不推荐。
+        var many = await _db.Finder.FindManyAsync([StoreCode, _db.AddStores(1)[0]], ["X1", "H1", "P1", "NO-SUCH"], Today);
+        Assert.Equal(found, Assert.Single(many));
+
+        // ---- 查询 ----
+        var overview = Success(await _db.Queries.GetOverviewAsync(Manager(), StoreCode));
+        Assert.Equal(
+            (3, 0, 0, 0, 2, DateOnly.FromDateTime(Today)),
+            (overview.DueCount, overview.CanWaitCount, overview.OrderedCount, overview.NoStockDataCount, overview.OpportunityCount, overview.Today));
+        Assert.Equal(DateOnly.FromDateTime(Today), overview.RunDate);
+        var aussie = overview.Suppliers.Single(supplier => supplier.SupplierCode == Supplier);
+        Assert.Equal(("Aussie Supplier", false, 1, 48, 2), (aussie.SupplierName, aussie.IsWarehouse, aussie.DueCount, aussie.DueQuantity, aussie.OpportunityCount));
+        Assert.Equal(120m, aussie.DueAmount);
+        Assert.True(overview.Suppliers.Single(supplier => supplier.SupplierCode == Warehouse).IsWarehouse);
+        Assert.True((await _db.Queries.GetStoresAsync(HeadOffice)).Stores.Single(store => store.StoreCode == StoreCode).IsEnabled);
+
+        async Task<string[]> ItemsAsync(ReorderItemQuery query)
+        {
+            query.StoreCode = StoreCode;
+            return Success(await _db.Queries.GetItemsAsync(Manager(), query)).Items.Select(item => item.ProductCode).ToArray();
+        }
+        // 最紧的在前：W1 只够 2 天，P1 和 SET 都是 2.67 天。
+        Assert.Equal(["W1", "P1", "SET"], await ItemsAsync(new() { All = true }));
+        Assert.Equal(["P1"], await ItemsAsync(new() { SupplierCode = Supplier, Status = "due", Keyword = "商品 P1" }));
+        Assert.Equal(["SET"], await ItemsAsync(new() { Keyword = "9set" }));
+        Assert.Equal(["P1"], await ItemsAsync(new() { Page = 2, PageSize = 1 }));
+        Assert.Equal(["W1", "P1", "SET"], await ItemsAsync(new() { OrderableOnly = true, All = true }));
+        Assert.Empty(await ItemsAsync(new() { Status = "ordered" }));
+
+        // ---- 别店好卖：加入订货、拿出来、点「不要」、总部排除 ----
+        var list = Success(await _db.Queries.GetOpportunitiesAsync(Manager(), StoreCode, Supplier, 1));
+        Assert.Equal((2, "D1"), (list.Total, Assert.Single(list.Items).ProductCode));
+        var added = Success(await _db.Commands.AddOpportunityAsync(Manager(), Request("x1", 24)));
+        Assert.Equal("added", added.Status);
+        Assert.Equal(24, added.AddedQuantity);
+        // 只列 1 个的时候，加进去的排在后面也要带上。
+        Assert.Equal(
+            ["D1", "X1"],
+            Success(await _db.Queries.GetOpportunitiesAsync(Manager(), StoreCode, Supplier, 1)).Items.Select(item => item.ProductCode));
+        Assert.Equal("recommended", Success(await _db.Commands.RemoveOpportunityAsync(Manager(), Request("X1"))).Status);
+
+        var dismissed = Success(await _db.Commands.DismissOpportunityAsync(Manager(), Request("d1", reason: "卖不动")));
+        Assert.Equal(DateOnly.FromDateTime(Today.AddDays(90)), dismissed.ExpiresDate);
+        Assert.Null(_db.Opportunity("D1"));
+        Assert.Equal(dismissed.ExclusionGuid, Assert.Single(Success(await _db.Queries.GetExclusionsAsync(Manager(), StoreCode))).ExclusionGuid);
+        Assert.True(Success(await _db.Commands.RevokeExclusionAsync(Manager(), dismissed.ExclusionGuid)));
+        Assert.Empty(Success(await _db.Queries.GetExclusionsAsync(Manager(), StoreCode)));
+        var excluded = Success(await _db.Commands.AddExclusionAsync(HeadOffice, new AddReorderExclusionRequest { ProductCode = "D1", Reason = "总部不进" }));
+        Assert.Null(excluded.ExpiresDate);
+        Assert.Equal("D1", Assert.Single(Success(await _db.Queries.GetExclusionsAsync(HeadOffice, null))).ProductCode);
+
+        // ---- 订货参数和门槛 ----
+        Success(await _db.Commands.SaveSettingAsync(HeadOffice, new SaveReorderSettingRequest { SupplierCode = Supplier, OrderCycleDays = 21, MinOrderAmount = 500m }));
+        Success(await _db.Commands.SaveSettingAsync(HeadOffice, new SaveReorderSettingRequest { SupplierCode = Supplier, OrderCycleDays = 21, MinOrderAmount = 600m }));
+        var setting = Success(await _db.Commands.SaveSettingAsync(
+            HeadOffice, new SaveReorderSettingRequest { SupplierCode = Supplier, StoreCode = StoreCode, SafetyDays = 10 }));
+        Assert.Equal(new ReorderParameterDto(21, null, null, 600m), setting.SupplierDefault);
+        Assert.Equal(new ReorderParameterDto(null, null, 10, null), setting.StoreOverride);
+        Assert.Equal(new ReorderParameterDto(21, 7, 10, 600m), setting.Effective);
+        Assert.Equal(setting, Success(await _db.Queries.GetSettingAsync(Manager(), StoreCode, Supplier)));
+        Success(await _db.Commands.SaveThresholdsAsync(HeadOffice, new SaveReorderThresholdsRequest { MinStores = 8, MinAverageSales = 14m, DismissDays = 60 }));
+        Assert.Equal(
+            new ReorderThresholdsDto(7, 13.5m, 45),
+            Success(await _db.Commands.SaveThresholdsAsync(HeadOffice, new SaveReorderThresholdsRequest { MinStores = 7, MinAverageSales = 13.5m, DismissDays = 45 })));
+        Assert.Equal(new ReorderThresholdsDto(7, 13.5m, 45), await _db.Queries.GetThresholdsAsync());
+
+        // ---- 最小订货量：来源、和档案不一样的、总部手工改 ----
+        var inner = Success(await _db.Queries.GetInnerAsync(HeadOffice, "p1", CancellationToken.None));
+        Assert.Equal(("P1", 12, "invoice", 3, 2), (inner.ProductCode, inner.EffectiveQuantity, inner.Source, inner.OrderLineCount, inner.MatchedLineCount));
+        Assert.Equal([new ReorderInnerHistoryDto(12, 2, "invoice"), new ReorderInnerHistoryDto(4, 1, "invoice")], inner.History);
+        var mismatches = Success(await _db.Queries.GetInnerMismatchesAsync(HeadOffice, "w2", 1, 20));
+        var mismatch = Assert.Single(mismatches.Items);
+        Assert.Equal(("W2", 6, 1), (mismatch.ProductCode, mismatch.EffectiveQuantity, mismatches.Total));
+        Assert.Equal(6, mismatch.HistoryQuantity);
+        Assert.Equal(12, mismatch.ArchiveQuantity);
+        // 改成 10：这家店已经算好的建议量当场按 10 取整；夜里重算不改回去。
+        var saved = Success(await _db.Commands.SaveInnerAsync(HeadOffice, new SaveReorderInnerRequest { ProductCode = "p1", Quantity = 10 }, CancellationToken.None));
+        Assert.Equal((10, "Amy"), (saved.EffectiveQuantity, saved.ManualByName));
+        Assert.Equal(10, saved.ManualQuantity);
+        Assert.Equal((10, 40), (_db.Suggestion("P1")!.MinOrderQuantity, _db.Suggestion("P1")!.SuggestedQuantity));
+        await _db.Inners.RecalculateAsync(CancellationToken.None);
+        Assert.Equal(10, (await _db.Inners.GetEffectiveAsync(["P1"]))["P1"]);
+        Success(await _db.Commands.SaveInnerAsync(HeadOffice, new SaveReorderInnerRequest { ProductCode = "P1", Quantity = null }, CancellationToken.None));
+        Assert.Equal((12, 48), (_db.Suggestion("P1")!.MinOrderQuantity, _db.Suggestion("P1")!.SuggestedQuantity));
+
+        // ---- 手工「重新计算」：和任务算的记在同一行；参数改过了，这次按新的覆盖天数算 ----
+        var refreshed = Success(await _db.Commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None));
+        Assert.Equal(3, refreshed.DueCount);
+        var runRow = Data.Db.Queryable<StoreReorderRun>().Single(row => row.StoreCode == StoreCode);
+        Assert.Equal(
+            (StoreReorderRunStatuses.Succeeded, StoreReorderRunTriggers.Manual, 2, "Lily", Today),
+            (runRow.Status, runRow.Trigger, runRow.AttemptCount, runRow.TriggeredByName, runRow.RunDate));
+        // 订货周期 21 + 到货 7 + 安全 10 = 38 天：目标 57，缺 53，按 12 取整。
+        Assert.Equal((38, 17, 60), (_db.Suggestion("P1")!.CoverDays, _db.Suggestion("P1")!.LeadSafetyDays, _db.Suggestion("P1")!.SuggestedQuantity));
+        // 总部排除的 D1 不再出现，门槛降了也还是它们几个。
+        Assert.Null(_db.Opportunity("D1"));
+        Assert.NotNull(_db.Opportunity("X1"));
+
+        // ---- 已下单：当场不再催；取消；到货入库后自动冲掉 ----
+        async Task<ReorderPlacedOrderDto> PlaceAsync(decimal quantity) =>
+            Success(await _db.Commands.PlaceOrderAsync(Manager(), new PlaceReorderRequest
+            {
+                StoreCode = StoreCode,
+                SupplierCode = Supplier,
+                Note = "电话下的单",
+                Lines = [new PlaceReorderLine { ProductCode = "p1", Quantity = quantity }],
+            }));
+        var cancelled = await PlaceAsync(12m);
+        Assert.Equal(12m, _db.Suggestion("P1")!.OnOrderQuantity);
+        Assert.Equal("cancelled", Success(await _db.Commands.CancelPlacedOrderAsync(Manager(), cancelled.PlacedOrderGuid)).Status);
+        Assert.Equal((0m, 60), (_db.Suggestion("P1")!.OnOrderQuantity, _db.Suggestion("P1")!.SuggestedQuantity));
+        var placed = await PlaceAsync(60m);
+        Assert.Equal(("open", "P1", 60m), (placed.Status, Assert.Single(placed.Lines).ProductCode, placed.TotalQuantity));
+        var ordered = _db.Suggestion("P1")!;
+        Assert.Equal((StoreReorderStatuses.Ordered, 0, 60m), (ordered.Status, ordered.SuggestedQuantity, ordered.OnOrderQuantity));
+        Assert.Equal(Today, ordered.OnOrderDate);
+        Assert.Equal(["P1"], await ItemsAsync(new() { Status = "ordered" }));
+        Assert.Equal(
+            ["cancelled", "open"],
+            Success(await _db.Queries.GetPlacedOrdersAsync(Manager(), StoreCode, Supplier)).Select(order => order.Status).Order());
+
+        // 第二天货到了，点了入库；第三天重算：这一单自动结成「已到货」，库存够了，不再列出来。
+        _db.GoTo(Today.AddDays(1));
+        var arrival = Data.AddInvoice(Today.AddDays(1), [("P1", 60m)]);
+        Success(await Data.ReceiveAsync("invoice", arrival));
+        _db.GoTo(Today.AddDays(2));
+        await _db.RunAsync();
+
+        Assert.Null(_db.Suggestion("P1"));
+        var arrived = StoreReorderPlacedOrderStatuses.Arrived;
+        var settled = Data.Db.Queryable<StoreReorderPlacedOrder>().Single(order => order.Status == arrived);
+        Assert.Equal(placed.PlacedOrderGuid, settled.PlacedOrderGuid);
+        Assert.NotNull(settled.ClosedAtUtc);
+        var line = Data.Db.Queryable<StoreReorderPlacedOrderLine>().Single(row => row.PlacedOrderGuid == placed.PlacedOrderGuid);
+        Assert.Equal((60m, false), (line.ArrivedQuantity, line.IsOpen));
+        Assert.Equal(2, Data.Db.Queryable<StoreReorderRun>().Count(row => row.StoreCode == StoreCode));
+    }
+
+    [StoreInventorySqlServerFact]
+    public async Task 定时任务_真库上跑一轮_先算最小订货量再逐店重算_同一天不重复_全量刷新在跑时让开()
+    {
+        Data.AddScheduledTaskTables();
+        await SeedStoreAsync();
+        await using var provider = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<TimeProvider>(Data.Clock)
+            .AddSingleton(Data.Context)
+            .AddSingleton(Data.PosmContext)
+            .AddSingleton(Options.Create(new ScheduledTaskOptions { Enabled = true }))
+            .AddScoped<ScheduledTaskRuntimeControlService>()
+            .AddScoped<ScheduledTaskLeaseService>()
+            .AddScoped<StoreInventoryRefresher>()
+            .AddScoped<IStoreSalesForecastService, StoreSalesForecastService>()
+            .AddScoped<ProductOrderInnerService>()
+            .AddScoped<IProductOrderInnerService>(services => services.GetRequiredService<ProductOrderInnerService>())
+            .AddScoped<StoreReorderOpportunityFinder>()
+            .AddScoped<StoreReorderCalculator>()
+            .AddScoped<StoreReorderSchedule>()
+            .BuildServiceProvider();
+        var worker = new StoreReorderWorker(provider.GetRequiredService<IServiceScopeFactory>(), Data.Clock, NullLogger<StoreReorderWorker>.Instance);
+
+        // 销量全量刷新在跑：整轮让开，不抢租约。
+        Data.Db.Insertable(new ScheduledTaskLog
+        {
+            TaskType = TaskType.FullRefreshPreviousDay,
+            Status = BlazorApp.Shared.Models.HBweb.TaskStatus.Running,
+            StartedAt = Data.Clock.Now.UtcDateTime.AddHours(-1),
+        }).ExecuteCommand();
+        await worker.RunOnceAsync(CancellationToken.None);
+        Assert.Equal(0, Data.Db.Queryable<StoreReorderRun>().Count());
+        Assert.Equal(0, Data.Db.Queryable<ScheduledTaskLease>().Count());
+
+        Data.Db.Updateable<ScheduledTaskLog>()
+            .SetColumns(row => row.Status == BlazorApp.Shared.Models.HBweb.TaskStatus.Success)
+            .Where(row => row.TaskType == TaskType.FullRefreshPreviousDay)
+            .ExecuteCommand();
+        await worker.RunOnceAsync(CancellationToken.None);
+        await worker.RunOnceAsync(CancellationToken.None);
+
+        Assert.Equal((12, 48), (_db.Suggestion("P1")!.MinOrderQuantity, _db.Suggestion("P1")!.SuggestedQuantity));
+        Assert.NotNull(_db.Opportunity("X1"));
+        var runs = Data.Db.Queryable<StoreReorderRun>().ToList().OrderBy(run => run.StoreCode, StringComparer.Ordinal).ToList();
+        Assert.Equal(
+            [("", StoreReorderRunStatuses.Succeeded, 1, Today), (StoreCode, StoreReorderRunStatuses.Succeeded, 1, Today)],
+            runs.Select(run => (run.StoreCode, run.Status, run.AttemptCount, run.RunDate)));
+        Assert.All(runs, run => Assert.Equal(StoreReorderRunTriggers.Scheduled, run.Trigger));
+        Assert.NotEqual(ScheduledTaskLeaseStatus.Running, Data.Db.Queryable<ScheduledTaskLease>().Single().Status);
+    }
+
+    [StoreInventorySqlServerFact]
+    public async Task 几个人同时重新计算和标已下单_一个一个来_不写出两版_不丢已订未到()
+    {
+        await SeedStoreAsync();
+        await _db.Inners.RecalculateAsync(CancellationToken.None);
+
+        // 四个人同时点「重新计算」：各用各的连接，拿同一把分店锁排队。
+        var refreshes = await AtOnceAsync(Enumerable.Repeat<Func<StoreReorderCommandService, Task<bool>>>(
+            async commands => (await commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None)).Success, 4).ToArray());
+        Assert.All(refreshes, succeeded => Assert.True(succeeded));
+        Assert.Equal(3, Data.Db.Queryable<StoreReorderSuggestion>().Count());
+        Assert.Equal(2, Data.Db.Queryable<StoreReorderOpportunity>().Count());
+        var run = Data.Db.Queryable<StoreReorderRun>().Single(row => row.StoreCode == StoreCode);
+        Assert.Equal((StoreReorderRunStatuses.Succeeded, 4), (run.Status, run.AttemptCount));
+
+        // 一个人标「已下单」，同时另外两个人点「重新计算」：不管谁先谁后，这 48 件都算进了已订未到。
+        var mixed = await AtOnceAsync(
+            async commands => (await commands.PlaceOrderAsync(Manager(), new PlaceReorderRequest
+            {
+                StoreCode = StoreCode,
+                SupplierCode = Supplier,
+                Lines = [new PlaceReorderLine { ProductCode = "P1", Quantity = 48m }],
+            })).Success,
+            async commands => (await commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None)).Success,
+            async commands => (await commands.RefreshAsync(Manager(), StoreCode, CancellationToken.None)).Success);
+        Assert.All(mixed, succeeded => Assert.True(succeeded));
+        var row = _db.Suggestion("P1")!;
+        Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), (row.Status, row.SuggestedQuantity, row.OnOrderQuantity));
+        Assert.Equal(1, Data.Db.Queryable<StoreReorderPlacedOrder>().Count());
+    }
+
+    /// <summary>几个人同时点：各用各的连接，一起出发。</summary>
+    private Task<T[]> AtOnceAsync<T>(params Func<StoreReorderCommandService, Task<T>>[] actions)
+    {
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = actions.Select(action => Task.Run(async () =>
+        {
+            var commands = NewCommands();
+            await start.Task;
+            return await action(commands);
+        })).ToArray();
+        start.SetResult();
+        return Task.WhenAll(tasks);
+    }
+
+    /// <summary>另开一条连接的一整套服务，好比另一个人的请求。</summary>
+    private StoreReorderCommandService NewCommands()
+    {
+        var context = Data.NewContext();
+        var inners = new ProductOrderInnerService(context, Data.Clock);
+        var calculator = new StoreReorderCalculator(
+            context, new StoreSalesForecastService(context), inners, new StoreReorderOpportunityFinder(context, inners),
+            Data.Clock, NullLogger<StoreReorderCalculator>.Instance);
+        return new StoreReorderCommandService(context, new StoreReorderQueryService(context, inners, Data.Clock), calculator, inners, Data.Clock);
+    }
+}

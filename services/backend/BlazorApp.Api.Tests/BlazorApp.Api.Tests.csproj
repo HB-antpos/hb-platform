@@ -59,6 +59,14 @@
     <Compile Include="StoreInventorySettingsTests.cs" />
     <Compile Include="StoreInventorySqlServerTests.cs" />
     <Compile Include="StoreInventoryWorkerTests.cs" />
+    <Compile Include="StoreReorderTestDatabase.cs" />
+    <Compile Include="StoreReorderRulesTests.cs" />
+    <Compile Include="StoreReorderCalculationTests.cs" />
+    <Compile Include="StoreReorderOpportunityTests.cs" />
+    <Compile Include="ProductOrderInnerTests.cs" />
+    <Compile Include="StoreReorderAccessTests.cs" />
+    <Compile Include="StoreReorderWorkerTests.cs" />
+    <Compile Include="StoreReorderSqlServerTests.cs" />
     <Compile Include="PackBlankCartonTests.cs" />
     <Compile Include="PackingAccessServiceTests.cs" />
     <Compile Include="TemporaryAccessServiceTests.cs" />

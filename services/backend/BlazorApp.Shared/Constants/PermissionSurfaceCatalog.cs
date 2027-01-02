@@ -257,6 +257,8 @@ namespace BlazorApp.Shared.Constants
             "Inventory.Manage",
             "Inventory.Receive",
             "Inventory.View",
+            // 订货推荐：Web「供应商订货推荐」与移动端「订货推荐」共用。
+            "Inventory.Reorder",
         };
 
         private static readonly IReadOnlyDictionary<string, PermissionSurface> Registered = BuildRegistry();

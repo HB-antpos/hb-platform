@@ -2685,6 +2685,156 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 订货推荐八张表_可重复执行不丢数据_取消过的授权不加回_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> ErrorAsync(string sql) =>
+            (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, sql))).Number;
+        Assert.Equal(53380, await ErrorAsync(StoreReorderSchema.VerifySql));
+        // 权限表不存在时也能跑，补建以后门禁要拦住缺码。
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.VerifySql);
+
+        var db = databases.CreateMainContext().Db;
+        db.CodeFirst.InitTables<SysPermission, SysRolePermission, Role>();
+        Assert.Equal(53384, await ErrorAsync(StoreReorderSchema.VerifySql));
+        foreach (var name in new[] { "StoreManager", "Order", "WarehouseManager", "StoreStaff", "Admin" })
+        {
+            await db.Insertable(new Role { RoleGUID = name, RoleName = name, IsActive = true }).ExecuteCommandAsync();
+        }
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+        async Task<string[]> GrantsAsync() =>
+            (await db.Queryable<SysRolePermission>().Where(grant => grant.PermissionCode == "Inventory.Reorder").ToListAsync())
+                .Select(grant => $"{grant.RoleGuid}:{grant.IsDeleted}")
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+        // 只授店长和订货账号：店员靠打卡上班，总部靠「管理分店库存」。
+        Assert.Equal(["Order:False", "StoreManager:False"], await GrantsAsync());
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HBwebSysRolePermissions SET IsDeleted = 1 WHERE RoleGuid = N'Order';");
+
+        // 八个实体都真写一行（四位小数、日期列、两个空串的联合主键都用上），再重复执行两遍迁移。
+        var at = new DateTime(2027, 1, 2, 18, 0, 0);
+        var day = new DateTime(2027, 1, 3);
+        await db.Insertable(new StoreReorderSuggestion
+        {
+            StoreCode = "1013", ProductCode = "P1", SupplierCode = "112", RunDate = day, Status = StoreReorderStatuses.Due,
+            StockQuantity = 4m, StockSource = StoreStockSources.Counted, LastCountedAt = at, Sales28Days = 42m, LastYearSales28Days = 56m,
+            RecentDailySales = 1.5m, LastYearDailySales = 2m, YearOverYearRatio = 0.8333m, ForecastDailySales = 1.5833m,
+            CoverDays = 28, LeadSafetyDays = 14, DaysOfCover = 2.53m, OnOrderQuantity = 0m, OnOrderDate = day.AddDays(-3),
+            TargetQuantity = 44.33m, MinOrderQuantity = 12, SuggestedQuantity = 48, PurchasePrice = 2.5125m, RetailPrice = 9.99m, CreatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreReorderRun
+        {
+            StoreCode = "1013", RunDate = day, Status = StoreReorderRunStatuses.Succeeded, Trigger = StoreReorderRunTriggers.Scheduled,
+            AttemptCount = 1, StartedAtUtc = at, CompletedAtUtc = at.AddSeconds(3), DurationMs = 3000, SuggestionCount = 1, OpportunityCount = 1,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreReorderPlacedOrder
+        {
+            PlacedOrderGuid = "po-1", StoreCode = "1013", SupplierCode = "112", PlacedDate = day, ExpiresDate = day.AddDays(30),
+            Status = StoreReorderPlacedOrderStatuses.Open, LineCount = 1, TotalQuantity = 48m, Note = "电话下的单",
+            CreatedByUserGuid = "u-lily", CreatedByName = "Lily", CreatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreReorderPlacedOrderLine
+        {
+            LineGuid = "pol-1", PlacedOrderGuid = "po-1", StoreCode = "1013", ProductCode = "P1", Quantity = 48m, IsOpen = true,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new LocalSupplierReorderSetting
+        {
+            SupplierCode = "112", StoreCode = "", OrderCycleDays = 14, LeadTimeDays = 7, SafetyDays = 7, MinOrderAmount = 500m,
+            UpdatedByName = "Amy", UpdatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        // 供应商和分店都是空串的那一行放「别店好卖」的门槛。
+        await db.Insertable(new LocalSupplierReorderSetting
+        {
+            SupplierCode = "", StoreCode = "", OpportunityMinStores = 8, OpportunityMinAverageSales = 14m, OpportunityDismissDays = 90,
+            UpdatedByName = "Amy", UpdatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreReorderOpportunity
+        {
+            StoreCode = "1013", ProductCode = "X1", SupplierCode = "112", RunDate = day, Status = StoreReorderOpportunityStatuses.Recommended,
+            SellingStoreCount = 8, AverageStoreSales28Days = 42m, AverageStoreDailySales = 1.5m, StoreScaleFactor = 1.2m, CoverDays = 28,
+            MinOrderQuantity = 12, FirstOrderQuantity = 60, LastYearForwardRatio = 0.9512m, PurchasePrice = 2.5m, RetailPrice = 9.99m,
+            Rank = 1, CreatedAtUtc = at, UpdatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new StoreReorderDismissal
+        {
+            DismissalGuid = "d-1", StoreCode = "1013", ProductCode = "X2", Reason = "卖不动", ExpiresDate = day.AddDays(90), IsActive = true,
+            CreatedByUserGuid = "u-lily", CreatedByName = "Lily", CreatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await db.Insertable(new ProductOrderInner
+        {
+            ProductCode = "P1", HistoryQuantity = 12, Source = ProductOrderInnerSources.SupplierInvoice, OrderLineCount = 5, MatchedLineCount = 3,
+            InvoiceLineCount = 5, ManualQuantity = 6, ManualByName = "Amy", ManualAtUtc = at, EffectiveQuantity = 6, UpdatedAtUtc = at,
+        }).ExecuteCommandAsync();
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.VerifySql);
+
+        var suggestion = await db.Queryable<StoreReorderSuggestion>().SingleAsync();
+        Assert.Equal(
+            (day, 0.8333m, 1.5833m, 2.5125m, 44.33m, 48, at),
+            (suggestion.RunDate, suggestion.YearOverYearRatio!.Value, suggestion.ForecastDailySales, suggestion.PurchasePrice!.Value,
+                suggestion.TargetQuantity, suggestion.SuggestedQuantity, suggestion.LastCountedAt!.Value));
+        Assert.Equal(day.AddDays(-3), suggestion.OnOrderDate);
+        Assert.Equal(3000, (await db.Queryable<StoreReorderRun>().SingleAsync()).DurationMs);
+        Assert.Equal(day.AddDays(30), (await db.Queryable<StoreReorderPlacedOrder>().SingleAsync()).ExpiresDate);
+        Assert.True((await db.Queryable<StoreReorderPlacedOrderLine>().SingleAsync()).IsOpen);
+        Assert.Equal(2, await db.Queryable<LocalSupplierReorderSetting>().CountAsync());
+        var opportunity = await db.Queryable<StoreReorderOpportunity>().SingleAsync();
+        Assert.Equal((1.2m, 0.9512m, 60), (opportunity.StoreScaleFactor, opportunity.LastYearForwardRatio!.Value, opportunity.FirstOrderQuantity));
+        Assert.Equal(day.AddDays(90), (await db.Queryable<StoreReorderDismissal>().SingleAsync()).ExpiresDate);
+        Assert.Equal(6, (await db.Queryable<ProductOrderInner>().SingleAsync()).EffectiveQuantity);
+        // 管理员取消过的授权，重跑迁移不会加回来；权限码也只有一份。
+        Assert.Equal(["Order:True", "StoreManager:False"], await GrantsAsync());
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.HbwebSysPermissions WHERE Code = N'Inventory.Reorder';"));
+
+        // 一家店一个商品只有一行建议、一天只有一行重算记录。
+        async Task<int> DuplicateAsync(Func<Task> insert) =>
+            Assert.IsType<SqlException>((await Assert.ThrowsAnyAsync<Exception>(insert)).GetBaseException()).Number;
+        Assert.Equal(2627, await DuplicateAsync(() => db.Insertable(new StoreReorderSuggestion
+        {
+            StoreCode = "1013", ProductCode = "P1", SupplierCode = "112", RunDate = day, Status = StoreReorderStatuses.CanWait, CreatedAtUtc = at,
+        }).ExecuteCommandAsync()));
+        Assert.Equal(2627, await DuplicateAsync(() => db.Insertable(new StoreReorderRun
+        {
+            StoreCode = "1013", RunDate = day, Status = StoreReorderRunStatuses.Failed, Trigger = StoreReorderRunTriggers.Manual,
+            StartedAtUtc = at, CompletedAtUtc = at,
+        }).ExecuteCommandAsync()));
+
+        foreach (var drift in new[]
+        {
+            "DROP INDEX IX_StoreReorderSuggestion_Supplier ON dbo.StoreReorderSuggestion;",
+            "DROP INDEX IX_StoreReorderOpportunity_Supplier ON dbo.StoreReorderOpportunity;",
+            "DROP INDEX IX_StoreReorderPlacedOrder_Store ON dbo.StoreReorderPlacedOrder;",
+            "DROP INDEX IX_StoreReorderPlacedOrderLine_Order ON dbo.StoreReorderPlacedOrderLine;",
+            "DROP INDEX IX_StoreReorderPlacedOrderLine_Open ON dbo.StoreReorderPlacedOrderLine;",
+            "DROP INDEX IX_StoreReorderDismissal_Store_Product ON dbo.StoreReorderDismissal;",
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            Assert.Equal(53383, await ErrorAsync(StoreReorderSchema.VerifySql));
+            await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, StoreReorderSchema.VerifySql);
+        }
+        await ExecuteNonQueryAsync(main, "DELETE FROM dbo.HbwebSysPermissions WHERE Code = N'Inventory.Reorder';");
+        Assert.Equal(53384, await ErrorAsync(StoreReorderSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreReorderRun ALTER COLUMN ErrorMessage nvarchar(50) NULL;");
+        Assert.Equal(53381, await ErrorAsync(StoreReorderSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreReorderRun ALTER COLUMN ErrorMessage nvarchar(1000) NULL;");
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreReorderOpportunity ALTER COLUMN StoreScaleFactor decimal(18, 2) NOT NULL;");
+        Assert.Equal(53381, await ErrorAsync(StoreReorderSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreReorderOpportunity ALTER COLUMN StoreScaleFactor decimal(18, 4) NOT NULL;");
+        await ExecuteNonQueryAsync(main, StoreReorderSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.ProductOrderInner DROP CONSTRAINT PK_ProductOrderInner;");
+        Assert.Equal(53382, await ErrorAsync(StoreReorderSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "DROP TABLE dbo.StoreReorderDismissal;");
+        Assert.Equal(53380, await ErrorAsync(StoreReorderSchema.VerifySql));
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 收银屏消息五张表_可重复执行不丢数据_幂等键过滤唯一_权限码只入库一次_并识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

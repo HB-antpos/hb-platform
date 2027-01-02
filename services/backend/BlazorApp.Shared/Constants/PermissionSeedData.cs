@@ -125,6 +125,8 @@ namespace BlazorApp.Shared.Constants
                 // 分店库存的看和入库给 StoreManager 与「店长」；与迁移 20270101.002 的授予范围一致。
                 .Append(Permissions.Inventory.View)
                 .Append(Permissions.Inventory.Receive)
+                // 订货推荐给 StoreManager 与「店长」；与迁移 20270102.002 的授予范围一致。
+                .Append(Permissions.Inventory.Reorder)
                 .ToList();
 
         private static IReadOnlyList<string> StoreManagerPermissionCodes { get; } =
@@ -161,6 +163,7 @@ namespace BlazorApp.Shared.Constants
                 Permissions.StoreTraffic.View,
                 Permissions.Inventory.View,
                 Permissions.Inventory.Receive,
+                Permissions.Inventory.Reorder,
             };
 
         public static IReadOnlyList<string> PosTerminalLineDiscountPermissionCodes { get; } =
@@ -271,6 +274,8 @@ namespace BlazorApp.Shared.Constants
                 // 订货账号看本店库存、点入库和撤销；与迁移 20270101.002 的授予范围一致。
                 Permissions.Inventory.View,
                 Permissions.Inventory.Receive,
+                // 订货账号看订货推荐、标已下单；与迁移 20270102.002 的授予范围一致。
+                Permissions.Inventory.Reorder,
             };
 
         public static IReadOnlySet<string> DeprecatedPermissionCodes { get; } =
@@ -395,6 +400,8 @@ namespace BlazorApp.Shared.Constants
                 new(Permissions.Inventory.View, "查看分店库存", "分店管理", "移动端「库存管理」与 Web「分店库存」- 查看每个商品的当前库存、来源和库存流水；只能看自己所属的分店，不显示进货价和金额"),
                 new(Permissions.Inventory.Receive, "分店入库与撤销入库", "分店管理", "移动端「库存管理」与 Web「分店库存」- 供应商进货单和仓库订单入库、逐行改实收、撤销入库；只能操作自己所属的分店，需同时拥有「查看分店库存」"),
                 new(Permissions.Inventory.Manage, "管理分店库存", "分店管理", "移动端「库存管理」与 Web「分店库存」- 查看全部分店的库存；在 Web 上按分店启用或关闭库存，设置启用日、新店模式和自动入库规则"),
+                // 名称 / 描述须与迁移 20270102.002-store-reorder 保持一致。
+                new(Permissions.Inventory.Reorder, "分店订货推荐", "分店管理", "移动端「订货推荐」与 Web「供应商订货推荐」- 查看本店各供应商的订货推荐、标记已下单；把别店好卖的商品加入订货或点「不要」；只能操作自己所属的分店"),
                 new(Permissions.Warehouse.StartPicking, "打印配货单开始配货", "仓库管理", "Web 页面 /warehouse/store-order/picking/:id - 仓库员工打印或下载配货单时自动把订单从「已提交」推进到「配货中」；与订单编辑权限分开授权，不会随管理仓库权限自动具备"),
                 new(Permissions.Warehouse.StoreOrderReturn, "分店订单退货", "仓库管理", "Web 页面 /warehouse/store-orders 订货单明细 - 用负数发货数量录入退货（退货冲减金额，订单净额为负时开退款单）；默认无人具备，管理员手动授权，不会随管理仓库权限自动具备"),
                 new(Permissions.SupplierPreorder.Manage, "管理供应商节日预订单", "仓库管理", "Web 页面 /supplier-preorders 与 /supplier-preorders/orderers - 导入 KFC、Dats、Brazco 等节日订单表，开启参与分店，维护下单人员授权，截止锁定并导出汇总（截止后仍可修改）；默认无人具备，管理员手动授权"),
