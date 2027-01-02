@@ -12,7 +12,10 @@ import type { Tr } from '../text'
 import { claimedProduct } from './logic'
 import { useStocktakeText } from './text'
 
-/** 盘点时扫到、系统不认识的码：能处理的人给它找到商品，或者标成不用处理。盘点单抽屉和待认领抽屉共用。 */
+/**
+ * 盘点时扫到、系统不认识的码：能处理的人给它找到商品，或者标成不用处理（点错了还能再认领）。
+ * 盘点单抽屉和待认领抽屉共用。
+ */
 export default function UnclaimedList({ items, storeCode, canResolve, today, tr, errorText, onChanged }: {
   items: readonly StocktakeUnclaimed[]
   storeCode: string
@@ -48,7 +51,7 @@ export default function UnclaimedList({ items, storeCode, canResolve, today, tr,
     <ul className="store-stocktake-codes">
       {items.map((item) => {
         const { unclaimedGuid, code, quantity, areaName, note, photoUrl, status } = item
-        const canAct = canResolve && status === 'pending'
+        const canAct = canResolve && status !== 'claimed'
         return (
           <li key={unclaimedGuid}>
             <div className="store-stocktake-code">
@@ -75,9 +78,11 @@ export default function UnclaimedList({ items, storeCode, canResolve, today, tr,
                   <Button size="small" type="primary" ghost disabled={saving} onClick={() => setClaiming(unclaimedGuid)}>
                     {t('unclaimed.claim')}
                   </Button>
-                  <Button size="small" disabled={saving} onClick={() => void resolve(item, { action: 'dismiss' })}>
-                    {t('unclaimed.dismiss')}
-                  </Button>
+                  {status === 'pending' ? (
+                    <Button size="small" disabled={saving} onClick={() => void resolve(item, { action: 'dismiss' })}>
+                      {t('unclaimed.dismiss')}
+                    </Button>
+                  ) : null}
                 </span>
               ) : null}
             </div>

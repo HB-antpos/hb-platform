@@ -6,7 +6,7 @@ import type {
   StockAdjustmentQuery,
   StockAdjustmentSummaryRow,
 } from '../../../../types/storeStockAdjustment'
-import { APPROX, formatQuantity, round2 } from '../logic'
+import { APPROX, errorCodeOf, formatQuantity, round2 } from '../logic'
 import { ADJUSTMENT_KINDS, ADJUSTMENT_REASONS, rangeOf, type AdjustmentFilters } from './filters'
 
 /** 一笔登记最多几张照片、数量最多多少，和接口的限制一致。 */
@@ -176,10 +176,26 @@ export function buildAdjustment(storeCode: string, requestId: string, draft: Adj
   }
 }
 
-/** 接口给回来的是不是这次填的：同一个编号以前已经记上过，给回的是那一次的，数量可能不一样。 */
-export function isSameRecord({ items }: CreateStockAdjustment, adjustments: readonly StockAdjustment[]): boolean {
-  return items.length === adjustments.length && items.every((item) =>
-    adjustments.some(({ setCodeId, quantity }) => setCodeId === item.setCodeId && quantity === item.quantity))
+/**
+ * 接口给回来的是不是这次填的：同一个编号以前已经记上过，给回的是那一次的，后来改的数量、原因、备注、照片都没记。
+ * 照片给回的是看图的地址，不是编号，只能比张数。
+ */
+export function isSameRecord(
+  { items, reason, note = '', photoKeys }: CreateStockAdjustment,
+  adjustments: readonly StockAdjustment[],
+): boolean {
+  return items.length === adjustments.length && items.every((item) => adjustments.some((record) =>
+    record.setCodeId === item.setCodeId
+    && record.quantity === item.quantity
+    && record.reason === reason
+    && (record.note ?? '') === note
+    && record.photoUrls.length === photoKeys.length))
+}
+
+/** 没收到接口的回音（网络断了、网关先超时了）：不知道记上没有。接口明确拒绝的不算，那是没记上。 */
+export function isOutcomeUnknown(error: unknown): boolean {
+  const status = (error as { status?: number } | null)?.status
+  return !errorCodeOf(error) && (status === undefined || status >= 500)
 }
 
 type StockNow = { source: StockSource; quantity?: number }

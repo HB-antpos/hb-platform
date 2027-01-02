@@ -131,7 +131,7 @@
       "open_other": "The {{count}} products counted so far will not count. The area has to be counted again.",
       "submitted": "Stock goes back to how it was worked out before this count. A reverse entry stays in the history.",
       "reason": "Reason (optional)",
-      "done": "Count voided"
+      "done": "Voided: {{area}}"
     },
     "unclaimed": {
       "title": "Codes not recognised",

@@ -104,7 +104,7 @@ try {
   await settle()
   assert.deepEqual(api.take(), [], '没登录、没有查看库存权限的账号，一个都不发')
 
-  signIn('no-store', [P.Inventory.View, P.Inventory.Count, P.Inventory.Adjust, P.Inventory.Manage], [])
+  signIn('no-store', [P.Inventory.View, 'Inventory.Count', 'Inventory.Adjust', P.Inventory.Manage], [])
   for (const [index, tab] of TABS.entries()) {
     assert.deepEqual(await show({ tab, version: index }), index === 0 ? ['GET settings/stores'] : [], `一家店都没启用：${tab} 页签不发新接口`)
   }

@@ -345,6 +345,7 @@
       "notReceived": "This document has not been received.",
       "orderNotCompleted": "This order is not completed yet.",
       "nothingToReceive": "There is nothing to receive.",
+      "undoDispatchFirst": "A carton from this order has already left the store, and stock went down when it did. Undo the dispatch in Packing first. If only the quantity is wrong, choose “Wrong quantity, will redo”.",
       "notReady": "Stock is still being worked out for this store. Try again in a few minutes.",
       "areaNotFound": "Area not found. It may have been deleted.",
       "areaNameExists": "Another area already has this name, possibly one no longer in use. Choose another name.",

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 import type { StockItem } from '../../../../types/storeInventory'
-import type { CreateStockAdjustment, StockAdjustment } from '../../../../types/storeStockAdjustment'
+import type { CreateStockAdjustment } from '../../../../types/storeStockAdjustment'
 import { errorCodeOf } from '../logic'
 import { fakeInventoryApi, mount, ok, refused, settle } from '../hookHarness.fixture'
 import { useAdjustmentDraft, type AdjustmentForm } from './useAdjustmentDraft'
@@ -30,6 +30,9 @@ let problem: 'busy' | 'reply-lost' | null = null
 /** 先扫的那个慢回来：放行之前一直等着 */
 let releaseSlow = () => {}
 let photoCount = 0
+/** 给回来的登记：一个子项一条，原因、备注、照片每条都带。 */
+const recorded = ({ items, reason, note, photoKeys }: CreateStockAdjustment) =>
+  items.map((item) => ({ ...item, reason, note, photoUrls: photoKeys.map((key) => `https://photos/${key}`) }))
 const api = fakeInventoryApi(async ({ path, query, body }) => {
   if (path === 'adjustments/lookup') {
     if (query.code === 'SLOW') {
@@ -48,7 +51,7 @@ const api = fakeInventoryApi(async ({ path, query, body }) => {
   if (earlier && (earlier.kind !== input.kind || earlier.productCode !== input.productCode)) return refused('ADJUSTMENT_CONFLICT')
   if (!earlier) records.set(input.requestId, input)
   if (problem === 'reply-lost') throw new TypeError('Failed to fetch')
-  return ok({ adjustments: (earlier ?? input).items as StockAdjustment[] })
+  return ok({ adjustments: recorded(earlier ?? input) })
 })
 
 let form!: AdjustmentForm
@@ -120,6 +123,19 @@ try {
   await change(() => form.setQuantity('', 5))
   const changed = await submit()
   assert.deepEqual([changed.input.requestId, changed.value?.isEarlier, changed.value?.adjustments[0].quantity], [second.input.requestId, true, 1])
+
+  // 只改了原因、备注也一样：记着的还是上一次的原因，不能说成「已登记」。
+  await scan('MUG')
+  problem = 'reply-lost'
+  const firstReason = await submit()
+  problem = null
+  await change(() => form.setReason('display'))
+  await change(() => form.setNote('摆样用'))
+  const reworded = await submit()
+  assert.deepEqual(
+    [reworded.input.requestId, reworded.value?.isEarlier, reworded.value?.adjustments[0].reason],
+    [firstReason.input.requestId, true, 'cleaning'],
+  )
 
   // 回音丢了之后改了类型再提交：编号被上一次占了，换一个新的，再点一次就能提交。
   await scan('MUG')

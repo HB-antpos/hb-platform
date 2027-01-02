@@ -88,12 +88,12 @@ export default function AreaDialog({ task, open, storeCode, tr, errorText, onClo
       okButtonProps={{ danger: !isNaming, disabled: isNaming && (!trimmed || unchanged) }}
       cancelText={tr('actions.cancel')}
       confirmLoading={saving}
-      maskClosable={!saving}
       destroyOnHidden
       // 弹窗画出来之前输入框是藏着的，autoFocus 不起作用，要等打开了再把光标放进去。
       afterOpenChange={(opened) => opened && inputRef.current?.focus({ cursor: 'end' })}
       onOk={submit}
-      onCancel={onClose}
+      // 还在保存时关不掉：关掉又打开别的区域，保存完会把那个关掉。
+      onCancel={saving ? undefined : onClose}
     >
       {isNaming ? (
         <Form layout="vertical" onFinish={submit}>

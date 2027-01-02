@@ -48,6 +48,7 @@ export default function CountDrawer({ target, store, canResolve, onClose, onChan
   const loadError = error ? errorText(error) : null
   const [onlyLarge, setOnlyLarge] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [voiding, setVoiding] = useState(false)
 
   const handleExport = async (shown: StocktakeCountDetail) => {
     if (!store) return
@@ -76,7 +77,8 @@ export default function CountDrawer({ target, store, canResolve, onClose, onChan
           {detail.count.totals ? <small className="store-stocktake-order">{t('detail.largestFirst')}</small> : null}
         </span>
       ) : t('detail.title')}
-      onClose={onClose}
+      // 作废还没回来时关不掉：关掉又打开别的单，回来时关掉的就是别的单了。
+      onClose={voiding ? undefined : onClose}
       afterOpenChange={(open) => {
         if (!open) setOnlyLarge(false)
       }}
@@ -101,14 +103,17 @@ export default function CountDrawer({ target, store, canResolve, onClose, onChan
                   t={t}
                   tr={tr}
                   onVoid={async (reason) => {
+                    setVoiding(true)
                     try {
                       await voidCount(detail, reason)
-                      message.success(t('void.done'))
+                      message.success(t('void.done', { area: countAreaLabel(detail.count, tr) }))
                       onClose()
                       onChanged()
                     } catch (voidError) {
                       const text = errorText(voidError)
                       if (text) message.error(text)
+                    } finally {
+                      setVoiding(false)
                     }
                   }}
                 />

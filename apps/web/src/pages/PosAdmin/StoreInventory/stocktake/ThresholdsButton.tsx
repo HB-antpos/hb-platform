@@ -84,8 +84,8 @@ export default function ThresholdsButton({ storeCode, active, tr, errorText }: {
         open={open && active}
         width={420}
         title={t('thresholds.title')}
-        onCancel={() => setOpen(false)}
-        maskClosable={!saving}
+        // 还在保存时关不掉：关掉又重新打开，保存完会把新打开的关掉。
+        onCancel={saving ? undefined : () => setOpen(false)}
         footer={(
           <div className="store-stocktake-thresholds-footer">
             <Button

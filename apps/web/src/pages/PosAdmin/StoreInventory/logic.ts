@@ -439,6 +439,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   DOCUMENT_NOT_RECEIVED: 'errors.notReceived',
   ORDER_NOT_COMPLETED: 'errors.orderNotCompleted',
   NOTHING_TO_RECEIVE: 'errors.nothingToReceive',
+  UNDO_DISPATCH_FIRST: 'errors.undoDispatchFirst',
   INVENTORY_NOT_READY: 'errors.notReady',
   COUNT_AREA_NOT_FOUND: 'errors.areaNotFound',
   COUNT_AREA_NAME_EXISTS: 'errors.areaNameExists',

@@ -39,7 +39,16 @@ export default function UnclaimedDrawer({ open, storeCode, canResolve, today, ve
   const page = list.data?.filterKey === filterKey ? list.data : null
 
   return (
-    <Drawer className="store-inventory-drawer" open={open} width={isMobile ? '100%' : 640} title={t('unclaimed.title')} onClose={onClose}>
+    <Drawer
+      className="store-inventory-drawer"
+      open={open}
+      width={isMobile ? '100%' : 640}
+      title={t('unclaimed.title')}
+      onClose={onClose}
+      afterOpenChange={(opened) => {
+        if (!opened) setStatus('pending')
+      }}
+    >
       <div className="store-inventory-stack">
         <p className="store-inventory-hint">{t('unclaimed.hint')}</p>
         <Segmented<StocktakeUnclaimedStatus>

@@ -12,9 +12,16 @@ import type { Tr } from '../text'
 import { ADJUSTMENT_KINDS } from './filters'
 import { statsByKind, statsByStore, type StatLine, type StoreStat } from './logic'
 
-/** 3 笔 · $71.30；没权限看金额的只写几笔。 */
-function recordsText({ count, amount }: StatLine, t: Tr): string {
-  return [t('summary.records', { count }), amount === null ? null : formatMoney(amount)].filter(Boolean).join(' · ')
+/** 3 笔 · $71.30；没权限看金额的只写几笔，一笔都没录进货价的不写成 $0.00。 */
+function recordsText({ count, amount, missingCostCount }: StatLine, t: Tr): string {
+  const money = amount === null ? null : missingCostCount === count ? t('summary.noCost') : formatMoney(amount)
+  return [t('summary.records', { count }), money].filter(Boolean).join(' · ')
+}
+
+/** 金额里少算了几笔，写出来，不然看着像全部；一笔都没录的，recordsText 已经写了。 */
+function MissingCost({ line: { count, amount, missingCostCount }, t }: { line: StatLine; t: Tr }) {
+  if (amount === null || missingCostCount === 0 || missingCostCount === count) return null
+  return <span className="store-adjust-stat-missing">{t('summary.missingCost', { count: missingCostCount })}</span>
 }
 
 /** 四种类型各一张卡：几件、几笔、按进货价多少钱，下面按原因分开。点一张，下面的记录只看这一种。 */
@@ -53,10 +60,7 @@ function KindNote({ stat, t, tr }: { stat: ReturnType<typeof statsByKind>[number
           <span>{t('summary.pieces', { quantity: formatQuantity(line.quantity) })} · {recordsText(line, t)}</span>
         </span>
       ))}
-      {/* 看得到金额的才提：少算了几笔，金额偏低。 */}
-      {stat.amount !== null && stat.missingCostCount > 0 ? (
-        <span className="store-adjust-stat-missing">{t('summary.missingCost', { count: stat.missingCostCount })}</span>
-      ) : null}
+      <MissingCost line={stat} t={t} />
     </>
   )
 }
@@ -74,6 +78,7 @@ export function StoreStats({ rows, loading, t, tr }: {
     <>
       {t('summary.pieces', { quantity: formatQuantity(line.quantity) })}
       <small>{recordsText(line, t)}</small>
+      <MissingCost line={line} t={t} />
     </>
   ))
   const columns: ColumnsType<StoreStat> = [

@@ -330,6 +330,7 @@
       "notReceived": "这张单还没有入库。",
       "orderNotCompleted": "订单还没完成，不能入库。",
       "nothingToReceive": "没有可以入库的行。",
+      "undoDispatchFirst": "这张订单有箱已经从本店发出去，发出时库存减过了，再撤销入库会多减一次。先在打包里撤销发出；只是数量不对，原因选「数量不对，要重录」。",
       "notReady": "库存还没算完，过几分钟再试。",
       "areaNotFound": "找不到这个区域，可能已经删了。",
       "areaNameExists": "已经有同名的区域了，停用的也算，换个名字。",

@@ -6,6 +6,7 @@ import { adjustmentParams, DEFAULT_ADJUSTMENT_FILTERS, parseAdjustmentFilters, r
 import {
   buildAdjustment,
   filledItems,
+  isOutcomeUnknown,
   isPhotoAllowed,
   isSameRecord,
   missingOf,
@@ -145,10 +146,22 @@ assert.deepEqual(input, {
 })
 assert.equal(buildAdjustment('1013', 'R1', { ...filled, note: '  ' }, set).note, undefined, '只有空格的备注不交')
 
-const recorded = (setCodeId: string, quantity: number) => ({ setCodeId, quantity }) as StockAdjustment
+const recorded = (setCodeId: string, quantity: number, change: Partial<StockAdjustment> = {}) =>
+  ({ setCodeId, quantity, reason: 'cleaning', note: '拖地用', photoUrls: ['https://photos/k1'], ...change }) as StockAdjustment
 assert.equal(isSameRecord(input, [recorded('blue', 1), recorded('red', 2)]), true, '顺序不一样没关系')
 assert.equal(isSameRecord(input, [recorded('blue', 1), recorded('red', 5)]), false, '记上的是上一次填的数量')
 assert.equal(isSameRecord(input, [recorded('red', 2)]), false)
+for (const change of [{ reason: 'display' }, { note: '摆样用' }, { note: undefined }, { photoUrls: [] }] as const) {
+  assert.equal(isSameRecord(input, [recorded('red', 2, change as Partial<StockAdjustment>), recorded('blue', 1, change as Partial<StockAdjustment>)]), false, `后来改的没记上：${JSON.stringify(change)}`)
+}
+assert.equal(isSameRecord({ ...input, note: undefined }, [recorded('red', 2, { note: undefined }), recorded('blue', 1, { note: undefined })]), true, '都没写备注')
+
+// 没收到回音的才是不知道记上没有；接口明确拒绝的就是没记上。
+const failed = (status: number, errorCode?: string) => Object.assign(new Error('failed'), { status, payload: { errorCode } })
+assert.deepEqual(
+  [new TypeError('Failed to fetch'), failed(504), failed(502), failed(403), failed(409, 'INVENTORY_BUSY'), failed(503, 'PHOTO_STORAGE_FAILED')].map(isOutcomeUnknown),
+  [true, true, true, false, false, false],
+)
 
 // ---- 提交后还有几件 ----
 

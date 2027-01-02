@@ -12,6 +12,7 @@ import type { Tr } from '../text'
 import { ADJUSTMENT_KINDS, ADJUSTMENT_REASONS } from './filters'
 import {
   filledItems,
+  isOutcomeUnknown,
   isPhotoAllowed,
   MAX_NOTE_LENGTH,
   MAX_PHOTOS,
@@ -78,15 +79,16 @@ export default function AdjustmentDrawer({ open, storeCode, today, tr, errorText
         quantity,
       }
       setNotice(isEarlier
-        ? { type: 'warning', text: t('form.earlier', { quantity }) }
+        ? { type: 'warning', text: t('form.earlier', { quantity, reason: adjustReasonLabel(adjustments[0].reason, tr) }) }
         : { type: 'success', text: [t('form.done', facts), changeText, t('form.next')].filter(Boolean).join(' · ') })
       onChanged()
     } catch (error) {
-      const code = errorCodeOf(error)
-      const text = code === 'ADJUSTMENT_CONFLICT' ? t('form.conflict') : errorText(error)
+      const unknown = isOutcomeUnknown(error)
+      const conflict = errorCodeOf(error) === 'ADJUSTMENT_CONFLICT'
+      const text = unknown ? t('form.unknown') : conflict ? t('form.conflict') : errorText(error)
       if (text) setNotice({ type: 'error', text })
-      // 没有错误码就是没收到回音，不知道记上没有：列表重新取一份，记上了的看得到。
-      if (!code || code === 'ADJUSTMENT_CONFLICT') onChanged()
+      // 不知道记上没有，或者上一次其实记上了：列表重新取一份，记上了的看得到。
+      if (unknown || conflict) onChanged()
     } finally {
       setSaving(false)
     }
@@ -111,9 +113,8 @@ export default function AdjustmentDrawer({ open, storeCode, today, tr, errorText
       autoFocus={false}
       width={isMobile ? '100%' : 560}
       title={t('form.title')}
-      maskClosable={!saving}
-      keyboard={!saving}
-      onClose={onClose}
+      // 提交中关不掉：关掉再打开是新的一份，这一次记上没记上就没人告诉他了，容易再记一笔。
+      onClose={saving ? undefined : onClose}
       footer={(
         <div className="store-inventory-stack">
           {notice ? <Alert type={notice.type} showIcon message={notice.text} /> : null}

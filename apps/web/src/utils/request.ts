@@ -141,8 +141,7 @@ async function rawFetch<T>(url: string, options: RequestOptions = {}): Promise<{
   const { method = 'GET', params, data, headers, signal, cache } = options
   const requestUrl = buildRequestUrl(url, params)
   // FormData 要由浏览器自己补 multipart boundary，Blob（直接传一张照片）用它自己的类型：两种都原样发，不能写 JSON 头。
-  const isRawBody =
-    (typeof FormData !== 'undefined' && data instanceof FormData) || (typeof Blob !== 'undefined' && data instanceof Blob)
+  const isRawBody = data instanceof FormData || data instanceof Blob
   const response = await fetch(requestUrl, {
     method,
     credentials: 'include',
@@ -150,7 +149,7 @@ async function rawFetch<T>(url: string, options: RequestOptions = {}): Promise<{
       ...(data && !isRawBody ? { 'Content-Type': 'application/json' } : {}),
       ...headers,
     },
-    body: data ? (isRawBody ? (data as FormData | Blob) : JSON.stringify(data)) : undefined,
+    body: data ? (isRawBody ? data : JSON.stringify(data)) : undefined,
     signal,
     cache,
   })

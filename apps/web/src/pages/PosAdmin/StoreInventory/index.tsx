@@ -123,6 +123,9 @@ export default function StoreInventoryPage() {
   )
   const [count, setCount] = useState<CountTarget | null>(null)
   const openCount = useCallback((countGuid: string) => setCount({ countGuid }), [])
+  // 开着单子按了浏览器的后退，可能退到另一家店：单子跟着关掉，不然页面是这家店，抽屉里是那家店的。
+  const storeCode = store?.storeCode
+  useEffect(() => setCount(null), [storeCode])
   // 不认识的码，能盘点的、能管理分店库存的都能处理。
   const canResolve = canManage || (store?.canCount ?? false)
 

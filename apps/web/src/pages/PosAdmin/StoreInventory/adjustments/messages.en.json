@@ -18,6 +18,7 @@
       "records_other": "{{count}} records",
       "missingCost_one": "{{count}} record has no cost price and is not in the value",
       "missingCost_other": "{{count}} records have no cost price and are not in the value",
+      "noCost": "No cost price",
       "none": "Nothing recorded",
       "total": "Total"
     },
@@ -88,7 +89,8 @@
       "close": "Close",
       "done": "Recorded: {{kind}}, {{product}}, {{quantity}} pcs",
       "next": "Ready for the next product",
-      "earlier": "Your last attempt had already been recorded, with {{quantity}} pcs. To change it, undo that record and enter it again.",
+      "earlier": "Your last attempt had already been recorded as it was then: {{reason}}, {{quantity}} pcs. What you changed after that is not recorded. To change it, undo that record and enter it again.",
+      "unknown": "There was no reply, so this may or may not be recorded. Pressing Submit again will not record it twice. Before you close this, check whether it is in the list.",
       "conflict": "Your last attempt had already been recorded and is in the list. What you have now is not recorded yet, so press Submit again."
     },
     "export": {
