@@ -69,7 +69,8 @@ public sealed class StoreReorderOrderSubmittedTests : IDisposable
         Assert.All(new[] { "W1", "W2", "W3" }, code => Assert.Equal((StoreReorderStatuses.Due, 48, 0m), Row(code)));
 
         // 照着推荐订：W2 订够了 48，W1 只订了 24，W3 没订。
-        await SubmittedAsync(AddSubmittedOrder(("W1", 24m, null), ("W2", 48m, null)));
+        var order = AddSubmittedOrder(("W1", 24m, null), ("W2", 48m, null));
+        await SubmittedAsync(order);
 
         // W1 缺 38、路上 24，还差 14 → 按 12 取整是 24；W2 路上的货补够了；W3 不在这张单上，原样。
         Assert.Equal((StoreReorderStatuses.Due, 24, 24m), Row("W1"));
@@ -80,7 +81,13 @@ public sealed class StoreReorderOrderSubmittedTests : IDisposable
         Assert.Equal((4m, 2.67m), (_db.Suggestion("W1")!.StockQuantity, _db.Suggestion("W1")!.DaysOfCover));
         var overview = Success(await _db.Queries.GetOverviewAsync(Manager(), StoreCode));
         Assert.Equal((2, 1), (overview.DueCount, overview.OrderedCount));
-        Assert.Empty(_log.Entries);
+        // 刷上了只记一条，不是警告：哪家店、哪张单、清单上改了几行（W1、W2 两行）、用了多久。
+        // 提交的响应在等这一步，上线后从这一条看它多等了多久。
+        var refreshed = Assert.Single(_log.Entries);
+        Assert.Equal((LogLevel.Information, null), (refreshed.Level, refreshed.Exception));
+        Assert.StartsWith(
+            $"仓库订单提交后订货推荐已刷新: Store={StoreCode}, Order={order}, Changed=2, ElapsedMs=", refreshed.Message, StringComparison.Ordinal);
+        Assert.Matches(@"ElapsedMs=\d+$", refreshed.Message);
         // 刷新用的限时令牌做完就摘掉，不留在这条连接上。
         Assert.Null(Data.Db.Ado.CancellationToken);
 
@@ -88,6 +95,9 @@ public sealed class StoreReorderOrderSubmittedTests : IDisposable
         await SubmittedAsync(AddSubmittedOrder(("W1", 24m, null)));
 
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), Row("W1"));
+        // 这一张只改了 W1 一行。
+        Assert.Equal(2, _log.Entries.Count);
+        Assert.Contains("Changed=1, ElapsedMs=", _log.Entries[1].Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -126,6 +136,8 @@ public sealed class StoreReorderOrderSubmittedTests : IDisposable
         Assert.Equal((28m, 18.67m), (row.StockQuantity, row.DaysOfCover));
         // W2 库存 52 件，自己就够卖了：和整店重算一样，不再列出来。
         Assert.Null(_db.Suggestion("W2"));
+        // 日志里的改动行数：改了的（W1）和不再列出来的（W2）都算。
+        Assert.Contains("Changed=2, ElapsedMs=", Assert.Single(_log.Entries).Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -182,6 +194,8 @@ public sealed class StoreReorderOrderSubmittedTests : IDisposable
         // 在等货的商品已经算「本店有」；没订的那个还在。
         Assert.Null(_db.Opportunity("X1"));
         Assert.NotNull(_db.Opportunity("X2"));
+        // 刷是刷了，清单上没有这个商品的行：日志里的改动行数是 0（只数清单上的行，别店好卖不算）。
+        Assert.Contains("Changed=0, ElapsedMs=", Assert.Single(_log.Entries).Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -202,7 +216,7 @@ public sealed class StoreReorderOrderSubmittedTests : IDisposable
         // 刷新不跟着请求取消；请求的令牌做完原样换回去，这个请求后面的语句照旧跟着它走。
         Assert.Equal(requestAborted.Token, Data.Db.Ado.CancellationToken);
         Data.Db.Ado.RemoveCancellationToken();
-        Assert.Empty(_log.Entries);
+        Assert.Empty(_log.Warnings);
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), Row("W1"));
     }
 
@@ -224,7 +238,9 @@ public sealed class StoreReorderOrderSubmittedTests : IDisposable
 
         Assert.Equal((StoreReorderStatuses.Ordered, 0, 48m), Row("W1"));
         Assert.Equal((StoreReorderStatuses.Due, 24, 24m), Row("W2"));
-        Assert.Empty(_log.Entries);
+        Assert.Empty(_log.Warnings);
+        // 日志里的改动行数是几批加起来的：落在第二批的 W1、W2。
+        Assert.Contains("Changed=2, ElapsedMs=", Assert.Single(_log.Entries).Message, StringComparison.Ordinal);
     }
 
     // ---- 不该动的时候不动 ----
@@ -263,6 +279,7 @@ public sealed class StoreReorderOrderSubmittedTests : IDisposable
         Assert.StartsWith("SELECT", statement.TrimStart(), StringComparison.OrdinalIgnoreCase);
         Assert.Contains(nameof(StoreStockSetting), statement, StringComparison.Ordinal);
         Assert.Equal((StoreReorderStatuses.Due, 48, 0m), Row("W1"));
+        // 日志也一条不记（「已刷新」那条也没有）：没启用的店和没接这一步之前一模一样。
         Assert.Empty(_log.Entries);
     }
 
@@ -422,6 +439,10 @@ public sealed class StoreReorderOrderSubmittedTests : IDisposable
 internal sealed class ReorderTestLogger : ILogger
 {
     public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
+    /// <summary>警告及以上的那几条：没刷新上才有。刷上了记的那一条是 Information，不在这里面。</summary>
+    public List<(LogLevel Level, string Message, Exception? Exception)> Warnings =>
+        Entries.Where(entry => entry.Level >= LogLevel.Warning).ToList();
 
     public IDisposable? BeginScope<TState>(TState state)
         where TState : notnull => null;
