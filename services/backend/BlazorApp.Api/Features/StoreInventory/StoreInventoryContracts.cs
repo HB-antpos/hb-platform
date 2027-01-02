@@ -50,6 +50,9 @@ public static class StoreInventoryErrorCodes
     /// <summary>已入库的单据要先撤销入库才能改。</summary>
     public const string UndoReceiptFirst = "UNDO_RECEIPT_FIRST";
 
+    /// <summary>这张订单的箱已经从本店发出去、还没回来：发出时按箱减过了，先撤销发出才能撤销入库。</summary>
+    public const string UndoDispatchFirst = "UNDO_DISPATCH_FIRST";
+
     // ---- 第 2 批：盘点、自用损耗 ----
 
     /// <summary>刚启用，整店还没算完：没有系统库存可比，先不能核对、提交盘点。</summary>

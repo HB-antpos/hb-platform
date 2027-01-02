@@ -70,6 +70,14 @@ public sealed class StoreStocktakeSqlServerTests : IDisposable
         _data.AddDailySales("P1", At(12, 10), 21);
         _shop.AddStoredCarton([("P1", 12), ("SET", 3)], childQuantities: $"{{\"{children[0]}\":1}}");
         _shop.AddStoredCarton([("P1", 12)]);
+        // 签收来、没拆开重新封过的箱不算。
+        var arrived = _shop.AddStoredCarton([("P1", 50)]);
+        var arrivedAt = _data.Clock.Now.UtcDateTime;
+        _data.Db.Updateable<PackCarton>()
+            .SetColumns(row => row.ReceivedAtUtc == arrivedAt)
+            .SetColumns(row => row.SealedAtUtc == arrivedAt.AddDays(-1))
+            .Where(row => row.CartonGUID == arrived)
+            .ExecuteCommand();
         await _shop.MoveToAsync(At(12, 28, 10));
 
         // 区域
@@ -471,6 +479,53 @@ public sealed class StoreStocktakeSqlServerTests : IDisposable
             Assert.All(
                 _data.Db.Queryable<StoreStockCountLine>().Where(line => line.AreaGuid == spare).ToList(), line => Assert.NotNull(line.AreaClosedAt));
         }
+    }
+
+    /// <summary>
+    /// 订单的箱发走了，撤销那张订单的入库要拦；别的店正在入库、还没提交的流水不能让它跟着等。
+    /// 端到端的各种情况在 <see cref="StoreStocktakeCartonTests"/>，这里只看那条查询在真库上跑得通、不扫别的店。
+    /// </summary>
+    [StoreInventorySqlServerFact]
+    public async Task 订单的箱发走了_撤销入库被拦_箱收回来就放行_不用等别的店()
+    {
+        _data.AddProduct("P1");
+        var order = _data.AddOrder(At(12, 30), [("P1", 10m, 10m)]);
+        var received = await _data.ReceiveAsync("order", order);
+        Assert.True(received.Success, received.Message);
+
+        StoreStockMovement Transfer(int type, string storeCode) => new()
+        {
+            MovementGuid = $"move-{Next()}",
+            BatchGuid = $"hop-{Next()}",
+            StoreCode = storeCode,
+            ProductCode = "P1",
+            MovementType = type,
+            Quantity = type == StoreStockMovementTypes.TransferOut ? -10m : 10m,
+            OccurredAtUtc = _data.Clock.Now.UtcDateTime,
+            EffectiveAt = At(1, 1, 14, 30),
+            SourceGuid = "carton-1",
+            SourceLineGuid = order,
+            SourceNo = "BX001",
+            Method = StoreStockReceiveMethods.Manual,
+            OperatorName = "Lily",
+        };
+        Task<StoreInventoryResult<ReceiptOutcomeDto>> UndoAsync() => _data.Receipts
+            .UndoAsync(StoreInventoryTestDatabase.Operator(), "order", order, new UndoReceiptRequest { Reason = StoreStockUndoReasons.GoodsReturned })
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        _data.Db.Insertable(Transfer(StoreStockMovementTypes.TransferOut, StoreCode)).ExecuteCommand();
+
+        // 别的店也在收这只箱，写了流水还没提交。
+        var other = _data.NewContext().Db;
+        await other.Ado.BeginTranAsync();
+        await other.Insertable(Transfer(StoreStockMovementTypes.TransferIn, OtherStoreCode)).ExecuteCommandAsync();
+
+        var blocked = await UndoAsync();
+        Assert.Equal((409, StoreInventoryErrorCodes.UndoDispatchFirst), (blocked.StatusCode, blocked.ErrorCode));
+        Assert.Contains("BX001", blocked.Message, StringComparison.Ordinal);
+
+        _data.Db.Insertable(Transfer(StoreStockMovementTypes.TransferIn, StoreCode)).ExecuteCommand();
+        Ok(await UndoAsync());
+        await other.Ado.RollbackTranAsync();
     }
 
     /// <summary>当天的销量统计每半小时把当天的行整个重写一遍，要跑一两分钟；这期间店里核对、提交、登记都不能跟着等。</summary>

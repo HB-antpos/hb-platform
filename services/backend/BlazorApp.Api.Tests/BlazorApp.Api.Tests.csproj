@@ -63,6 +63,7 @@
     <Compile Include="StoreStocktakeScenario.cs" />
     <Compile Include="StoreStocktakeTests.cs" />
     <Compile Include="StoreStocktakeAfterwardsTests.cs" />
+    <Compile Include="StoreStocktakeCartonTests.cs" />
     <Compile Include="StoreStockAdjustmentTests.cs" />
     <Compile Include="StockForecastCheckTests.cs" />
     <Compile Include="StoreStocktakeSqlServerTests.cs" />

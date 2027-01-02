@@ -297,6 +297,17 @@ internal sealed class StoreInventoryReceiptService(
         {
             return Fail(409, StoreInventoryErrorCodes.DocumentNotReceived, "这张单还没有入库，不用撤销");
         }
+        // 「数量不对，要重录」放行：改好会再入一次，数最后是平的；而且总部要改已入库的订单只有先撤销入库这一条路，
+        // 箱又可能已经被对方签收、撤不回来，连它也拦，这张单就再也改不了。
+        if (document.MovementType == StoreStockMovementTypes.WarehouseOrder
+            && reason != StoreStockUndoReasons.WrongQuantity
+            && await FindCartonStillOutAsync(document.DocumentGuid, setting.StoreCode) is { } cartonNo)
+        {
+            return Fail(
+                409, StoreInventoryErrorCodes.UndoDispatchFirst,
+                $"这张订单的箱 {cartonNo} 已经从本店发出去，发出时库存减过了，再撤销入库会多减一次。"
+                + "发错了就先在打包里撤销发出；只是数量不对，原因选「数量不对，要重录」");
+        }
 
         await StoreStockMovementWriter.ReverseAsync(_db, active, reason, note, op, utcNow, locked.LocalNow);
 
@@ -313,6 +324,33 @@ internal sealed class StoreInventoryReceiptService(
             active.Select(movement => movement.SourceLineGuid).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             -active.Sum(movement => movement.Quantity),
             UnmatchedCount: 0));
+    }
+
+    /// <summary>
+    /// 这张订单的货里，从本店按箱发出去、还没回来的一只箱的箱号；没有就是空。发出时已经按箱减过，再撤掉订单的入库就多减一次。
+    /// 和发出那头的「先入库再发出」是一对（<see cref="PackingTransferStock"/>）：调货流水的来源行记着那一程箱关联的订单，
+    /// 一只箱一程一个批次号，发出比收回多就是还在外面。不看箱现在关联哪张订单：旧箱会改装成别的订单。
+    /// </summary>
+    private async Task<string?> FindCartonStillOutAsync(string orderGuid, string storeCode)
+    {
+        var trips = await _db.Queryable<StoreStockMovement>()
+            .With(StoreInventoryTransaction.SeekOnly)
+            .Where(movement =>
+                movement.StoreCode == storeCode
+                && movement.SourceLineGuid == orderGuid
+                && (movement.MovementType == StoreStockMovementTypes.TransferOut
+                    || movement.MovementType == StoreStockMovementTypes.TransferIn)
+                && !movement.IsReversal
+                && !movement.IsReversed)
+            .Select(movement => new { movement.SourceGuid, movement.SourceNo, movement.BatchGuid, movement.MovementType })
+            .Distinct()
+            .ToListAsync();
+        return trips
+            .GroupBy(trip => trip.SourceGuid, StringComparer.OrdinalIgnoreCase)
+            .Where(carton => carton.Sum(trip => trip.MovementType == StoreStockMovementTypes.TransferOut ? 1 : -1) > 0)
+            .Select(carton => carton.First().SourceNo)
+            .Order(StringComparer.Ordinal)
+            .FirstOrDefault();
     }
 
     private async Task<StoreInventoryResult<ReceiptOutcomeDto>> RunLockedAsync(
