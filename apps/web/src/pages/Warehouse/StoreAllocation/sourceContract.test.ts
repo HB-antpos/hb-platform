@@ -57,14 +57,16 @@ assert.ok(submit.includes('if (!confirmLines || submitting) return'), '提交中
 assert.ok(page.includes('const suggestionKey = productCodes.length > 0 ? JSON.stringify([productCodes, version, suggestionVersion]) : null'))
 assert.match(
   page,
-  /useKeyedRequest\(\s*suggestionKey,[\s\S]{0,240}?key: suggestionKey \?\? '',\s*data: await getAllocationSuggestions\(productCodes, signal\),\s*\}\),\s*active,\s*\)/,
-  '取回来的建议量要带上它是用哪个键取的',
+  /useKeyedRequest\(\s*suggestionKey,[\s\S]{0,240}?\(signal\) => loadKeyedSuggestions\(suggestionKey \?\? '', \(\) => getAllocationSuggestions\(productCodes, signal\)\),\s*active,\s*\)/,
+  '取回来的建议量要带上它是用哪个键取的，没取到时抛的错也带着',
 )
 // 只认「这一页、这一次取的」那一份：矩阵在取的时候、键对不上的时候都先收起来（判断在 resolveSuggestions 里，有单独的测试）。
 assert.match(
   page,
-  /resolveSuggestions\(\{\s*matrixPending: matrixRequest\.loading \|\| \(matrix === null && !matrixRequest\.error\),\s*key: suggestionKey,\s*loaded: suggestionRequest\.data,\s*failed: Boolean\(suggestionRequest\.error\),\s*\}\)/,
+  /resolveSuggestions\(\{\s*matrixPending: matrixRequest\.loading \|\| \(matrix === null && !matrixRequest\.error\),\s*key: suggestionKey,\s*loaded: suggestionRequest\.data,\s*error: suggestionRequest\.error,\s*\}\)/,
 )
+// 「没取到」不能只看请求上有没有错：那个错不带键，要晚一次渲染才清，翻到下一页的头一帧会被当成这一页没取到。
+assert.ok(!/Boolean\(suggestionRequest\.error\)|suggestionRequest\.error\s*(!==|!=|===|==)\s*null/.test(page), '没取到也要认键，交给 resolveSuggestions 判断')
 assert.ok(page.includes("const suggestionData = suggestionState.phase === 'ready' ? suggestionState.data : null"))
 assert.ok(page.includes('indexSuggestions(suggestionData, storeCodes, productCodes)'), '不在这一页、不在列里的建议不要')
 assert.ok(!/suggestionRequest\.(loading|reload)\b/.test(page), '不靠请求的加载中标记判断建议量是不是这一页的：它比键晚一拍')
@@ -77,6 +79,55 @@ const draftWrites = (pattern: RegExp) => sources.flatMap(({ name, text }) => [..
 assert.deepEqual(draftWrites(/\bdraft\.set\(/g), ['AllocationCells.tsx'], '只有输入框的 onChange 直接写草稿')
 assert.deepEqual(draftWrites(/\bdraft\.fill\(/g), ['AllocationCells.tsx', 'index.tsx'], '填入只有两处：合计列的这一行、底栏的这一页')
 assert.ok(sourceOf('draftStore.ts').includes('if (this.quantities.has(draftKey(line.productCode, line.storeCode))) continue'), '填入不盖已经填了的数')
+
+// 本页只看有建议的：只是这一页的显示方式，不是筛选条件——不进矩阵的查询（不会翻回第 1 页、不会重新取数），
+// 建议量照旧按整页的商品取，「填入本页建议量」照旧按整页算。
+assert.ok(page.includes('const [suggestedOnly, setSuggestedOnly] = useState(false)'), '默认不开：整页都显示')
+assert.ok(!sourceOf('logic.ts').includes('suggestedOnly'), '不是筛选条件，不进 AllocationFilters 和矩阵的查询')
+assert.ok(page.includes('const productCodes = useMemo(() => matrixItems.map((item) => item.productCode), [matrixItems])'), '建议量按整页的商品取，不按筛过的')
+assert.ok(page.includes('pageFills(matrixItems, suggestions)'), '填入本页建议量按整页算')
+// 显示哪些由 resolveShownItems 定（有单独的测试）：建议量还在算的时候照着表格里上一刻显示的不动。
+// 「上一刻显示的」提交之后才记下来，渲染时读到的就是屏幕上现在那一份。
+assert.match(
+  page,
+  /resolveShownItems\(\{\s*suggestedOnly,\s*items: matrixItems,\s*suggested,\s*phase: suggestionPhase,\s*previous: shownRef\.current,\s*\}\)/,
+)
+assert.match(page, /useEffect\(\(\) => \{\s*shownRef\.current = shownItems\s*\}\)/, '每次提交之后记下表格里显示的是哪些')
+assert.ok(page.includes('buildAllocationRows(shownItems, openSets, children)'), '表格的行按筛过的商品排')
+assert.ok(
+  page.includes('new Map(shownItems.map((item, index) => [item.productCode, index]))'),
+  '上下键换行按表格里看得见的行数：按整页数的话，中间隔着藏起来的行就按不过去',
+)
+// 开着、建议量还没到：表格挂着加载中，等算好了一次换成筛好的。
+assert.ok(page.includes("const filterPending = suggestedOnly && suggestionPhase === 'pending'"))
+assert.ok(page.includes('loading={matrixRequest.loading || filterPending}'))
+// 只筛这一页，界面上要说清楚：开关和说明放在翻页条上，开着的时候说明一直在。
+const pager = page.slice(page.indexOf('className="store-allocation-pager"'), page.indexOf('<AllocationFooter'))
+assert.ok(pager.includes('checked={suggestedOnly}') && pager.includes('<Pagination'), '开关和翻页放在同一条上')
+assert.ok(pager.includes('{suggestedOnlyNote}'), '开着的时候写明这一页筛出了几个、别的页要翻过去看')
+for (const key of ['label', 'hint', 'count', 'none', 'pending', 'failed', 'empty', 'emptyHint']) {
+  assert.ok(page.includes(`'warehouseUi.storeAllocation.suggestedOnly.${key}'`), `页面要用到 suggestedOnly.${key}`)
+}
+
+// 版面不能跟着建议量的状态上下挪（整页的高度是按表格上面、下面各留多少算死的）：
+// 1）图例里那一句重新算的时候照着上一次算好的不动，第一次进来才写「正在算…」——换成短句图例会少一行；
+assert.ok(page.includes("if (suggestionPhase === 'pending') return readyNoteRef.current ?? t('warehouseUi.storeAllocation.legend.suggestLoading')"))
+// 只记说「按几天算」的那一句：「这一页没有」说的是这一页，不能带到下一页去。
+assert.ok(page.includes("if (suggestionPhase === 'ready' && cover.kind !== 'none' && typeof suggestionNote === 'string') readyNoteRef.current = suggestionNote"))
+// 2）「本页只看有建议的」开着时表格不跟着筛出的行数变矮，合计行也一直在（这一页有商品就在）；
+assert.ok(page.includes("className={suggestedOnly ? 'store-allocation-table is-page-filtered' : 'store-allocation-table'}"))
+assert.ok(page.includes('summary={() => (matrixItems.length === 0 ? null : ('))
+const bodyHeight = /scroll=\{\{ x: tableWidth, y: '([^']+)' \}\}/.exec(page)?.[1] ?? assert.fail('没找到表格的高度')
+
+// 导出：页面上这一页已经取到的建议量原样交给导出，文件里这些商品的数和页面上看到的是同一次取的；
+// 还在算、没取到的时候交空的，导出自己去取。导出不看「本页只看有建议的」：总是筛选下的全部商品。
+const exportHandler = page.slice(page.indexOf('const handleExport = async'), page.indexOf('// ---- 筛选项 ----'))
+assert.ok(exportHandler.includes('loaded: suggestionData ? { productCodes, data: suggestionData } : null'))
+assert.ok(!exportHandler.includes('suggestedOnly') && !exportHandler.includes('shownItems'))
+assert.ok(exportHandler.includes("'warehouseUi.storeAllocation.exportSuggestionsMissing'"), '有商品的建议量没取到要告诉人')
+const exporter = sourceOf('export.ts')
+assert.ok(!/importPrice|oemPrice|retailPrice|costPrice/i.test(exporter), '导出不带任何价格')
+assert.equal(exporter.split('getAllocationSuggestions(').length, 2, '导出时取建议量只有一处：页面上那一页的不在里面')
 
 // 表格只用 MeasuredTable，每张表有自己的 metricId。
 const metricIds = sources.flatMap(({ text }) => [...text.matchAll(/metricId="([^"]+)"/g)].map((match) => match[1]))
@@ -109,6 +160,30 @@ assert.ok(page.includes('extra={notAvailable ? undefined : ('))
 // 样式：窄屏、减少动画。
 const css = read(`${directory}/storeAllocation.css`)
 assert.ok(css.includes('@media (max-width: 767px)') && css.includes('prefers-reduced-motion'))
+// 开着「本页只看有建议的」时表格的最小高度和表格自己的高度是同一个数（一个在样式里、一个在页面里）。
+assert.ok(
+  css.includes(`.store-allocation-table.is-page-filtered .ant-table-body {\n  min-height: ${bodyHeight};\n}`),
+  '样式里 is-page-filtered 的高度要和表格的 scroll.y 一样',
+)
+// 3）翻页条上那句说明放不下就截断、不折行：它的字数跟着建议量的状态变。
+assert.match(css, /\.store-allocation-pager-note \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;[^}]*\}/)
+assert.ok(pager.includes('className="store-allocation-muted store-allocation-pager-note"') && pager.includes('title={suggestedOnlyNote ?? undefined}'))
+// 4）翻页条不折行：翻页的宽度随页码变（翻到中间的页多出两个省略号），让它决定折不折行的话，
+//    翻页条会一行、两行来回变，底下的按钮跟着上下挪。勾选框那一边占剩下的宽度，放不下就自己截断。
+const desktopCss = css.slice(0, css.indexOf('@media (max-width: 767px)'))
+const pagerRule = /\.store-allocation-pager \{([^}]*)\}/.exec(desktopCss)?.[1] ?? ''
+assert.ok(pagerRule.includes('display: flex;') && !pagerRule.includes('flex-wrap'), '翻页条在电脑上不折行')
+assert.match(desktopCss, /\.store-allocation-pager-filter \{[^}]*flex: 1 1 0;[^}]*min-width: 28px;[^}]*\}/, '勾选框那一边从 0 起分剩下的宽度，至少留住勾选框本身')
+assert.match(desktopCss, /\.store-allocation-pager-note \{[^}]*flex: 1 1 0;[^}]*min-width: 0;/, '说明先让：勾选框的字放得下时不截')
+assert.match(
+  desktopCss,
+  /\.store-allocation-pager-filter \.ant-checkbox-wrapper > span:last-child \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;[^}]*\}/,
+  '实在放不下时勾选框的字也截断，勾选框本身一直在',
+)
+// 手机宽度：勾选框单独一行，翻页在下面（那里翻页自己本来就会折行）。
+const phoneCss = css.slice(css.indexOf('@media (max-width: 767px)'), css.indexOf('@media (prefers-reduced-motion'))
+assert.match(phoneCss, /\.store-allocation-pager \{\s*flex-wrap: wrap;\s*\}/)
+assert.match(phoneCss, /\.store-allocation-pager-filter \{\s*flex-basis: 100%;\s*\}/)
 // 样式是全局的：类名都带本页前缀，不会碰到别的页面。
 // 先去掉注释和声明块，只剩选择器，再逐条看：每条选择器都要从本页的类开始（后面再接 antd 的类、状态类都可以）。
 const selectors = css
