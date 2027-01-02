@@ -63,8 +63,10 @@ import { MemberActionsSheet } from "./mute-views";
 import { PinBarView, PinListSheet } from "./pin-views";
 import { describePinBar, isPinFull, type PinBar } from "./pins";
 import { buildRoomRows, loadedRowsOf, stalledSide, type LoadedRows, type RoomRow } from "./room-rows";
-import { describeRosterLine, seenOf, unseenChanges, type RosterChange } from "./roster";
-import { loadRosterSeen, markRosterSeen, useRosterSeen } from "./roster-seen";
+import { addDays, describeRosterLine, seenOf, unseenChanges, weekStartOf, type RosterChange, type RosterTarget } from "./roster";
+import { describeRosterPin, rosterStampOf } from "./roster-card";
+import { RosterPinCardView } from "./roster-card-views";
+import { loadRosterFold, loadRosterSeen, markRosterSeen, setRosterFold, useRosterFold, useRosterSeen } from "./roster-seen";
 import { RosterRow, RosterSheet } from "./roster-views";
 import { buildChatInfoHref, buildDirectInfoHref, MAX_NOTICE_LENGTH, normalizeConversationId, normalizeSeq } from "./routes";
 import { setTranslateOn, useTranslatePrefs } from "./translate-prefs";
@@ -102,7 +104,7 @@ type Sheet =
   /** 点了别人的头像，或者私聊右上角的电话：发消息 / 视频通话 / 语音通话 / @他。 */
   | { type: "person"; person: ChatPerson }
   /** 排班弹层。changes 是点开那一刻没看过的变化：点开就算看过了，红点和「已改」留到关掉为止。 */
-  | { type: "roster"; changes: readonly RosterChange[] }
+  | { type: "roster"; changes: readonly RosterChange[]; target?: RosterTarget }
   | { type: "image"; uri: string; message: ChatMessage };
 
 export function ChatRoomScreen() {
@@ -233,24 +235,36 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
   const pins = detail.data?.pins;
   const pinnedSeqs = useMemo(() => new Set(pins?.map((pin) => pin.message.seq)), [pins]);
 
-  // ---- 排班（只有门店群有）。顶上那一行写今天谁上班；和本机记下的「上次看到的样子」比，有没看过的变化就加粗提示。
+  // ---- 排班（只有门店群有）。顶上置顶一张卡片，显示最新的排班；和本机记下的「上次看到的样子」比，有没看过的变化就标出来。
   const roster = useRoster(conversationId, conversation?.kind === "store").data;
   const hasRoster = Boolean(roster?.weeks.length);
   const rosterSeen = useRosterSeen(myGuid, conversationId);
+  const rosterFold = useRosterFold(myGuid, conversationId);
   useEffect(() => {
-    if (hasRoster) void loadRosterSeen(myGuid, conversationId);
+    if (!hasRoster) return;
+    void loadRosterSeen(myGuid, conversationId);
+    void loadRosterFold(myGuid, conversationId);
   }, [conversationId, hasRoster, myGuid]);
   const rosterChanges = useMemo(
     () => (roster && rosterSeen ? unseenChanges(roster, rosterSeen, myGuid) : []),
     [myGuid, roster, rosterSeen],
   );
   const rosterLine = roster ? describeRosterLine(t, roster, rosterChanges, myGuid) : null;
+  // 排班每变一次、每换一周，版本就不一样：自己切过的「本周 | 下周」和「收起」都只对当时那一版算数。
+  const rosterStamp = roster ? rosterStampOf(roster) : "";
+  const [pickedWeek, setPickedWeek] = useState<{ weekStart: string; stamp: string } | null>(null);
+  const rosterPin = roster
+    ? describeRosterPin(t, roster, rosterChanges, myGuid, pickedWeek?.stamp === rosterStamp ? pickedWeek.weekStart : null, new Date())
+    : null;
+  // 自己收起过的一直收着；之后排班有了没看过的变化，自动展开一次（再收起就记成新的版本）。
+  // 打字的时候也收成一行，给聊天腾地方，收起键盘就回来。
+  const rosterFoldedByMe = rosterFold === undefined || (rosterFold !== null && (rosterChanges.length === 0 || rosterFold === rosterStamp));
   const canOpenAttendance = useAuthStore(
     (state) => state.access.canViewAttendanceManagement || state.access.canViewAttendancePersonal,
   );
-  const openRoster = () => {
+  const openRoster = (target?: RosterTarget) => {
     if (!roster) return;
-    setSheet({ type: "roster", changes: rosterChanges });
+    setSheet({ type: "roster", changes: rosterChanges, target });
     // 上次的记录读出来以后才记「看过了」，免得把还没比过的变化直接盖掉。
     if (rosterSeen) markRosterSeen(myGuid, conversationId, seenOf(roster, myGuid));
   };
@@ -296,7 +310,8 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
       onToggleVoice: toggleVoice,
       onOpenFile: openFile,
       onJumpTo: (seq) => void jumpTo(seq),
-      onOpenRoster: hasRoster ? () => openRosterRef.current() : undefined,
+      roster,
+      onOpenRoster: hasRoster ? (target) => openRosterRef.current(target) : undefined,
       onHideTranslation: (message) => translator.hide(conversationId, message.seq),
       onRetryTranslation: (message) => {
         const failed = cache.getTranslation(conversationId, message.seq);
@@ -315,6 +330,7 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
       myName,
       openFile,
       opensPerson,
+      roster,
       t,
       toggleVoice,
       translateMessage,
@@ -522,7 +538,24 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
       {hidesTopCard ? null : rosterLine ? (
         // 排班和置顶摞在同一张卡片里，排班在上：它由系统维护，不占置顶的名额，也取消不掉。
         <View style={styles.topCard}>
-          <RosterRow line={rosterLine} onPress={openRoster} />
+          {rosterPin && roster?.today && !keyboardVisible && !rosterFoldedByMe ? (
+            <RosterPinCardView
+              card={rosterPin}
+              onOpen={(date) => openRoster({ weekStart: rosterPin.weekStart, date })}
+              onPickWeek={(which) => {
+                const thisWeekStart = weekStartOf(roster.today ?? rosterPin.weekStart);
+                setPickedWeek({ weekStart: which === "this" ? thisWeekStart : addDays(thisWeekStart, 7), stamp: rosterStamp });
+              }}
+              onFold={() => setRosterFold(myGuid, conversationId, rosterStamp)}
+            />
+          ) : (
+            <RosterRow
+              line={rosterLine}
+              onPress={() => openRoster()}
+              // 是自己收起来的才给「展开」；打字时收起的，收起键盘自己就回来了。
+              onExpand={rosterPin && rosterFold !== undefined && rosterFoldedByMe && !keyboardVisible ? () => setRosterFold(myGuid, conversationId, null) : undefined}
+            />
+          )}
           {pinBar ? renderPinBar(pinBar, true) : null}
         </View>
       ) : pinBar ? (
@@ -605,6 +638,7 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
       {sheet?.type === "roster" && roster ? (
         <RosterSheet
           view={roster}
+          target={sheet.target}
           changes={sheet.changes}
           myGuid={myGuid}
           onDismiss={closeSheet}
