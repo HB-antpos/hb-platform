@@ -1,5 +1,6 @@
 using AutoMapper;
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.StoreInventory.Reorder;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Services.React;
@@ -410,6 +411,24 @@ namespace BlazorApp.Api.Services
         }
 
         public async Task<PDAWarehouseOrderResponseDto> SubmitOrderAsync(
+            SubmitPDAWarehouseOrderRequestDto request,
+            string storeCode,
+            string deviceHardwareId
+        )
+        {
+            var result = await SubmitOrderCoreAsync(request, storeCode, deviceHardwareId);
+            // 走到这里事务已经结束、这家店的门禁锁已经放开。提交成功的，把订货推荐里这张单上的商品当场刷新，
+            // 它们从现在起算已订未到：这一步自己不抛异常，也不改提交的结果；没启用库存的店只读一下开关就返回。
+            if (result.Success && !string.IsNullOrWhiteSpace(result.OrderGUID))
+            {
+                await new StoreReorderOrderSubmittedListener(_context.Db, TimeProvider.System, _logger)
+                    .OrderSubmittedAsync(storeCode, result.OrderGUID);
+            }
+
+            return result;
+        }
+
+        private async Task<PDAWarehouseOrderResponseDto> SubmitOrderCoreAsync(
             SubmitPDAWarehouseOrderRequestDto request,
             string storeCode,
             string deviceHardwareId

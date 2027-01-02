@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { storeReorderKeys } from "../store-reorder/query-keys";
 import { reconcileSubmittedCartCache } from "./cart-cache";
 import type { StoreOrderCart, StoreOrderDynamicData } from "./types";
 
@@ -91,6 +92,19 @@ async function run() {
     { productCode: "P900", cartQuantity: 4 },
   ]);
 
+  // 订货推荐的缓存：提交的这家店各页都有，另一家店也有；键用订货推荐自己的定义，改了键这里会跟着红。
+  const submittedReorderKeys = [
+    storeReorderKeys.overview(submittedStoreCode),
+    storeReorderKeys.items(submittedStoreCode, "200"),
+    storeReorderKeys.opportunities(submittedStoreCode, "200"),
+    storeReorderKeys.placedOrders(submittedStoreCode, "112"),
+    storeReorderKeys.cart(submittedStoreCode),
+  ];
+  const untouchedReorderKeys = [storeReorderKeys.stores(), storeReorderKeys.items(otherStoreCode, "200")];
+  for (const key of [...submittedReorderKeys, ...untouchedReorderKeys]) {
+    queryClient.setQueryData(key, { cached: true });
+  }
+
   const observer = new QueryObserver<StoreOrderDynamicData[]>(queryClient, {
     queryKey: firstDynamicKey,
     queryFn: () => {
@@ -146,6 +160,17 @@ async function run() {
     queryClient.getQueryData(["cartSummary", otherStoreCode]),
     otherCart,
     "其他门店购物车摘要不受影响"
+  );
+  // 这张单上的商品后端已经当场算进已订未到：这家店存着的订货推荐要作废，回去时重新取。
+  assertDeepEqual(
+    submittedReorderKeys.map((key) => queryClient.getQueryState(key)?.isInvalidated),
+    submittedReorderKeys.map(() => true),
+    "已提交门店的订货推荐缓存全部作废"
+  );
+  assertDeepEqual(
+    untouchedReorderKeys.map((key) => queryClient.getQueryState(key)?.isInvalidated),
+    untouchedReorderKeys.map(() => false),
+    "分店列表和其他门店的订货推荐缓存不受影响"
   );
   assertDeepEqual(
     queryClient.getQueryData<StoreOrderDynamicData[]>(otherDynamicKey)?.map((item) => item.cartQuantity),

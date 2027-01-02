@@ -243,7 +243,8 @@ internal sealed class StoreReorderCommandService(
                 await _db.Insertable(chunk.ToList()).ExecuteCommandAsync();
             }
             // 当场把这些商品的已订未到改过来：不用等明天，页面上马上不再催这几个。
-            await calculator.RefreshOnOrderAsync(scope.Setting, today, lines.Select(line => line.ProductCode).ToList());
+            await new StoreReorderOnOrderRefresher(_db).RefreshAsync(
+                scope.Setting, today, now, lines.Select(line => line.ProductCode).ToList());
             return StoreInventoryResult<ReorderPlacedOrderDto>.Ok((await queries.BuildPlacedOrdersAsync(scope, [order])).Single());
         });
     }
@@ -306,7 +307,7 @@ internal sealed class StoreReorderCommandService(
                 .SetColumns(line => line.IsOpen == false)
                 .Where(line => line.PlacedOrderGuid == guid)
                 .ExecuteCommandAsync();
-            await calculator.RefreshOnOrderAsync(scope.Setting, scope.LocalNow.Date, productCodes);
+            await new StoreReorderOnOrderRefresher(_db).RefreshAsync(scope.Setting, scope.LocalNow.Date, now, productCodes);
             return StoreInventoryResult<ReorderPlacedOrderDto>.Ok((await queries.BuildPlacedOrdersAsync(scope, [order])).Single());
         });
     }

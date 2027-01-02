@@ -49,6 +49,16 @@ internal interface IStoreOrderPlacementOrderStore
     );
 }
 
+/// <summary>
+/// 订单提交成功之后的后续动作：调用时提交的事务已经结束、门禁已经放开。
+/// 实现不得抛异常，也不得让已经成功的提交变成失败。
+/// 现在只有一个实现：把订货推荐里这张单上的商品当场刷新（StoreReorderOrderSubmittedListener）。
+/// </summary>
+internal interface IStoreOrderSubmittedListener
+{
+    Task OrderSubmittedAsync(string storeCode, string orderGuid);
+}
+
 internal interface IStoreOrderPlacementExecutionContext
 {
     string ActorName { get; }

@@ -609,8 +609,8 @@ async function run() {
   }
   assert.equal(page.has("起订金额"), false);
   assert.deepEqual([page.count("加进购物车"), page.count("已下单"), page.count("复制订货清单"), page.quantity(TOWEL)], [1, 0, 0, "36"]);
-  // 仓库的货提交订单后，建议量要到下次更新才减掉：常驻提醒一句，免得当天再订一遍。
-  assert.ok(page.has("仓库的货提交订单后，这里的建议量要到下次更新（每天清晨）才会减掉。今天已经订过的商品不用再加。"), page.texts().join(" | "));
+  // 分店自己提交的订单，建议量当场减掉；总部直接配的货、仓库后来改的数量要到下次更新才算进来：常驻说明一句。
+  assert.ok(page.has("提交订货单后，这里的建议量马上减掉。总部直接配的货、仓库后来改过的数量，要到下次更新（每天清晨）才算进来。"), page.texts().join(" | "));
 
   // 库存是估的：说盘一次会更准，给去商品库存页的链接（第 1 批的页面）。
   await page.press("为什么是 36");
@@ -671,7 +671,7 @@ async function run() {
   alerts.length = requests.length = bodies.length = 0;
   await page.press("加进购物车");
   assert.deepEqual([bodies, alerts], [[{ storeCode: STORE, productCode: "REV-PROD-002", quantity: 36 }], []]);
-  assert.equal(page.snackbar(), "已加进购物车。订单提交后，下次更新（每天清晨）起算进已订未到");
+  assert.equal(page.snackbar(), "已加进购物车。订单提交后马上算进已订未到");
   assert.ok(page.has("购物车里已有 36") && page.has("合计 0 个商品"), page.texts().join(" | "));
   assert.deepEqual([page.quantity(TOWEL), page.isDisabled("加进购物车")], ["0", true]);
   // 账号没权限：后面的也一样加不进去，不再一个个试。
@@ -736,7 +736,7 @@ async function run() {
   await page.press("加进购物车");
   assert.deepEqual(
     [bodies, alerts.length, page.snackbar()],
-    [[{ storeCode: STORE, productCode: "REV-PROD-001", quantity: 6 }], 0, "已加进购物车。订单提交后，下次更新（每天清晨）起算进已订未到"],
+    [[{ storeCode: STORE, productCode: "REV-PROD-001", quantity: 6 }], 0, "已加进购物车。订单提交后马上算进已订未到"],
   );
   assert.deepEqual([sharedCart["REV-PROD-001"], page.quantity(MUG)], [8, "0"]);
   assert.ok(page.has("购物车里已有 8"), page.texts().join(" | "));
@@ -789,7 +789,7 @@ async function run() {
   requests.length = bodies.length = 0;
   await page.press("把 Demo Tea Towel 加进购物车");
   assert.deepEqual([posts(), bodies, sharedCart["REV-PROD-031"]], [["POST reorder/opportunities/add"], [{ storeCode: STORE, productCode: "REV-PROD-031", quantity: 24 }], 24]);
-  assert.equal(page.snackbar(), "已加进购物车。订单提交后，下次更新（每天清晨）起算进已订未到");
+  assert.equal(page.snackbar(), "已加进购物车。订单提交后马上算进已订未到");
   assert.ok(page.has("已加进购物车 × 24") && page.has("别店好卖已加进购物车 1 个"), page.texts().join(" | "));
   assert.deepEqual([page.count("撤回"), page.count("把 Demo Tea Towel 加进购物车")], [0, 0]);
   // 仓库的别店好卖不进底下的合计：它已经在购物车里了。
