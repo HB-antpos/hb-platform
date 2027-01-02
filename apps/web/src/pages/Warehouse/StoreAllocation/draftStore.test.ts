@@ -105,4 +105,46 @@ assert.deepEqual(odd.lines(), [
   { productCode: 'A/B', storeCode: '|C 1', quantity: 3 },
 ])
 
+// 填入建议量：只填还空着的格子，已经填了的（总部自己定的数）不动；返回实际填了几格，只通知变了的。
+const filling = new AllocationDraftStore()
+filling.set('P1', '1013', 5)
+const notified: string[] = []
+const stopFilling = ['P1', 'P2', 'P3'].map((code) => filling.subscribe(`product:${code}`, () => notified.push(code)))
+assert.equal(filling.fill([
+  { productCode: 'P1', storeCode: '1013', quantity: 48 },
+  { productCode: 'P1', storeCode: '1020', quantity: 24 },
+  { productCode: 'P2', storeCode: '1013', quantity: 12 },
+  // 不是正整数的建议量不收，也不算填了。
+  { productCode: 'P3', storeCode: '1013', quantity: 0 },
+  { productCode: 'P3', storeCode: '1020', quantity: 1.5 },
+]), 2)
+assert.deepEqual(notified, ['P1', 'P2'])
+assert.deepEqual(filling.lines(), [
+  { productCode: 'P1', storeCode: '1013', quantity: 5 },
+  { productCode: 'P2', storeCode: '1013', quantity: 12 },
+  { productCode: 'P1', storeCode: '1020', quantity: 24 },
+])
+// 再填一遍：都填过了，一格也不动、谁也不通知。
+notified.length = 0
+assert.equal(filling.fill([{ productCode: 'P1', storeCode: '1020', quantity: 36 }, { productCode: 'P2', storeCode: '1013', quantity: 12 }]), 0)
+assert.deepEqual(notified, [])
+assert.equal(filling.get('P1', '1020'), 24)
+assert.equal(filling.fill([]), 0)
+
+// 这一行的建议量里还有几格没填：页面靠它决定「填入建议」还留不留。手填了别的数也算填过；清空之后又都空着。
+const rowLines = [
+  { productCode: 'P1', storeCode: '1013', quantity: 48 },
+  { productCode: 'P1', storeCode: '1020', quantity: 24 },
+  { productCode: 'P1', storeCode: '1030', quantity: 12 },
+]
+assert.equal(filling.unfilled(rowLines), 1)
+filling.set('P1', '1030', 7)
+assert.equal(filling.unfilled(rowLines), 0)
+filling.set('P1', '1030', undefined)
+assert.equal(filling.unfilled(rowLines), 1)
+filling.clear()
+assert.equal(filling.unfilled(rowLines), 3)
+assert.equal(filling.unfilled([]), 0)
+for (const unsubscribe of stopFilling) unsubscribe()
+
 console.log('storeAllocation draftStore.test: ok')

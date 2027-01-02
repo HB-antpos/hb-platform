@@ -188,6 +188,7 @@ internal sealed partial class PackingService
 
             // 箱在托盘上：托盘要么还在路上（部分签收），要么整托签收后原样没动；别的情况说明签收后托盘变过。
             var palletFullyReceived = false;
+            var onChangedPallet = false;
             if (carton.PalletGUID != null)
             {
                 if (pallet == null || !SameCode(pallet.PalletGUID, carton.PalletGUID))
@@ -202,10 +203,9 @@ internal sealed partial class PackingService
                     && IsReceivedAsIs(pallet)
                     && SameCode(pallet.OriginCode, carton.OriginCode)
                     && SameCode(pallet.OwnerCode, carton.OwnerCode);
-                if (!stillInTransit && !palletFullyReceived)
-                {
-                    return CartonFail(409, PackingErrorCodes.ChangedAfterReceive, "这只箱所在的托盘签收后有变动，不能撤销签收");
-                }
+                // 托盘动过（签收后才放上去的，或整托签收后重新开过托）：箱本身没变，移出托盘就能撤销。
+                // 这里先记下、不急着拒绝：要先过下面「这个人能不能撤销」那一关，免得让没权限的人白去移一趟箱。
+                onChangedPallet = !stillInTransit && !palletFullyReceived;
             }
 
             var receiverCode = carton.OwnerCode;
@@ -213,6 +213,11 @@ internal sealed partial class PackingService
             if (denied != null)
             {
                 return CartonFail(denied.StatusCode, denied.ErrorCode, denied.Message);
+            }
+
+            if (onChangedPallet)
+            {
+                return CartonFail(409, PackingErrorCodes.CartonOnChangedPallet, "这只箱在托盘上，请先把箱移出托盘，再撤销签收");
             }
 
             var now = UtcNow();

@@ -52,6 +52,21 @@ assert.ok(submit.includes("resolved.code === 'ALLOCATION_REQUEST_REUSED'"))
 assert.ok(submit.indexOf('draft.clear()') > submit.indexOf('await createAllocationOrders('), '生成成功了才清空数量')
 assert.ok(submit.includes('if (!confirmLines || submitting) return'), '提交中不能再点一次')
 
+// 建议配货量：矩阵到了之后按这一页的商品另外取，页面藏起来时不取；点刷新、切回来跟着矩阵一起重新取。
+assert.match(
+  page,
+  /productCodes\.length > 0 \? JSON\.stringify\(\[productCodes, version\]\) : null,\s*\(signal\) => getAllocationSuggestions\(productCodes, signal\),\s*active,/,
+)
+// 重新取的时候先收起来，生成成功之后重新取：刚生成的配货单算已订未到，不能让人照着旧的建议再配一遍。
+assert.ok(page.includes('const suggesting = suggestionRequest.loading'))
+assert.ok(page.includes('suggesting ? EMPTY_SUGGESTIONS : indexSuggestions(suggestionRequest.data, storeCodes)'))
+assert.ok(submit.indexOf('reloadSuggestions()') > submit.indexOf('await createAllocationOrders('), '生成成功了才重新取建议量')
+// 建议量只是参考，不会自己进草稿：往草稿里写数只有输入框，和两处「填入」（只填还空着的格子）。
+const draftWrites = (pattern: RegExp) => sources.flatMap(({ name, text }) => [...text.matchAll(pattern)].map(() => name)).sort()
+assert.deepEqual(draftWrites(/\bdraft\.set\(/g), ['AllocationCells.tsx'], '只有输入框的 onChange 直接写草稿')
+assert.deepEqual(draftWrites(/\bdraft\.fill\(/g), ['AllocationCells.tsx', 'index.tsx'], '填入只有两处：合计列的这一行、底栏的这一页')
+assert.ok(sourceOf('draftStore.ts').includes('if (this.quantities.has(draftKey(line.productCode, line.storeCode))) continue'), '填入不盖已经填了的数')
+
 // 表格只用 MeasuredTable，每张表有自己的 metricId。
 const metricIds = sources.flatMap(({ text }) => [...text.matchAll(/metricId="([^"]+)"/g)].map((match) => match[1]))
 assert.deepEqual(metricIds.sort(), ['batches', 'confirm', 'matrix'].map((name) => `warehouse.store-allocation.${name}-table`))

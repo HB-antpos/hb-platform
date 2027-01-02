@@ -229,7 +229,10 @@ public sealed class StoreAllocationTests : IDisposable
             .Setup(service => service.GetBatchesAsync(2, 5))
             .ReturnsAsync(StoreAllocationResult<StoreAllocationBatchPageDto>.Ok(new StoreAllocationBatchPageDto([], 0, 2, 5)));
         var controller = new StoreAllocationController(
-            Mock.Of<IStoreAllocationMatrixService>(), orders.Object, NullLogger<StoreAllocationController>.Instance)
+            Mock.Of<IStoreAllocationMatrixService>(),
+            Mock.Of<IStoreAllocationSuggestionService>(),
+            orders.Object,
+            NullLogger<StoreAllocationController>.Instance)
         {
             ControllerContext = new ControllerContext
             {
@@ -293,9 +296,7 @@ public sealed class StoreAllocationTests : IDisposable
         Assert.Null(first.Arrival);
         var cell = Assert.Single(first.Cells);
         Assert.Equal((Orion, "counted", 30m, 15m, 2m), (cell.StoreCode, cell.Source, cell.Quantity, cell.DaysOfCover, cell.AverageDailySales));
-        // 建议量和「别店好卖」留给第 3 批，现在一律没有：由总部手填。
-        Assert.Null(cell.SuggestedQuantity);
-        Assert.Null(cell.SellsElsewhere);
+        // 建议配货量不在矩阵里：它另外取（StoreAllocationSuggestionTests），矩阵只管库存。
         Assert.Null(cell.IsOversold);
         Assert.Null(cell.OutOfStockChildCount);
         Assert.Equal(

@@ -7,6 +7,7 @@ import {
   getAllocationChildren,
   getAllocationMatrix,
   getAllocationOptions,
+  getAllocationSuggestions,
 } from './storeAllocationService'
 
 // 仓库配货接口封装：路径、参数、信封解包、数组字段兜底、失败带着错误码抛出。
@@ -75,6 +76,19 @@ try {
   ok({ productCode: 'P1' })
   assert.deepEqual((await getAllocationChildren('P1')).children, [])
 
+  // ---- 建议配货量：商品编码放在请求体里（一页最多 100 个，放不进网址）----
+  const suggestion = { productCode: 'P1', storeCode: '1013', quantity: 48, forecastDailySales: 1.5, onOrderQuantity: 12 }
+  const days = { storeCode: '1013', orderCycleDays: 14, leadTimeDays: 7, safetyDays: 7, coverDays: 28 }
+  ok({ stores: [days], products: [{ productCode: 'P1', minOrderQuantity: 12 }], suggestions: [suggestion] })
+  const codes = ['P1', 'A/B 1']
+  assert.deepEqual(await getAllocationSuggestions(codes), {
+    stores: [days], products: [{ productCode: 'P1', minOrderQuantity: 12 }], suggestions: [suggestion],
+  })
+  assert.deepEqual([last().method, last().path, last().query, last().body], ['POST', 'matrix/suggestions', {}, { productCodes: codes }])
+  ok({})
+  assert.deepEqual(await getAllocationSuggestions([]), { stores: [], products: [], suggestions: [] }, '缺的数组当作空的')
+  assert.deepEqual(last().body, { productCodes: [] })
+
   // ---- 生成配货单 ----
   const batch = {
     batchGuid: 'b1', duplicate: false, storeCount: 1, lineCount: 1, totalQuantity: 12, createdByName: 'Hana', createdAtUtc: '2027-01-01T03:30:00Z',
@@ -117,6 +131,8 @@ try {
   await getAllocationMatrix({ page: 1, pageSize: 50 }, controller.signal)
   assert.equal(last().signal, controller.signal)
   await getAllocationChildren('P1', controller.signal)
+  assert.equal(last().signal, controller.signal)
+  await getAllocationSuggestions(['P1'], controller.signal)
   assert.equal(last().signal, controller.signal)
 
   console.log('storeAllocationService.test: ok')

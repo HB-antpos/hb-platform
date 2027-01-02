@@ -16,6 +16,7 @@ import {
   getAllocationChildren,
   getAllocationMatrix,
   getAllocationOptions,
+  getAllocationSuggestions,
 } from '../../../services/storeAllocationService'
 import { useAuthStore } from '../../../store/auth'
 import type { AllocationBatch, AllocationLine, AllocationStore } from '../../../types/storeAllocation'
@@ -23,9 +24,9 @@ import { formatSydneyIsoDate } from '../../../utils/sydneyDate'
 import { generateRequestGuid, resolveClientRequestId, type ClientRequestMemo } from '../../Packing/blankCartons'
 import { useOnReturn } from '../../PosAdmin/Planogram/useOnReturn'
 import { formatDay, formatQuantity } from '../../PosAdmin/StoreInventory/logic'
-import { ChildStoreCell, GrandTotal, ProductTotal, StoreCell, StoreTotal, type CellLabels } from './AllocationCells'
+import { ChildStoreCell, GrandTotal, ProductTotal, RowFill, StoreCell, StoreTotal, type CellLabels } from './AllocationCells'
 import { BatchesDrawer, ConfirmDialog, ResultDialog } from './AllocationDialogs'
-import { AllocationDraftStore, useDraftSummary } from './draftStore'
+import { AllocationDraftStore, draftKey, useDraftSummary } from './draftStore'
 import { exportAllocation } from './export'
 import {
   allocationSignature,
@@ -45,6 +46,7 @@ import {
   type AllocationRow,
   type ChildrenState,
 } from './logic'
+import { coverRangeText, displayMinOrder, EMPTY_SUGGESTIONS, indexSuggestions, pageFills, summarizeCover } from './suggestions'
 import { useAllocationErrorText } from './text'
 import './storeAllocation.css'
 
@@ -55,11 +57,24 @@ const TOTAL_WIDTH = 78
 const PAGE_SIZE_OPTIONS = [20, 50, 100]
 const STORE_ORDERS_PATH = '/warehouse/store-orders'
 
-/** 底部那一条：这次一共配了多少、清空、生成。单独一个组件订阅草稿，填数量时页面和表格不跟着重渲染。 */
-const AllocationFooter = memo(function AllocationFooter({ draft, onCreate }: { draft: AllocationDraftStore; onCreate: () => void }) {
+/** 底部那一条：这次一共配了多少、填入建议量、清空、生成。单独一个组件订阅草稿，填数量时页面和表格不跟着重渲染。 */
+const AllocationFooter = memo(function AllocationFooter({ draft, fills, suggesting, onCreate }: {
+  draft: AllocationDraftStore
+  /** 这一页有建议配货量的格子 */
+  fills: readonly AllocationLine[]
+  /** 建议量还在算 */
+  suggesting: boolean
+  onCreate: () => void
+}) {
   const { t } = useTranslation()
   const summary = useDraftSummary(draft)
   const empty = summary.lineCount === 0
+  // 建议量不会自己进草稿：点了这里才填，而且只填还空着的格子，总部已经定好的数不动。
+  const fill = () => {
+    const filled = draft.fill(fills)
+    if (filled > 0) message.success(t('warehouseUi.storeAllocation.footer.filled', { count: filled }))
+    else message.info(t('warehouseUi.storeAllocation.footer.fillNothing'))
+  }
   return (
     <div className="store-allocation-footer">
       <span className="store-allocation-footer-summary" aria-live="polite">
@@ -73,6 +88,11 @@ const AllocationFooter = memo(function AllocationFooter({ draft, onCreate }: { d
       </span>
       <span className="store-allocation-footer-note">{t('warehouseUi.storeAllocation.footer.note')}</span>
       <div className="store-allocation-footer-actions">
+        <Tooltip title={t(fills.length > 0 ? 'warehouseUi.storeAllocation.footer.fillHint' : 'warehouseUi.storeAllocation.footer.fillNone')}>
+          <Button loading={suggesting} disabled={!suggesting && fills.length === 0} onClick={fill}>
+            {t('warehouseUi.storeAllocation.footer.fill')}
+          </Button>
+        </Tooltip>
         <Popconfirm
           title={t('warehouseUi.storeAllocation.footer.clearConfirm')}
           disabled={empty}
@@ -217,6 +237,51 @@ export default function StoreAllocationPage() {
     [matrix],
   )
 
+  // ---- 建议配货量：矩阵到了之后另外取（要读销量和各店的单据，慢一些；取不到不影响手填）----
+  const productCodes = useMemo(() => (matrix?.items ?? []).map((item) => item.productCode), [matrix])
+  const suggestionRequest = useKeyedRequest(
+    productCodes.length > 0 ? JSON.stringify([productCodes, version]) : null,
+    (signal) => getAllocationSuggestions(productCodes, signal),
+    active,
+  )
+  const reloadSuggestions = suggestionRequest.reload
+  // 这一页的建议量还没回来：请求在路上，或者矩阵刚到、请求下一拍才发（这一拍不能先说成「没有建议量」）。
+  const suggesting = suggestionRequest.loading
+    || (productCodes.length > 0 && suggestionRequest.data === null && !suggestionRequest.error)
+  const storeCodes = useMemo(() => new Set(stores.map((store) => store.storeCode)), [stores])
+  // 重新取的时候先收起来：上一份可能已经不对了（刚生成过配货单的格子，建议量要扣掉这一批），不能让人照着旧的再填一遍。
+  const suggestions = useMemo(
+    () => (suggesting ? EMPTY_SUGGESTIONS : indexSuggestions(suggestionRequest.data, storeCodes)),
+    [suggestionRequest.data, suggesting, storeCodes],
+  )
+  const fills = useMemo(() => pageFills(matrix?.items ?? [], suggestions), [matrix, suggestions])
+  const cover = useMemo(() => summarizeCover(suggestions.stores.values()), [suggestions])
+
+  // 图例里那一句：建议量现在是什么情况、按几天算的。
+  const suggestionNote = (() => {
+    if (suggesting) return t('warehouseUi.storeAllocation.legend.suggestLoading')
+    if (suggestionRequest.error) {
+      return (
+        <>
+          {t('warehouseUi.storeAllocation.legend.suggestFailed')}
+          {' '}
+          <button type="button" className="store-allocation-link" onClick={reloadSuggestions}>
+            {t('warehouseUi.storeAllocation.retry')}
+          </button>
+        </>
+      )
+    }
+    if (cover.kind === 'same') {
+      return t('warehouseUi.storeAllocation.legend.suggestSame', {
+        days: cover.coverDays, cycle: cover.orderCycleDays, lead: cover.leadTimeDays, safety: cover.safetyDays,
+      })
+    }
+    if (cover.kind === 'mixed') {
+      return t('warehouseUi.storeAllocation.legend.suggestMixed', { range: coverRangeText(cover.minDays, cover.maxDays) })
+    }
+    return t('warehouseUi.storeAllocation.legend.suggestNone')
+  })()
+
   // ---- 文案：格子多，翻译好整份传下去 ----
   const labels = useMemo<CellLabels>(() => ({
     source: {
@@ -234,6 +299,18 @@ export default function StoreAllocationPage() {
     days: (count) => t('warehouseUi.storeAllocation.cell.days', { count }),
     outOfStockChildren: (count) => t('warehouseUi.storeAllocation.cell.outOfStockChildren', { count }),
     quantityOf: (store, product) => t('warehouseUi.storeAllocation.cell.quantityOf', { store, product }),
+    suggested: (quantity) => t('warehouseUi.storeAllocation.cell.suggested', { quantity }),
+    suggestedHint: (daily, days) => (days === undefined
+      ? t('warehouseUi.storeAllocation.cell.suggestedHintNoDays', { daily })
+      : t('warehouseUi.storeAllocation.cell.suggestedHint', { daily, days })),
+    notStocked: t('warehouseUi.storeAllocation.cell.notStocked'),
+    sellsElsewhere: t('warehouseUi.storeAllocation.cell.sellsElsewhere'),
+    sellsElsewhereHint: (storeCount, average) => t('warehouseUi.storeAllocation.cell.sellsElsewhereHint', { stores: storeCount, average }),
+    onOrder: (quantity) => t('warehouseUi.storeAllocation.cell.onOrder', { quantity }),
+    onOrderHint: t('warehouseUi.storeAllocation.cell.onOrderHint'),
+    fillRow: t('warehouseUi.storeAllocation.cell.fillRow'),
+    fillRowHint: t('warehouseUi.storeAllocation.cell.fillRowHint'),
+    fillRowOf: (product) => t('warehouseUi.storeAllocation.cell.fillRowOf', { product }),
   }), [t])
 
   // 宽屏把「仓库参考」也固定在左边；窄一些的屏只固定商品那一列，不然留给分店的地方太少。
@@ -312,7 +389,9 @@ export default function StoreAllocationPage() {
       fixed: fixReference ? 'left' : undefined,
       render: (_, row) => {
         if (row.kind !== 'item') return null
-        const { arrival, minOrderQuantity } = row.item
+        const { arrival } = row.item
+        // 建议量到了之后写生效的最小订货量（建议量就是按它取整的），没到之前写仓库档案里的。
+        const minOrderQuantity = displayMinOrder(row.item.minOrderQuantity, suggestions.minOrders.get(row.item.productCode))
         if (!arrival && minOrderQuantity === undefined) return null
         return (
           <span className="store-allocation-reference">
@@ -353,6 +432,8 @@ export default function StoreAllocationPage() {
             productLabel={item.itemNumber || item.productName || item.productCode}
             store={store}
             cell={row.cells.get(store.storeCode)}
+            suggestion={suggestions.cells.get(draftKey(item.productCode, store.storeCode))}
+            coverDays={suggestions.stores.get(store.storeCode)?.coverDays}
             isSet={Boolean(item.isSet)}
             rowIndex={itemIndex.get(item.productCode) ?? 0}
             colIndex={colIndex}
@@ -367,9 +448,20 @@ export default function StoreAllocationPage() {
       width: TOTAL_WIDTH,
       fixed: 'right',
       align: 'right',
-      render: (_, row) => (row.kind === 'item' ? <ProductTotal draft={draft} productCode={row.item.productCode} /> : null),
+      render: (_, row) => (row.kind === 'item' ? (
+        <>
+          <ProductTotal draft={draft} productCode={row.item.productCode} />
+          <RowFill
+            draft={draft}
+            productCode={row.item.productCode}
+            productLabel={row.item.itemNumber || row.item.productName || row.item.productCode}
+            lines={suggestions.fills.get(row.item.productCode)}
+            labels={labels}
+          />
+        </>
+      ) : null),
     },
-  ], [draft, fixReference, formatContainerNumber, itemIndex, labels, loadChildren, openSets, stores, t, today, toggleSet])
+  ], [draft, fixReference, formatContainerNumber, itemIndex, labels, loadChildren, openSets, stores, suggestions, t, today, toggleSet])
 
   // 上下键、回车：在同一家店里换到上一个、下一个商品（Tab 本来就是换到右边那家店）。
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -411,6 +503,8 @@ export default function StoreAllocationPage() {
       setConfirmLines(null)
       setResult(batch)
       setHistoryVersion((value) => value + 1)
+      // 刚生成的配货单算「已订未到」：建议量重新取，免得同一格照着旧的建议再配一遍。
+      reloadSuggestions()
     } catch (error) {
       const resolved = resolveAllocationError(error)
       // 这个号已经用来生成过另一批内容：换一个号，下次点生成才不会一直被拒。
@@ -564,6 +658,10 @@ export default function StoreAllocationPage() {
             </span>
             <span>{t('warehouseUi.storeAllocation.legend.sets')}</span>
             <span>{t('warehouseUi.storeAllocation.legend.reference')}</span>
+            <span aria-live="polite">
+              <strong>{t('warehouseUi.storeAllocation.legend.suggest')}</strong>
+              {suggestionNote}
+            </span>
           </div>
 
           {loadErrorText ? (
@@ -588,9 +686,9 @@ export default function StoreAllocationPage() {
                 columns={columns}
                 dataSource={rows}
                 // 分店多，表格在自己的框里横着、竖着滚：表头、商品列、合计列和最下面的合计行都不动。
-                // 高度按实测留出表格上面约 408px（外壳、标题、筛选、说明、表头）和下面约 151px（合计行、分页、操作条）：
+                // 高度按实测留出表格上面约 438px（外壳、标题、筛选、三行说明、表头）和下面约 151px（合计行、分页、操作条）：
                 // 常见屏幕上整页刚好一屏，「生成配货单」不用滚页面就看得到；屏幕矮时表格至少留 320px，改由页面滚动。
-                scroll={{ x: tableWidth, y: 'max(320px, calc(100vh - 560px))' }}
+                scroll={{ x: tableWidth, y: 'max(320px, calc(100vh - 590px))' }}
                 // 展开套装后行数会超过每页条数，表格自带的分页会把多出来的切掉，所以分页条单独放。
                 pagination={false}
                 rowClassName={(row) => (row.kind === 'item' ? '' : `store-allocation-row-${row.kind}`)}
@@ -625,7 +723,7 @@ export default function StoreAllocationPage() {
                   onChange={(page, pageSize) => setPaging({ page: pageSize === paging.pageSize ? page : 1, pageSize })}
                 />
               ) : null}
-              <AllocationFooter draft={draft} onCreate={openConfirm} />
+              <AllocationFooter draft={draft} fills={fills} suggesting={suggesting} onCreate={openConfirm} />
             </section>
           ) : null}
         </div>

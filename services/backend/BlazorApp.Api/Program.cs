@@ -1326,6 +1326,11 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.StoreAllocation.IStoreAllocationOrderService,
     BlazorApp.Api.Features.StoreAllocation.StoreAllocationOrderService
 >();
+// 配货矩阵的建议配货量：用订货推荐（第 3 批）的公式、最小订货量和别店好卖，只读。
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.StoreAllocation.IStoreAllocationSuggestionService,
+    BlazorApp.Api.Features.StoreAllocation.StoreAllocationSuggestionService
+>();
 // 分店库存：按分店启用，没启用的店一切照旧。表由迁移 20270101.002 创建，三个权限码也由它入库。
 builder.Services.AddScoped<
     BlazorApp.Api.Features.StoreInventory.IStoreInventoryOnShiftAccess,

@@ -338,6 +338,12 @@
   outline-offset: 0;
 }
 
+/* 有建议配货量、还没填的格子：提示写成「建议 48」，比填好的浅、没有蓝框，不会被当成已经填了。 */
+.store-allocation-input.has-suggestion::placeholder {
+  color: #1a66c9;
+  font-size: 13px;
+}
+
 /* 填了数量的格子：蓝框蓝字，一眼看得出这次配了哪些。 */
 .store-allocation-input.is-filled {
   border-color: #1677ff;
@@ -351,6 +357,27 @@
   font-size: 11px;
   line-height: 14px;
   text-align: center;
+  white-space: nowrap;
+}
+
+/* 别店好卖、已订未到：是说明，不是警告，不用红字。 */
+.store-allocation-cell-note.is-info {
+  color: #1a66c9;
+}
+
+.store-allocation-cell-note.is-muted {
+  color: #667085;
+}
+
+.store-allocation-not-stocked {
+  color: #1a66c9;
+  font-size: 12px;
+}
+
+/* 合计列里的「填入建议」：靠右，和上面的合计对齐。 */
+.store-allocation-row-fill {
+  display: block;
+  margin-left: auto;
   white-space: nowrap;
 }
 

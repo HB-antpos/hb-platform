@@ -65,7 +65,7 @@ export interface AllocationArrival {
   quantity: number
 }
 
-/** 矩阵的一格：一个商品在一家店的库存。 */
+/** 矩阵的一格：一个商品在一家店的库存。建议配货量不在这里，另外取（AllocationSuggestions）。 */
 export interface AllocationCell {
   storeCode: string
   source: AllocationStockSource
@@ -77,10 +77,6 @@ export interface AllocationCell {
   isOversold?: boolean
   /** 套装里几个子项没货了 */
   outOfStockChildCount?: number
-  /** 建议配货量：等订货推荐（第 3 批）接上之后才有 */
-  suggestedQuantity?: number
-  /** 这家店没有、别的店好卖：同样等第 3 批 */
-  sellsElsewhere?: boolean
 }
 
 /** 矩阵的一行：一个仓库商品。 */
@@ -127,6 +123,49 @@ export interface AllocationChild {
 export interface AllocationChildren {
   productCode: string
   children: AllocationChild[]
+}
+
+/**
+ * 一家店算建议配货量用的天数：仓库在订货设置里的参数，分店单独设过的用分店的。
+ * 只有算得出建议量的店才有（启用了库存、已经算过、不是新店）。
+ */
+export interface AllocationSuggestionStore {
+  storeCode: string
+  orderCycleDays: number
+  leadTimeDays: number
+  safetyDays: number
+  /** 覆盖天数 = 上面三个相加 */
+  coverDays: number
+}
+
+/** 一个商品生效的最小订货量：建议量按它向上取整。 */
+export interface AllocationSuggestionProduct {
+  productCode: string
+  minOrderQuantity: number
+}
+
+/** 一格的建议。没什么可说的格子接口不返回。 */
+export interface AllocationSuggestion {
+  productCode: string
+  storeCode: string
+  /** 建议配货量，已按最小订货量向上取整；套装按套。0 = 不用配（只是告诉页面有货在路上） */
+  quantity: number
+  /** 预计日均销量；「别店好卖」的格子这家店没卖过，没有 */
+  forecastDailySales?: number
+  /** 已订未到：还没发出的仓库订单（含之前生成的配货单）和已发出还没入库的 */
+  onOrderQuantity?: number
+  /** 这家店没有这个商品、别的店好卖：quantity 是首批建议量 */
+  sellsElsewhere?: boolean
+  /** 「别店好卖」时：近 28 天几家店在卖、店均卖多少 */
+  sellingStoreCount?: number
+  averageStoreSales28Days?: number
+}
+
+/** 矩阵一页商品的建议配货量。stores、products 里没有的店和商品 = 不给建议量，由总部手填。 */
+export interface AllocationSuggestions {
+  stores: AllocationSuggestionStore[]
+  products: AllocationSuggestionProduct[]
+  suggestions: AllocationSuggestion[]
 }
 
 export interface AllocationLine {

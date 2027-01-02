@@ -1052,6 +1052,116 @@ public sealed class PackingTransferStockTests : IDisposable
         Assert.Equal(Inala, _data.Db.Queryable<PackPallet>().First(item => item.PalletGUID == pallet).OwnerCode);
     }
 
+    // ---- 箱本身没变、只是在一个动过的托盘上：移出托盘就能撤销 ----
+
+    [Fact]
+    public async Task 撤销签收_箱签收后放上了本店的托盘_没权限的先说没权限_有权限的告诉他先移出托盘_移出之后可以撤销()
+    {
+        EnableBoth();
+        _data.AddProduct("P1");
+        await StockOrionAsync(("P1", 20m));
+        var packing = Packing();
+        var carton = await SealedCartonAsync(packing, Lily, Inala, ("P1", 5));
+        Tick();
+        Ok(await packing.DispatchCartonAsync(Lily, carton));
+        Tick();
+        Ok(await packing.ReceiveCartonAsync(Ian, carton, new PackingReceiveCartonRequestDto()));
+
+        // 签收后店员把这只箱放上了本店新建的托盘。
+        Tick();
+        var pallet = Ok(await packing.CreatePalletAsync(Ian, new PackingCreatePalletRequestDto())).PalletGuid;
+        Ok(await packing.AddCartonToPalletAsync(Ian, pallet, new PackingAddCartonRequestDto { Code = carton }));
+        // 箱本身还是签收后原样，详情里「可以撤销签收」照旧：点下去才知道要先移出托盘，所以那句提示得说清楚怎么办。
+        Assert.True(Ok(await packing.GetCartonAsync(Iris, carton)).CanUndoReceive);
+
+        // 先看这个人能不能撤销：没权限的不用白去移一趟箱。
+        Assert.Equal((403, PackingErrorCodes.NotAllowed), await CodesAsync(packing.UndoReceiveCartonAsync(Ian, carton)));
+        var blocked = await packing.UndoReceiveCartonAsync(Iris, carton);
+        Assert.Equal(
+            (409, PackingErrorCodes.CartonOnChangedPallet, "这只箱在托盘上，请先把箱移出托盘，再撤销签收"),
+            (blocked.StatusCode, blocked.ErrorCode, blocked.Message));
+        Assert.Equal((5m, 15m), (Quantity("P1", Inala), Quantity("P1", Orion)));
+        Assert.Single(Movements(carton, Inala));
+
+        Tick();
+        Ok(await packing.RemoveCartonFromPalletAsync(Ian, pallet, carton));
+        Tick();
+        var undone = Ok(await packing.UndoReceiveCartonAsync(Iris, carton));
+
+        Assert.Equal((PackCartonStatuses.InTransit, Orion), (undone.Status, undone.OwnerCode));
+        Assert.Equal((0m, 15m), (Quantity("P1", Inala), Quantity("P1", Orion)));
+        Assert.Equal(2, Movements(carton, Inala).Count);
+    }
+
+    [Fact]
+    public async Task 撤销签收_整托签收后重新开过托_托盘上的箱先移出托盘_再撤销签收和撤销发出_两边库存都对得上()
+    {
+        EnableBoth();
+        _data.AddProduct("P1");
+        await StockOrionAsync(("P1", 20m));
+        var packing = Packing();
+        var first = await SealedCartonAsync(packing, Lily, Inala, ("P1", 4));
+        var second = await SealedCartonAsync(packing, Lily, Inala, ("P1", 6));
+        var pallet = Ok(await packing.CreatePalletAsync(Lily, new PackingCreatePalletRequestDto
+        {
+            DestinationType = PackDestinationTypes.Store,
+            DestinationCode = Inala,
+        })).PalletGuid;
+        Ok(await packing.AddCartonToPalletAsync(Lily, pallet, new PackingAddCartonRequestDto { Code = first }));
+        Ok(await packing.AddCartonToPalletAsync(Lily, pallet, new PackingAddCartonRequestDto { Code = second }));
+        Ok(await packing.SealPalletAsync(Lily, pallet, new PackingSealRequestDto()));
+        Tick();
+        Ok(await packing.DispatchPalletAsync(Lily, pallet));
+        Tick();
+        Ok(await packing.ReceivePalletAsync(Ian, pallet, new PackingReceivePalletRequestDto { ExpectedCartonCount = 2 }));
+
+        // 签收后店长把托盘打开了（准备拆托）：整托撤销签收已经不行，托盘上的箱要一只只来。
+        Tick();
+        Ok(await packing.ReopenPalletAsync(Iris, pallet));
+        Assert.Equal((409, PackingErrorCodes.ChangedAfterReceive), await CodesAsync(packing.UndoReceivePalletAsync(Iris, pallet)));
+        Assert.Equal((403, PackingErrorCodes.NotAllowed), await CodesAsync(packing.UndoReceiveCartonAsync(Ian, first)));
+        Assert.Equal((409, PackingErrorCodes.CartonOnChangedPallet), await CodesAsync(packing.UndoReceiveCartonAsync(Iris, first)));
+        Assert.Equal((10m, 10m), (Quantity("P1", Inala), Quantity("P1", Orion)));
+
+        Tick();
+        Ok(await packing.RemoveCartonFromPalletAsync(Ian, pallet, first));
+        Tick();
+        var undone = Ok(await packing.UndoReceiveCartonAsync(Iris, first));
+
+        // 这只箱单独回到「在路上」还给发出方，不再挂在托盘上；另一只和托盘都还是接收方的。
+        Assert.Equal((PackCartonStatuses.InTransit, Orion, (string?)null), (undone.Status, undone.OwnerCode, Carton(first).PalletGUID));
+        Assert.Equal((PackCartonStatuses.Sealed, Inala, pallet), (Carton(second).Status, Carton(second).OwnerCode, Carton(second).PalletGUID));
+        Assert.Equal(Inala, _data.Db.Queryable<PackPallet>().First(item => item.PalletGUID == pallet).OwnerCode);
+        Assert.Equal((6m, 10m), (Quantity("P1", Inala), Quantity("P1", Orion)));
+
+        // 发出方可以接着撤销这只箱的发出：发出时每只箱各记各的流水，单独撤销对得上。
+        Tick();
+        Ok(await packing.UndoDispatchCartonAsync(Morgan, first));
+        Assert.Equal((6m, 14m), (Quantity("P1", Inala), Quantity("P1", Orion)));
+    }
+
+    [Fact]
+    public async Task 撤销签收_接收方没开库存_箱在动过的托盘上也只说这家店没有撤销()
+    {
+        _data.Enable(Day(12, 20), isNewStore: true, storeCode: Orion);
+        _data.AddProduct("P1");
+        await StockOrionAsync(("P1", 20m));
+        var packing = Packing();
+        var carton = await SealedCartonAsync(packing, Lily, Inala, ("P1", 5));
+        Tick();
+        Ok(await packing.DispatchCartonAsync(Lily, carton));
+        Tick();
+        Ok(await packing.ReceiveCartonAsync(Ian, carton, new PackingReceiveCartonRequestDto()));
+        Tick();
+        var pallet = Ok(await packing.CreatePalletAsync(Ian, new PackingCreatePalletRequestDto())).PalletGuid;
+        Ok(await packing.AddCartonToPalletAsync(Ian, pallet, new PackingAddCartonRequestDto { Code = carton }));
+
+        // 没开库存的店没有撤销这回事：不提移出托盘（移出了也还是不能撤销）。
+        Assert.Null(Ok(await packing.GetCartonAsync(Iris, carton)).CanUndoReceive);
+        Assert.Equal((409, PackingErrorCodes.UndoNotAvailable), await CodesAsync(packing.UndoReceiveCartonAsync(Iris, carton)));
+        Assert.Equal((409, PackingErrorCodes.UndoNotAvailable), await CodesAsync(packing.UndoReceiveCartonAsync(Ian, carton)));
+    }
+
     // ---- 流水和库存表的先后 ----
 
     [Fact]

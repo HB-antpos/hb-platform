@@ -5,6 +5,7 @@ using BlazorApp.Api.Data.SchemaMigrations;
 using BlazorApp.Api.Features.Packing;
 using BlazorApp.Api.Features.StoreAllocation;
 using BlazorApp.Api.Features.StoreInventory;
+using BlazorApp.Api.Features.StoreInventory.Reorder;
 using BlazorApp.Api.Features.StoreOrders.Common;
 using BlazorApp.Api.Features.StoreOrders.Orders.Infrastructure;
 using BlazorApp.Api.Interfaces.React;
@@ -251,6 +252,77 @@ public sealed class StoreAllocationSqlServerTests : IDisposable
                 [null, WareHouseOrderSources.HqAllocation, WareHouseOrderSources.HqAllocation],
                 listed.Items.Select(item => item.SourceType).Order());
             Assert.Null(listed.Items.Single(item => item.OrderGUID == plain).SourceType);
+        }
+    }
+
+    [StoreInventorySqlServerFact]
+    public async Task 建议配货量_销量预测_已订未到_别店好卖_在真库上都走得通_数字和SQLite上一样()
+    {
+        // 订货推荐（第 3 批）的表用它自己的迁移脚本建：单开一个库，和上面的迁移测试互不相干。
+        using var reorder = new StoreReorderTestDatabase(
+            Environment.GetEnvironmentVariable(StoreInventorySqlServerFactAttribute.ConnectionEnvironmentVariable));
+        var data = reorder.Data;
+        data.Enable(storeCode: Orion);
+        data.Enable(storeCode: Inala);
+        // Inala 单独设了仓库的天数：14 + 2 + 5 = 21 天；Orion 用默认的 28 天。
+        await reorder.Db.Insertable(new LocalSupplierReorderSetting
+        {
+            SupplierCode = StoreReorderTestDatabase.Warehouse,
+            StoreCode = Inala,
+            OrderCycleDays = 14,
+            LeadTimeDays = 2,
+            SafetyDays = 5,
+            UpdatedAtUtc = data.Clock.GetUtcNow().UtcDateTime,
+        }).ExecuteCommandAsync();
+        foreach (var code in new[] { "W1", "FULL", "X1" })
+        {
+            data.AddProduct(code);
+            reorder.AddWarehouseProduct(code, 12);
+        }
+        foreach (var storeCode in new[] { Orion, Inala })
+        {
+            reorder.SetStock("W1", 4m, storeCode: storeCode);
+            reorder.AddRecentSales("W1", 42, storeCode);
+        }
+        // Orion 已经有一张没发出的仓库订单，够补了。
+        reorder.SetStock("FULL", 4m, storeCode: Orion);
+        reorder.AddRecentSales("FULL", 42, Orion);
+        data.AddOrder(Today, [("FULL", 48m, null)], flowStatus: 1, storeCode: Orion);
+        // X1 两家店都没有，别的 8 家店好卖。
+        reorder.AddSellingStores("X1");
+
+        var service = new StoreAllocationSuggestionService(
+            data.Context,
+            new StoreAllocationGate(data.Context, NullLogger<StoreAllocationGate>.Instance),
+            reorder.Forecasts,
+            reorder.Inners,
+            reorder.Finder);
+        var result = await service.GetSuggestionsAsync(new StoreAllocationSuggestionRequest { ProductCodes = ["W1", "FULL", "X1"] });
+
+        Assert.True(result.Success, $"{result.ErrorCode} {result.Message}");
+        Assert.Equal(
+            [(Orion, 28), (Inala, 21)],
+            result.Data!.Stores.OrderBy(store => store.StoreCode, StringComparer.Ordinal).Select(store => (store.StoreCode, store.CoverDays)));
+        Assert.Equal(["W1", "FULL", "X1"], result.Data.Products.Select(product => product.ProductCode));
+        Assert.All(result.Data.Products, product => Assert.Equal(12, product.MinOrderQuantity));
+        var cells = result.Data.Suggestions.ToDictionary(cell => (cell.ProductCode, cell.StoreCode));
+        // 日均 1.5：Orion 目标 42、缺 38 → 48；Inala 目标 31.5、缺 27.5 → 36。
+        Assert.Equal((48, 1.5m), (cells[("W1", Orion)].Quantity, cells[("W1", Orion)].ForecastDailySales));
+        Assert.Equal(36, cells[("W1", Inala)].Quantity);
+        // 路上的 48 补够了：不再建议配，只带在路上的数量。
+        Assert.Equal((0, 48m), (cells[("FULL", Orion)].Quantity, cells[("FULL", Orion)].OnOrderQuantity));
+        Assert.True(cells[("X1", Orion)].SellsElsewhere);
+        Assert.True(cells[("X1", Inala)].SellsElsewhere);
+        Assert.Equal(5, cells.Count);
+        // 首批量按各店的覆盖天数：和订货推荐那边用同一个公式算出来的数对得上。
+        foreach (var storeCode in new[] { Orion, Inala })
+        {
+            var opportunity = Assert.Single(await reorder.Finder.FindAsync(storeCode, ["X1"], Today));
+            var coverDays = storeCode == Orion ? 28 : 21;
+            Assert.Equal(
+                StoreReorderRules.FirstOrder(opportunity.AverageStoreSales28Days, opportunity.StoreScaleFactor, coverDays, opportunity.MinOrderQuantity),
+                cells[("X1", storeCode)].Quantity);
+            Assert.True(cells[("X1", storeCode)].Quantity > 0);
         }
     }
 

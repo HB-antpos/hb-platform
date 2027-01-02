@@ -145,6 +145,12 @@ public static class PackingErrorCodes
     /// <summary>撤销签收：签收之后重新开过箱 / 开过托，里面的货可能已经变了。</summary>
     public const string ChangedAfterReceive = "CHANGED_AFTER_RECEIVE";
 
+    /// <summary>
+    /// 撤销签收：箱本身是签收后原样，只是现在在一个动过的托盘上（签收后放上去的，或整托签收后重新开过托）。
+    /// 和上面那个码分开：这种情况把箱移出托盘就能撤销，页面要能告诉人怎么做。
+    /// </summary>
+    public const string CartonOnChangedPallet = "CARTON_ON_CHANGED_PALLET";
+
     /// <summary>撤销整托的发出：托盘上已经有箱被对方签收。</summary>
     public const string PalletPartlyReceived = "PALLET_PARTLY_RECEIVED";
 
