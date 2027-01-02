@@ -9,7 +9,7 @@ import { Chevron, KeyValueRow, PACK_COLORS, SectionTitle, Tag, UnitRow, packStyl
 
 /**
  * 只读的托盘：已发出（等对方签收，显示已签收 x / n 箱）、发给本店在路上（去签收）、对方已签收，以及其他看得到但不归你的托盘。
- * 发出后发出方不能再改，后端也会拒绝。
+ * 发出后发出方不能再改，后端也会拒绝。启用了库存的分店发错了可以整托「撤销发出」（还没有箱被签收时）。
  */
 export function PalletReadOnlyView({
   pallet,
@@ -18,6 +18,7 @@ export function PalletReadOnlyView({
   onReprint,
   onOpenCarton,
   onReceive,
+  onUndoDispatch,
 }: {
   pallet: PackPalletDetail;
   mode: Exclude<ViewMode, "editable">;
@@ -25,6 +26,8 @@ export function PalletReadOnlyView({
   onReprint: () => void;
   onOpenCarton: (cartonGuid: string) => void;
   onReceive: () => void;
+  /** 传了才显示「撤销发出」：由上层按服务端给的标记和账号权限决定。 */
+  onUndoDispatch?: () => void;
 }) {
   const { t } = useAppTranslation("packing");
   const target = destinationText(pallet.destination, t, pallet.ownerCode);
@@ -123,6 +126,19 @@ export function PalletReadOnlyView({
             contentStyle={packStyles.buttonContent}
           >
             {t("sealed.reprint")}
+          </Button>
+        ) : null}
+        {mode === "outgoing" && onUndoDispatch ? (
+          <Button
+            mode="outlined"
+            icon="undo-variant"
+            textColor={PACK_COLORS.danger}
+            disabled={saving}
+            onPress={onUndoDispatch}
+            style={packStyles.button}
+            contentStyle={packStyles.buttonContent}
+          >
+            {t("undo.dispatch")}
           </Button>
         ) : null}
       </ScrollView>

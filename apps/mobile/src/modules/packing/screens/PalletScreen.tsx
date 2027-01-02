@@ -20,11 +20,13 @@ import {
   sealPallet,
   setPalletLocation,
   setPalletRemark,
+  undoDispatchPallet,
+  undoReceivePallet,
   updatePalletHeader,
   voidPallet,
 } from "../api";
 import { readPackingError } from "../api-normalization";
-import { packingErrorMessage, printErrorDetail } from "../packing-errors";
+import { packingErrorMessage, printErrorDetail, undoErrorMessage } from "../packing-errors";
 import {
   buildPalletLabelPayload,
   destinationFormOf,
@@ -284,6 +286,34 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
       },
     ]);
 
+  /**
+   * 撤销发出 / 撤销签收（整托）。只有启用了库存的分店有，入口只认托盘详情里服务端给的标记，权限和重新开托同一档。
+   * 撤销发出：整托回到本店存放；撤销签收：整托退回「在路上」、还给发出方。两样都把当时记的库存一并冲回。
+   */
+  const undo = (kind: "dispatch" | "receive") => {
+    if (!pallet) return;
+    Alert.alert(t(`undo.${kind}`), t(kind === "dispatch" ? "undo.dispatchPalletBody" : "undo.receivePalletBody"), [
+      { text: t("actions.cancel"), style: "cancel" },
+      {
+        text: t(`undo.${kind}`),
+        style: "destructive",
+        onPress: () => {
+          if (saving) return;
+          setSaving(true);
+          (kind === "dispatch" ? undoDispatchPallet(pallet.palletGuid) : undoReceivePallet(pallet.palletGuid))
+            .then((updated) => {
+              // 页面按返回的状态自动切换：撤销发出回到「已封托」，撤销签收变成「发给你、还没签收」。
+              apply(updated);
+              playScanFeedbackSound("added");
+              setSnackbar(t(kind === "dispatch" ? "undo.dispatchPalletDone" : "undo.receivePalletDone"));
+            })
+            .catch((error: unknown) => setSnackbar(undoErrorMessage(error, t, language)))
+            .finally(() => setSaving(false));
+        },
+      },
+    ]);
+  };
+
   const removeCarton = (carton: PackCartonSummary) =>
     Alert.alert(t("pallet.removeTitle"), t("pallet.removeBody", { cartonNo: carton.cartonNo }), [
       { text: t("actions.cancel"), style: "cancel" },
@@ -410,6 +440,7 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
           onReprint={() => void reprint()}
           onOpenCarton={(cartonGuid) => router.push(routes.carton(cartonGuid))}
           onReceive={() => router.push(routes.receive(pallet.palletNo))}
+          onUndoDispatch={pallet.canUndoDispatch && scope.canReopenAt(pallet.ownerCode) ? () => undo("dispatch") : undefined}
         />
       ) : (
         <>
@@ -502,6 +533,18 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
                 />
                 {pallet.weightKg != null ? (
                   <KeyValueRow label={t("seal.weight")} value={`${formatWeight(pallet.weightKg)} kg`} />
+                ) : null}
+                {pallet.canUndoReceive && scope.canReopenAt(pallet.ownerCode) ? (
+                  // 只认服务端给的标记：没启用库存的分店、签收后动过的托盘、旧后端都没有，这一行不出现。
+                  <UnitRow
+                    divider
+                    icon="undo-variant"
+                    tone="orange"
+                    title={t("undo.receive")}
+                    subtitle={t("undo.receiveHint", { origin: pallet.originName || pallet.originCode })}
+                    right={<Chevron />}
+                    onPress={() => undo("receive")}
+                  />
                 ) : null}
               </View>
             )}

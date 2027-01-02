@@ -16,6 +16,7 @@ export function QuantitySheet({
   hint,
   initial,
   allowZero,
+  zeroLabel,
   saving,
   onDismiss,
   onConfirm,
@@ -26,6 +27,11 @@ export function QuantitySheet({
   hint?: string | null;
   initial: number;
   allowZero: boolean;
+  /**
+   * 输入 0 时按钮上的字。不传就是「删除这个商品」（0 = 删除，原来的行为）；
+   * 套装的某个子项归 0 而别的子项还有件数时，商品并不会被删，调用方传自己的说法。
+   */
+  zeroLabel?: string;
   saving: boolean;
   onDismiss: () => void;
   onConfirm: (quantity: number) => void;
@@ -56,7 +62,7 @@ export function QuantitySheet({
           style={packStyles.button}
           contentStyle={packStyles.buttonContent}
         >
-          {value === 0 ? t("quantity.remove") : t("quantity.confirm", { count: value ?? 0 })}
+          {value === 0 ? zeroLabel ?? t("quantity.remove") : t("quantity.confirm", { count: value ?? 0 })}
         </Button>
       }
     >

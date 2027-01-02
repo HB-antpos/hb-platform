@@ -546,7 +546,15 @@
     "BLANK_LIMIT_EXCEEDED_PLAIN": "本店没用的空箱标已经太多，先用掉一些再创建",
     "BATCH_NOT_FOUND": "找不到这一批空箱标",
     "CARTON_NOT_BLANK": "这只箱已经装过东西，不是空箱标",
-    "CASE_CODE_NEEDS_QUANTITY": "这是外箱箱码，请输入一箱几件"
+    "CASE_CODE_NEEDS_QUANTITY": "这是外箱箱码，请输入一箱几件",
+    "SET_CHILDREN_EXCEED": "这个套装已经分到子项的件数比这个数多，请先按子项减少",
+    "UNDO_NOT_AVAILABLE": "这个地点不能撤销发出或撤销签收",
+    "NOT_RECEIVED": "这批货不是签收后原样存放的状态，不能撤销签收",
+    "CHANGED_AFTER_RECEIVE": "签收之后这批货有变动，不能撤销签收",
+    "PALLET_PARTLY_RECEIVED": "托盘上已经有箱被签收，不能撤销发出；请收货方先撤销签收",
+    "ORDER_RECEIVED_IN_STOCK": "对应的仓库订单已经入库，请先在库存管理里撤销入库，再撤销签收",
+    "ORDER_NOT_RECEIVED_IN_STOCK": "对应的仓库订单还没入库，请先入库再发出",
+    "CARTON_ON_CHANGED_PALLET": "这只箱在托盘上，请先把箱移出托盘，再撤销签收"
   },
   "orderReceive": {
     "title": "按订单签收",
@@ -710,5 +718,40 @@
     "created": "创建",
     "updated": "修改",
     "unknown": "未记录"
+  },
+  "setChild": {
+    "pick": "记在哪个子项上",
+    "whole": "整套",
+    "wholeRow": "整套（不分子项）",
+    "chipWithCount": "{{name}} · 已有 {{count}}",
+    "rowsTitle": "合计 {{count}} 件，各子项的件数",
+    "decrease": "{{name}} 减少一件",
+    "increase": "{{name}} 增加一件",
+    "valueLabel": "{{name}} {{count}} 件",
+    "showAll": "显示全部 {{count}} 个子项",
+    "showAssigned": "只看有件数的",
+    "partHad": "这一项已有",
+    "editTitle": "修改这一项的件数",
+    "editHint": "输入这一项在本箱的件数，合计跟着变；输入 0 表示这一项不装。",
+    "summary": "子项：{{parts}}",
+    "stale": "这个套装的子项有变动，请刷新后重试；仍不行就按整套装"
+  },
+  "undo": {
+    "dispatch": "撤销发出",
+    "receive": "撤销签收",
+    "dispatchCartonBody": "撤销这只箱的发出？箱回到这里存放，这次发出记的库存会一并冲回。",
+    "dispatchPalletBody": "撤销这个托盘的发出？整托回到这里存放，这次发出记的库存会一并冲回。",
+    "receiveCartonBody": "撤销这只箱的签收？箱回到「在路上」、还给发出方，这次签收记的库存会一并冲回。",
+    "receivePalletBody": "撤销这个托盘的签收？整托回到「在路上」、还给发出方，这次签收记的库存会一并冲回。",
+    "dispatchCartonDone": "已撤销发出，箱回到这里存放",
+    "dispatchPalletDone": "已撤销发出，托盘回到这里存放",
+    "receiveCartonDone": "已撤销签收，箱回到在路上",
+    "receivePalletDone": "已撤销签收，托盘回到在路上",
+    "receiveHint": "签收错了：退回「在路上」，还给 {{origin}}",
+    "errors": {
+      "notInTransit": "这批货不在路上，不能撤销发出",
+      "cartonOnPallet": "这只箱在托盘上，请撤销整个托盘的发出",
+      "denied": "当前账号不能撤销发出或撤销签收，请找店长或仓库经理"
+    }
   }
 }

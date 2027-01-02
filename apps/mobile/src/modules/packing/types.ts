@@ -97,12 +97,21 @@ export interface PackCartonSummary {
   coverProduct: PackProductCandidate | null;
 }
 
+/** 套装的一个子项，以及这一行里分给它的件数（没分的是 0）。 */
+export interface PackSetChild {
+  setCodeId: string;
+  itemNumber: string | null;
+  barcode: string | null;
+  quantity: number;
+}
+
 export interface PackCartonItem {
   productCode: string;
   itemNumber: string | null;
   productName: string | null;
   barcode: string | null;
   productImage: string | null;
+  /** 这个商品在箱里的合计件数；套装分了子项时 = 各子项件数 + 没分子项的整套件数。 */
   quantity: number;
   middlePackageQuantity: number | null;
   packingQuantity: number | null;
@@ -110,6 +119,13 @@ export interface PackCartonItem {
   orderQuantity: number | null;
   packedInOtherCartons: number;
   updatedAtUtc: string;
+  /**
+   * 套装的全部子项和各自的件数。只有启用了库存的分店装套装时才有；
+   * 其余情况（不是套装、分店没启用库存、总仓、旧后端）都是空数组，界面和原来一样。
+   */
+  children: PackSetChild[];
+  /** 没分到子项、按整套算的件数；没有子项时为 null。 */
+  unassignedQuantity: number | null;
 }
 
 export interface PackProductCandidate {
@@ -128,11 +144,21 @@ export interface PackCartonLookup {
   quantityInCarton: number;
   /** 扫到的是外箱箱码：不知道一箱几件，要先让人输。 */
   isCaseCode: boolean;
+  /** 这个套装的子项和箱里各自已有的件数；不记子项时是空数组（见 PackCartonItem.children）。 */
+  children: PackSetChild[];
+  /** 扫到的正好是某个子项自己的码时，是那个子项的编号：输件数时默认选它。 */
+  matchedSetCodeId: string | null;
 }
 
 export interface PackCartonDetail extends PackCartonSummary {
   items: PackCartonItem[];
   changedProductCode: string | null;
+  /**
+   * 现在可以撤销发出 / 撤销签收（箱的状态允许、所属分店启用了库存）。
+   * 只给所属地点的账号；旧后端、没启用库存的分店都是 false，界面上没有这两个按钮。能不能点还要看重新开箱的权限。
+   */
+  canUndoDispatch: boolean;
+  canUndoReceive: boolean;
 }
 
 export interface PackCartonList {
@@ -192,6 +218,9 @@ export interface PackPalletDetail extends PackPalletSummary {
   cartons: PackCartonSummary[];
   /** 签收整托数量对不上（COUNT_MISMATCH）时带回托盘上实际还在路上的箱数。 */
   actualInTransitCartonCount: number | null;
+  /** 现在可以整托撤销发出 / 撤销签收；含义同 PackCartonDetail 上的两项。 */
+  canUndoDispatch: boolean;
+  canUndoReceive: boolean;
 }
 
 export interface PackPalletList {
