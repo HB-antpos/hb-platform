@@ -102,8 +102,12 @@ internal sealed class StoreStocktakeScenario(StoreInventoryTestDatabase data, bo
 
     // ---- 箱 ----
 
-    /// <summary>一只「本店存放」的箱；给别的状态就是装箱中、运输中之类。</summary>
-    public string AddStoredCarton(IEnumerable<(string ProductCode, int Quantity)> items, int status = PackCartonStatuses.Sealed, string ownerCode = StoreCode)
+    /// <summary>一只「本店存放」的箱；给别的状态就是装箱中、运输中之类。childQuantities 是套装分到各子项的件数（打包明细列里的样子）。</summary>
+    public string AddStoredCarton(
+        IEnumerable<(string ProductCode, int Quantity)> items,
+        int status = PackCartonStatuses.Sealed,
+        string ownerCode = StoreCode,
+        string? childQuantities = null)
     {
         var guid = $"stored-{Next()}";
         var now = data.Clock.Now.UtcDateTime;
@@ -120,8 +124,10 @@ internal sealed class StoreStocktakeScenario(StoreInventoryTestDatabase data, bo
         }).ExecuteCommand();
         foreach (var (productCode, quantity) in items)
         {
-            data.Db.Insertable(new PackCartonItem { CartonGUID = guid, ProductCode = productCode, Quantity = quantity, UpdatedAtUtc = now })
-                .ExecuteCommand();
+            data.Db.Insertable(new PackCartonItem
+            {
+                CartonGUID = guid, ProductCode = productCode, Quantity = quantity, ChildQuantities = childQuantities, UpdatedAtUtc = now,
+            }).ExecuteCommand();
         }
         return guid;
     }

@@ -446,11 +446,11 @@ internal sealed class StocktakeCountService(
         DateTime utcNow)
     {
         var replayed = StocktakeEntryLog.Replay(history);
-        var (stored, whole) = product == null ? default : (cartons.ForSlot(product, line.SetCodeId), cartons.ForProduct(product));
+        var stored = product == null ? default : cartons.ForSlot(product, line.SetCodeId);
         line.ShelfQuantity = replayed.ShelfQuantity;
         // 箱里的数按录这一行时的打包记录取：之后再封箱、发出去的，是盘点之后的事。人填过的以人填的为准。
         line.BoxQuantity = replayed.IsRemoved ? 0m : replayed.BoxQuantity ?? stored.Quantity;
-        line.BoxCount = line.BoxQuantity == 0m ? 0 : stored.CartonCount > 0 ? stored.CartonCount : whole.CartonCount;
+        line.BoxCount = line.BoxQuantity == 0m ? 0 : stored.CartonCount;
         line.CountedAtUtc = replayed.CountedAtUtc;
         line.CountedAt = StoreInventoryTime.ToLocal(replayed.CountedAtUtc, zone);
         line.CountedByName = replayed.CountedByName ?? string.Empty;

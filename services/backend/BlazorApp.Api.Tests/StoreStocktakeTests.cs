@@ -330,8 +330,8 @@ public sealed class StoreStocktakeTests : IDisposable
         var main = (await _shop.Counts.LookupAsync(Manager, count, "main")).Data!;
         Assert.Equal(("choose-child", null), (main.Status, main.SetCodeId));
         Assert.Equal(children, main.Product!.Children.Select(child => child.SetCodeId));
-        // 箱里只记到整套，分不出是哪个子项：商品那一级给件数，子项是 0，由人填。
-        Assert.Equal((6m, 0m), (main.Product.StoredQuantity, main.Product.Children[0].StoredQuantity));
+        // 箱里装的是 6 整套：每个子项都有 6 件。
+        Assert.Equal((6m, 6m, 6m), (main.Product.StoredQuantity, main.Product.Children[0].StoredQuantity, main.Product.Children[1].StoredQuantity));
         Assert.Equal((children[1], "found"), ((await _shop.Counts.LookupAsync(Manager, count, "big")).Data!.SetCodeId, "found"));
 
         // 断网时只记下了主码的：不存，让人选；选好了用同一个编号再传。
@@ -342,14 +342,46 @@ public sealed class StoreStocktakeTests : IDisposable
         Assert.Equal("saved", Assert.Single((await _shop.SaveAsync(count, chosen, Add("big", 9))).Results.Take(1)).Status);
         await _shop.SubmitAsync(count);
 
-        Assert.Equal((6m, 9m), (Quantity("SET", children[0]), Quantity("SET", children[1])));
+        // 小的箱里改填了 2 件，以人填的为准；大的没填，箱里的 6 件自动加上。
+        Assert.Equal((6m, 15m), (Quantity("SET", children[0]), Quantity("SET", children[1])));
         var line = (await _shop.Counts.GetAsync(Manager, count)).Data!.Lines.Single(item => item.SetCodeId == children[0]);
         Assert.Equal((4m, 2m, 1, children[0]), (line.ShelfQuantity, line.BoxQuantity, line.BoxCount, line.ChildItemNumber));
 
         // 之后卖了小的 1 件、大的 2 件，各扣各的。
         _data.AddTicket(At(1, 1, 14, 30), ("SET", "small", null, 4m, 1), ("SET", "big", null, 4m, 2));
         await _shop.MoveToAsync(At(1, 1, 15));
-        Assert.Equal((5m, 7m), (Quantity("SET", children[0]), Quantity("SET", children[1])));
+        Assert.Equal((5m, 13m), (Quantity("SET", children[0]), Quantity("SET", children[1])));
+    }
+
+    [Fact]
+    public async Task 套装的箱_分了子项的只算那个子项_没分的按整套每个子项都算_停用的子项不算()
+    {
+        _data.AddProduct("SET", barcode: "main", productType: 1);
+        var children = _data.AddSetChildren("SET", 1, "small", "big", "gone");
+        _shop.AddStoredCarton([("SET", 6)]);
+        // 5 件里 3 件是单独的小号，其余 2 件是整套。
+        _shop.AddStoredCarton([("SET", 5)], childQuantities: $"{{\"{children[0]}\":3}}");
+        _shop.AddStoredCarton([("SET", 4)], childQuantities: $"{{\"{children[1]}\":4}}");
+        // 装的是后来停用了的子项。
+        _shop.AddStoredCarton([("SET", 7)], childQuantities: $"{{\"{children[2]}\":7}}");
+        var gone = children[2];
+        _data.Db.Updateable<ProductSetCode>().SetColumns(row => row.IsActive == false).Where(row => row.SetCodeId == gone).ExecuteCommand();
+        // 分到各子项的件数比这一行的合计还多，对不上：整行按整套算。
+        _shop.AddStoredCarton([("SET", 1)], childQuantities: $"{{\"{children[0]}\":9}}");
+        await _shop.MoveToAsync(At(1, 1, 14));
+        var count = await _shop.StartAsync(await _shop.AddAreaAsync("过道 3"));
+
+        var product = (await _shop.Counts.LookupAsync(Manager, count, "main")).Data!.Product!;
+        Assert.Equal((5, 23m), (product.StoredCartonCount, product.StoredQuantity));
+        Assert.Equal(
+            [(children[0], 3, 12m), (children[1], 4, 13m)],
+            product.Children.Select(child => (child.SetCodeId, child.StoredCartonCount, child.StoredQuantity)));
+
+        await _shop.SaveAsync(count, Add("small", 1), Add("big", 1));
+        var line = _shop.Line(count, "SET", children[1]);
+        Assert.Equal((1m, 13m, 4), (line.ShelfQuantity, line.BoxQuantity, line.BoxCount));
+        await _shop.SubmitAsync(count);
+        Assert.Equal((13m, 14m), (Quantity("SET", children[0]), Quantity("SET", children[1])));
     }
 
     [Fact]

@@ -68,7 +68,7 @@ public sealed class StoreStocktakeSqlServerTests : IDisposable
         }).ExecuteCommand();
         _data.AddInvoice(At(12, 1), [("P1", 60m), ("SET", 6m)]);
         _data.AddDailySales("P1", At(12, 10), 21);
-        _shop.AddStoredCarton([("P1", 12), ("SET", 3)]);
+        _shop.AddStoredCarton([("P1", 12), ("SET", 3)], childQuantities: $"{{\"{children[0]}\":1}}");
         _shop.AddStoredCarton([("P1", 12)]);
         await _shop.MoveToAsync(At(12, 28, 10));
 
@@ -83,7 +83,9 @@ public sealed class StoreStocktakeSqlServerTests : IDisposable
         Assert.Equal(5m, Ok(await _shop.Areas.GetThresholdsAsync(Manager, StoreCode)).LargeQuantity);
 
         // 盘过道 3，两天后盘过道 7
+        // 箱里 3 件套装：1 件是单独的 c1，2 件是整套，c1 一共 3 件。
         var first = await _shop.CountAsync(aisle3, ("local", 5m), ("c1", 2m));
+        Assert.Equal(5m, Quantity("SET", children[0]));
         _shop.Sell("P1", At(12, 29, 11), 2);
         await _shop.MoveToAsync(At(12, 30, 11));
         _shop.Sell("P1", At(12, 30, 9), 1);
@@ -133,7 +135,7 @@ public sealed class StoreStocktakeSqlServerTests : IDisposable
         Ok(await _shop.Submits.VoidAsync(Manager, count, new() { Status = "submitted", Reason = "重盘" }));
         Assert.Equal(26m, Quantity("P1"));
         await _shop.MoveToAsync(At(12, 31, 7));
-        Assert.Equal((26m, 2m), (Quantity("P1"), Quantity("SET", children[0])));
+        Assert.Equal((26m, 5m), (Quantity("P1"), Quantity("SET", children[0])));
     }
 
     private static CreateAdjustmentRequest WriteOff(string productCode, decimal quantity, string requestId, string storeCode = StoreCode) =>

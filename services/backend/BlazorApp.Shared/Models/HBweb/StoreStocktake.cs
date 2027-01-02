@@ -173,12 +173,12 @@ public sealed class StoreStockCountLine
     public decimal ShelfQuantity { get; set; }
 
     /// <summary>
-    /// 「本店存放」的箱里的数量：不是套装的从打包记录自动取；套装的箱只记到主商品，分不出子项，由盘点人填。
+    /// 「本店存放」的箱里的数量，录这一行时从打包记录自动取；人填过的以人填的为准。
     /// </summary>
     [SugarColumn(IsNullable = false, ColumnDataType = "decimal(18,2)")]
     public decimal BoxQuantity { get; set; }
 
-    /// <summary>这个商品在几只「本店存放」的箱里。</summary>
+    /// <summary>这个商品（套装是这个子项）在几只「本店存放」的箱里。</summary>
     [SugarColumn(IsNullable = false)]
     public int BoxCount { get; set; }
 

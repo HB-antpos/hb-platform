@@ -186,7 +186,7 @@ public sealed record StocktakeProductDto
     /// <summary>扫到这些码都是这个商品：主码、货号、商品编码；不是套装的还有每个多码。</summary>
     public IReadOnlyList<string> Codes { get; init; } = [];
 
-    /// <summary>在几只「本店存放」的箱里、共几件；不是套装的录数量时自动加进去。</summary>
+    /// <summary>在几只「本店存放」的箱里、共几件，录数量时自动加进去。套装看各子项的，这里照装箱时记的，一整套算 1 件。</summary>
     public int StoredCartonCount { get; init; }
     public decimal StoredQuantity { get; init; }
 
@@ -194,7 +194,7 @@ public sealed record StocktakeProductDto
     public IReadOnlyList<StocktakeChildDto> Children { get; init; } = [];
 }
 
-/// <param name="StoredQuantity">箱里能分清是这个子项的件数；分不清的只在商品那一级（<see cref="StocktakeProductDto.StoredQuantity"/>），由盘点人填。</param>
+/// <param name="StoredQuantity">箱里这个子项有几件，录数量时自动加进去：装箱时分了子项的按子项，没分的按整套（每个子项各这么多）。</param>
 public sealed record StocktakeChildDto(
     string SetCodeId, string? ItemNumber, string? Barcode, IReadOnlyList<string> Codes, int StoredCartonCount, decimal StoredQuantity);
 
@@ -247,7 +247,7 @@ public sealed class StocktakeEntryRequest
     /// <summary>货架上的件数。</summary>
     public decimal Quantity { get; set; }
 
-    /// <summary>箱里有几件：套装的箱分不出子项时由人填；不传 = 按打包记录自动算。</summary>
+    /// <summary>箱里有几件：箱已经拆开摆出来了（填 0）、记录和实际对不上时由人填；不传 = 按打包记录自动算。</summary>
     public decimal? BoxQuantity { get; set; }
 
     /// <summary>多少秒之前录的：联网时是 0，断网补传时是录入到现在的秒数。用服务器的钟倒推，手机时间不准也没关系。</summary>

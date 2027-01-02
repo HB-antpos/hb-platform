@@ -1,18 +1,19 @@
+using BlazorApp.Api.Features.Packing;
 using BlazorApp.Shared.Models;
 using SqlSugar;
 
 namespace BlazorApp.Api.Features.StoreInventory.Stocktake;
 
-/// <param name="SetCodeId">套装是哪个子项；分不清的、不是套装的为空串。</param>
-internal sealed record StoredCartonItem(string ProductCode, string SetCodeId, decimal Quantity, int CartonCount);
+/// <summary>「本店存放」的一只箱里，一个商品的那一行（同一只箱同一个商品只有一行）。</summary>
+/// <param name="ChildQuantities">套装分到各子项的件数，只由 <see cref="PackSetChildren"/> 解读。</param>
+internal sealed record StoredCartonItem(string ProductCode, int Quantity, string? ChildQuantities);
 
 internal readonly record struct StoredQuantity(decimal Quantity, int CartonCount);
 
 /// <summary>
 /// 「本店存放」的箱里有什么（方案 3.5：存放的箱不用数，按打包记录自动算进实盘）。只读，只有这一处读打包表。
 /// 本店存放 = 所属地点是本店、已封箱、没发出去；正在装的箱不算，货多半还在货架上。
-/// 现在的箱内明细只记到主商品，套装分不出是哪个子项：<see cref="StoredCartonItem.SetCodeId"/> 一律是空串，由盘点人填。
-/// 打包明细加了子项之后，只要在 <see cref="LoadAsync"/> 里把子项编号带出来，后面就会自动算进那个子项。
+/// 套装装箱时分了子项的按子项算，没分的按整套算（每个子项各这么多），和调货流水同一个口径。
 /// </summary>
 internal sealed class StoreStockCartonReader(ISqlSugarClient db)
 {
@@ -29,15 +30,9 @@ internal sealed class StoreStockCartonReader(ISqlSugarClient db)
                     && carton.Status == PackCartonStatuses.Sealed
                     && item.Quantity > 0
                     && codes.Contains(item.ProductCode))
-                .GroupBy((item, carton) => item.ProductCode)
-                .Select((item, carton) => new
-                {
-                    item.ProductCode,
-                    Quantity = SqlFunc.AggregateSum(item.Quantity),
-                    CartonCount = SqlFunc.AggregateDistinctCount(item.CartonGUID),
-                })
+                .Select((item, carton) => new { item.ProductCode, item.Quantity, item.ChildQuantities })
                 .ToListAsync();
-            items.AddRange(rows.Select(row => new StoredCartonItem(row.ProductCode, string.Empty, row.Quantity, row.CartonCount)));
+            items.AddRange(rows.Select(row => new StoredCartonItem(row.ProductCode, row.Quantity, row.ChildQuantities)));
         }
         return new StoredCartons(items);
     }
@@ -60,14 +55,17 @@ internal sealed class StoredCartons(IEnumerable<StoredCartonItem> items)
 {
     private readonly ILookup<string, StoredCartonItem> _items = items.ToLookup(item => item.ProductCode, StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>这一格在箱里的件数，录数量时自动加进去。套装里分不清子项的不在内。</summary>
+    /// <summary>这一格在箱里的件数，录数量时自动加进去。</summary>
     public StoredQuantity ForSlot(StockProduct product, string setCodeId) =>
-        Sum(_items[product.ProductCode].Where(item =>
-            !product.IsSet || (item.SetCodeId.Length > 0 && string.Equals(item.SetCodeId, setCodeId, StringComparison.OrdinalIgnoreCase))));
+        Sum(_items[product.ProductCode]
+            .SelectMany(item => PackSetChildren.Spread(product.SlotCodes, item.Quantity, item.ChildQuantities))
+            .Where(slot => string.Equals(slot.Key, setCodeId, StringComparison.OrdinalIgnoreCase))
+            .Select(slot => slot.Value));
 
-    /// <summary>整个商品在箱里的件数；套装里包括分不清是哪个子项的。</summary>
-    public StoredQuantity ForProduct(StockProduct product) => Sum(_items[product.ProductCode]);
+    /// <summary>整个商品在箱里的件数，照装箱时记的：套装的一整套算 1 件。只给人看，套装不拿它算库存。</summary>
+    public StoredQuantity ForProduct(StockProduct product) => Sum(_items[product.ProductCode].Select(item => item.Quantity));
 
-    private static StoredQuantity Sum(IEnumerable<StoredCartonItem> items) =>
-        items.Aggregate(default(StoredQuantity), (sum, item) => new(sum.Quantity + item.Quantity, sum.CartonCount + item.CartonCount));
+    /// <summary>每个数来自一只箱。</summary>
+    private static StoredQuantity Sum(IEnumerable<int> quantities) =>
+        quantities.Aggregate(default(StoredQuantity), (sum, quantity) => new(sum.Quantity + quantity, sum.CartonCount + 1));
 }

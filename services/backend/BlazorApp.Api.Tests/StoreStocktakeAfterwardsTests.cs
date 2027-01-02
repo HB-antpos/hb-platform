@@ -331,12 +331,11 @@ public sealed class StoreStocktakeAfterwardsTests : IDisposable
     }
 
     [Fact]
-    public async Task 套装记0_箱里分不清是哪个子项的_不算进去()
+    public async Task 套装记0_货架上是0_箱里的按子项照样算进去()
     {
-        // 打包明细现在只记到整套；第 4 批给它加了子项之后，这里要改成按子项取。
         _data.AddProduct("SET", barcode: "main", productType: 1);
         var children = _data.AddSetChildren("SET", 1, "small", "big");
-        _shop.AddStoredCarton([("SET", 6)]);
+        _shop.AddStoredCarton([("SET", 6)], childQuantities: $"{{\"{children[0]}\":2}}");
         await _shop.MoveToAsync(At(12, 28, 10));
         var area = await _shop.AddAreaAsync("过道 3");
         await _shop.CountAsync(area, ("small", 4m), ("big", 9m));
@@ -345,9 +344,10 @@ public sealed class StoreStocktakeAfterwardsTests : IDisposable
         await _shop.SaveAsync(count, Add("big", 7));
         await _shop.SubmitAsync(count, "SET");
 
-        Assert.Equal((0m, 7m), (Quantity("SET", children[0]), Quantity("SET", children[1])));
+        // 6 件里 2 件是单独的小号、4 件是整套：小号 6 件，大号 4 件。
+        Assert.Equal((6m, 11m), (Quantity("SET", children[0]), Quantity("SET", children[1])));
         var line = _shop.Line(count, "SET", children[0]);
-        Assert.Equal((0m, 0m, 0, true), (line.ShelfQuantity, line.BoxQuantity, line.BoxCount, line.IsZeroFill));
+        Assert.Equal((0m, 6m, 1, true), (line.ShelfQuantity, line.BoxQuantity, line.BoxCount, line.IsZeroFill));
     }
 
     private decimal MovementOf(string countGuid, string productCode) =>
